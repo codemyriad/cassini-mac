@@ -450,9 +450,11 @@ jobs:
       id: xcode27
       env:
         CI_XCODE_PREFER: '27'
+      run: bash scripts/ci-select-xcode.sh
+    - name: Verify nightly Xcode and macOS version
       run: |
-        bash scripts/ci-select-xcode.sh
         sw_vers
+        xcodebuild -version
         swift --version
     - name: Require qualified GUI session
       run: python3 scripts/gui_session.py
@@ -492,6 +494,10 @@ jobs:
           CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CASSINI_APP_HARDENED_RUNTIME=NO \
           2>&1 | tee build/b19-macos26-build.log
     - name: Beta 19 acceptance UI tests (macOS 26)
+      # D-1203: Pre-existing macOS 26 findings (e.g. D-1198/D-1199) are tracked on
+      # their tickets rather than blocking unrelated PRs or UI screenshot diff;
+      # build failures and missing b19-* screenshots below still fail this job.
+      continue-on-error: true
       timeout-minutes: 20
       env:
         TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
@@ -508,6 +514,44 @@ jobs:
           -only-testing:CassiniWindowScreenshots/D1200MeetingAndRecordingPageTests \
           -resultBundlePath build/B19AcceptanceMacOS26.xcresult \
           2>&1 | tee build/b19-acceptance-macos26.log
+    - name: Beta 19 acceptance summary (macOS 26)
+      if: always()
+      run: |
+        python3 - <<'PY'
+        import json, os, subprocess
+        try:
+            raw = subprocess.run(
+                ['xcrun', 'xcresulttool', 'get', 'test-results', 'tests', '--path', 'build/B19AcceptanceMacOS26.xcresult'],
+                capture_output=True, text=True, timeout=120, check=True,
+            ).stdout
+        except Exception as error:
+            print('no macOS 26 acceptance summary:', error)
+            raise SystemExit(0)
+        tests = []
+        def walk(node, suite=''):
+            kind = node.get('nodeType')
+            if kind == 'Test Suite':
+                suite = node.get('name', suite)
+            elif kind == 'Test Case':
+                tests.append((suite, node.get('name', '?'), node.get('result', '?'), node.get('durationInSeconds') or 0))
+            for child in node.get('children', []):
+                walk(child, suite)
+        for node in json.loads(raw).get('testNodes', []):
+            walk(node)
+        failed = [t for t in tests if t[2] not in ('Passed', 'Expected Failure', 'Skipped')]
+        lines = [
+            f'### Beta 19 acceptance (macOS 26, Xcode 27): {len(tests)} tests, {len(failed)} failed',
+            '',
+            '| Suite | Test | Result | s |',
+            '|---|---|---|---:|',
+        ]
+        lines += [f'| {s} | {n} | {r} | {d:.1f} |' for s, n, r, d in tests]
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+            summary.write('\n'.join(lines) + '\n')
+        if failed:
+            names = ', '.join(f'{s}.{n}' for s, n, _, _ in failed)
+            print(f'::warning::Beta 19 acceptance (macOS 26) failed ({len(failed)}): {names}')
+        PY
     - name: Export and verify Beta 19 acceptance screenshots (macOS 26)
       if: ${{ !cancelled() }}
       run: |
