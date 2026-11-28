@@ -7,6 +7,7 @@ struct LibraryFirstRunView: View {
     let screenshot: Bool
     let dropState: LibraryDropState
     let onRecord: () -> Void
+    @State private var captures = CaptureCollection.shared
 
     var body: some View {
         GeometryReader { geometry in
@@ -28,6 +29,9 @@ struct LibraryFirstRunView: View {
                     if let line = RecordingOverview.libraryDiskLine {
                         Text(line).foregroundStyle(CassiniTheme.warningNotice)
                     }
+                    if captures.hasFailure {
+                        CaptureFailureBanner()
+                    }
                     HStack(spacing: 14) {
                         FirstRunRecordButton(action: onRecord).fixedSize()
                         FirstRunShortcut()
@@ -38,6 +42,11 @@ struct LibraryFirstRunView: View {
                     .frame(maxWidth: FirstRunHeroMetrics.maxWidth + 2 * FirstRunHeroMetrics.horizontalPadding, alignment: .leading)
                     .padding(.bottom, 40)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .center)
+            }.safeAreaInset(edge: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ParakeetRecommendationView(afterFirst: true, horizontalPadding: FirstRunHeroMetrics.horizontalPadding, background: CassiniTheme.surface)
+                    ParakeetDefaultNotice(horizontalPadding: FirstRunHeroMetrics.horizontalPadding, background: CassiniTheme.surface)
+                }
             }.accessibilityElement(children: .contain).accessibilityLabel(UXText.text("library.title"))
                 .accessibilityAddTraits(.isHeader).accessibilityIdentifier("first-run-library")
         }.background(CassiniTheme.surface)

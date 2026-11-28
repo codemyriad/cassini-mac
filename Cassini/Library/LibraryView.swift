@@ -74,16 +74,12 @@ struct LibraryView: View {
             UpdateReadyFooter(updates:updates)
         }
         .safeAreaInset(edge:.top,spacing:0) {
-            CaptureFailureBanner(); trashFailure
-            VStack(alignment:.leading,spacing:0) {
-                ParakeetRecommendationView(afterFirst:true)
-                ParakeetDefaultNotice()
-            }.padding(.horizontal,18).background(showsFirstRun ? CassiniTheme.surface : CassiniTheme.paneGround)
+            trashFailure
 
             if !store.context.screenshot && companionSetup.showLibraryState && showsSplit && !search.visible {
                 BrowserConnectionStateView(identifier:"library-browser-status",presenter:.library)
                     .font(.system(size:11.5)).foregroundStyle(CassiniTheme.ink2).padding(.horizontal,18).padding(.vertical,8)
-                    .background(CassiniTheme.paneGround)
+                    .background(CassiniTheme.paneGround, ignoresSafeAreaEdges: [])
             }
         }
         .task { await speechModels.refresh() }
@@ -330,7 +326,7 @@ struct LibraryView: View {
                         .buttonStyle(PageSecondaryButtonStyle())
                         .disabled(!trash.canTrash(meeting))
                 }
-            }.padding(12).foregroundStyle(CassiniTheme.warnInk).background(CassiniTheme.warnTint)
+            }.padding(12).foregroundStyle(CassiniTheme.warnInk).background(CassiniTheme.warnTint, ignoresSafeAreaEdges: [])
                 .accessibilityIdentifier("trash-failure")
         }
     }
@@ -356,8 +352,17 @@ struct LibraryView: View {
                 .frame(minWidth: 260, idealWidth: 390, maxWidth: 420)
                 .navigationSplitViewColumnWidth(min: 260, ideal: 390, max: 420)
         } detail: {
+            let detailNoticeBackground = (navigation.savedDetail != nil || recordingSelected)
+                ? CassiniTheme.surface
+                : CassiniTheme.paneGround
             VStack(spacing: 0) {
                 detailColumn
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ParakeetRecommendationView(afterFirst: true, horizontalPadding: 44, background: detailNoticeBackground)
+                            ParakeetDefaultNotice(horizontalPadding: 44, background: detailNoticeBackground)
+                        }
+                    }
                 #if DEBUG
                 if RecordingFinalizationFixture.shared.waiting {
                     HStack {
@@ -1039,9 +1044,23 @@ struct LibraryView: View {
         } else if let meeting = store.selected, meeting.state.lifecycle != .saved {
             RecordingPageView(meeting: meeting, format: store.format).id(meeting.libraryKey)
         } else if navigation.loading {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                if CaptureCollection.shared.hasFailure {
+                    CaptureFailureBanner()
+                        .padding(.horizontal, 44)
+                        .padding(.top, 12)
+                }
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CassiniTheme.paneGround)
         } else if store.selectedKeys.count > 1 {
-            VStack {
+            VStack(spacing: 0) {
+                if CaptureCollection.shared.hasFailure {
+                    CaptureFailureBanner()
+                        .padding(.horizontal, 44)
+                        .padding(.top, 12)
+                }
                 Spacer()
                 Button(UXText.text("export.zip.selected")) { bulkExporter.exportSelected() }
                     .buttonStyle(.borderedProminent)
@@ -1053,9 +1072,18 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(CassiniTheme.paneGround)
         } else {
-            Text(UXText.text("meeting.emptySelection")).foregroundStyle(CassiniTheme.ink2)
-                .frame(maxWidth: .infinity, maxHeight: .infinity).background(CassiniTheme.paneGround)
-                .accessibilityIdentifier("meeting-empty-selection")
+            VStack(spacing: 0) {
+                if CaptureCollection.shared.hasFailure {
+                    CaptureFailureBanner()
+                        .padding(.horizontal, 44)
+                        .padding(.top, 12)
+                }
+                Text(UXText.text("meeting.emptySelection")).foregroundStyle(CassiniTheme.ink2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("meeting-empty-selection")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CassiniTheme.paneGround)
         }
     }
     private func transientImportRow(_ item: LibraryImportCoordinator.TransientItem) -> some View {
