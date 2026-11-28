@@ -948,7 +948,7 @@ struct LibraryView: View {
                                 row(meeting)
                                     .accessibilityIdentifier("meeting-" + meeting.libraryKey)
                                     .tag(meeting.libraryKey).id(meeting.libraryKey)
-                                    .overlay {
+                                    .background {
                                         LibraryRowOpenAnchor(
                                             rowKey: meeting.libraryKey,
                                             open: {
@@ -975,8 +975,6 @@ struct LibraryView: View {
                                             }
                                         )
                                         .accessibilityIdentifier("meeting-menu-" + meeting.libraryKey)
-                                    }
-                                    .background {
                                         if store.primarySelectedKey == meeting.libraryKey { LibraryMenuAnchor() }
                                     }
                                     .accessibilityAction(named: UXText.text("meeting.moreActions")) {

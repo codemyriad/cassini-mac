@@ -235,23 +235,18 @@ struct LibraryRowOpenAnchor: NSViewRepresentable {
             ring.isHidden = true
             return ring
         }()
-        override init(frame frameRect: NSRect) {
-            super.init(frame: frameRect)
-            wantsLayer = true
-            clipsToBounds = false
-            layer?.masksToBounds = false
-            layer?.addSublayer(contextMenuRingLayer)
-        }
-        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("Programmatic anchor view") }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         private func updateContextMenuRingGeometryAndColor() {
-            if !wantsLayer { wantsLayer = true }
-            if contextMenuRingLayer.superlayer == nil {
-                layer?.addSublayer(contextMenuRingLayer)
+            let hostView: NSView = enclosingTableRowView() ?? self
+            if !hostView.wantsLayer { hostView.wantsLayer = true }
+            hostView.layer?.masksToBounds = false
+            if contextMenuRingLayer.superlayer !== hostView.layer {
+                contextMenuRingLayer.removeFromSuperlayer()
+                hostView.layer?.addSublayer(contextMenuRingLayer)
             }
-            layer?.masksToBounds = false
-            contextMenuRingLayer.frame = bounds
-            let rect = bounds.insetBy(dx: -1, dy: -1)
+            contextMenuRingLayer.zPosition = 1000
+            contextMenuRingLayer.frame = hostView.bounds
+            let rect = hostView.convert(bounds.insetBy(dx: -1, dy: -1), from: self)
             contextMenuRingLayer.path = CGPath(roundedRect: rect, cornerWidth: 8, cornerHeight: 8, transform: nil)
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 contextMenuRingLayer.strokeColor = NSColor.controlAccentColor.cgColor
@@ -263,8 +258,11 @@ struct LibraryRowOpenAnchor: NSViewRepresentable {
             CATransaction.setDisableActions(true)
             if visible {
                 updateContextMenuRingGeometryAndColor()
+                contextMenuRingLayer.isHidden = false
+            } else {
+                contextMenuRingLayer.isHidden = true
+                contextMenuRingLayer.removeFromSuperlayer()
             }
-            contextMenuRingLayer.isHidden = !visible
             CATransaction.commit()
             CATransaction.flush()
         }
