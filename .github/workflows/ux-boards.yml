@@ -497,13 +497,16 @@ jobs:
       # D-1203: Pre-existing macOS 26 findings (e.g. D-1198/D-1199) are tracked on
       # their tickets rather than blocking unrelated PRs or UI screenshot diff;
       # build failures and missing b19-* screenshots below still fail this job.
+      # Run without the compiler heavy lock: cm-mac-gui already serializes GUI runs,
+      # and holding a heavy slot for ~15 min of UI waits can starve concurrent workers.
       continue-on-error: true
       timeout-minutes: 20
+      shell: bash
       env:
         TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
       run: |
-        set -o pipefail
-        xcodebuild test-without-building \
+        set -euo pipefail
+        "$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building \
           -xctestrun "$(find "$RUNNER_TEMP/cassini-b19-macos26-derived-data/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
           -derivedDataPath "$RUNNER_TEMP/cassini-b19-macos26-derived-data" \
