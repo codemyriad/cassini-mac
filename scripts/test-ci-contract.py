@@ -507,7 +507,7 @@ class RentedRunnerRouting(unittest.TestCase):
 
         boards=(ROOT/'.github/workflows/ux-boards.yml').read_text()
         ux_jobs=dict(re.findall(r'^  (\w+):\n(.*?)(?=^  \S|^\S|\Z)',boards.split('\njobs:\n',1)[1],re.M|re.S))
-        board_job,native,diagnostics,macos26=ux_jobs['boards'],ux_jobs['spectrogram'],ux_jobs['spectrogram_diagnostics'],ux_jobs['acceptance_macos26']
+        board_job,native,diagnostics,macos27=ux_jobs['boards'],ux_jobs['spectrogram'],ux_jobs['spectrogram_diagnostics'],ux_jobs['acceptance_macos27']
         self.assertNotIn('CM_MAC_GUI_RUNNER',board_job)
         self.assertIn('runs-on: macos-15',board_job)
         self.assertIn('name: b19-acceptance-screenshots-macos15',board_job)
@@ -519,14 +519,19 @@ class RentedRunnerRouting(unittest.TestCase):
         self.assertIn('Clean interrupted profiling DerivedData',diagnostics)
         self.assertIn('Clean profiling DerivedData after artifact upload',diagnostics)
         for req in ['vars.CM_MAC_GUI_RUNNER',"|| 'macos-26' }}",'needs: [build]',
+                    'pull-requests: write',
                     "CI_XCODE_PREFER: '27'",'bash scripts/ci-select-xcode.sh',
+                    'sw_vers -productVersion',
                     'python3 scripts/gui_session.py','python3 scripts/hosted-display.py',
                     'D1196BluetoothUITests','D1197FocusAndControlsTests','D1198MeetingListTests',
                     'D1199SidebarAndToolbarTests','D1200MeetingAndRecordingPageTests',
-                    'scripts/check-acceptance-screenshots.py','name: b19-acceptance-screenshots-macos26',
-                    'Clean interrupted Beta 19 macOS 26 DerivedData','Clean Beta 19 macOS 26 DerivedData after artifact upload']:
-            self.assertIn(req,macos26)
-        self.assertEqual("runner.environment == 'github-hosted'",step_condition(macos26,'- uses: actions/setup-python'))
+                    'TODO(D-1203)',
+                    'scripts/b19-acceptance-summary.py',
+                    'scripts/check-acceptance-screenshots.py',
+                    "name: b19-acceptance-screenshots-macos${{ steps.host_env.outputs.os_version || '27' }}",
+                    'Clean interrupted Beta 19 macOS 27 DerivedData','Clean Beta 19 macOS 27 DerivedData after artifact upload']:
+            self.assertIn(req,macos27)
+        self.assertEqual("runner.environment == 'github-hosted'",step_condition(macos27,'- uses: actions/setup-python'))
         body=(ROOT/'.github/workflows/ux-whistle.yml').read_text().split('  bundle:',1)[1]
         self.assertIn('runs-on: macos-15',body)
         producer=(ROOT/'.github/workflows/ci-build.yml').read_text()
@@ -1362,7 +1367,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
             'boards': ['build'],
             'spectrogram': ['build', 'release'],
             'spectrogram_diagnostics': ['build', 'release'],
-            'acceptance_macos26': ['build'],
+            'acceptance_macos27': ['build'],
         })
 
         def active_callee_jobs(products_ready, mode, build_ok=True, release_ok=True):
@@ -1398,18 +1403,18 @@ class PullRequestFourJobBudget(unittest.TestCase):
                     ran[jname] = 'skipped'
             return out
 
-        self.assertEqual(active_callee_jobs(True, 'boards'), ['boards', 'acceptance_macos26'])
+        self.assertEqual(active_callee_jobs(True, 'boards'), ['boards', 'acceptance_macos27'])
         self.assertEqual(active_callee_jobs(True, 'spectrogram'), ['spectrogram', 'spectrogram_diagnostics'])
         self.assertEqual(active_callee_jobs(True, 'invalid'), [])
-        self.assertEqual(active_callee_jobs(False, 'boards'), ['build', 'boards', 'acceptance_macos26'])
+        self.assertEqual(active_callee_jobs(False, 'boards'), ['build', 'boards', 'acceptance_macos27'])
         for default_mode in ['', 'all']:
             self.assertEqual(
                 active_callee_jobs(False, default_mode, release_ok=True),
-                ['build', 'release', 'boards', 'spectrogram', 'spectrogram_diagnostics', 'acceptance_macos26'],
+                ['build', 'release', 'boards', 'spectrogram', 'spectrogram_diagnostics', 'acceptance_macos27'],
             )
             self.assertEqual(
                 active_callee_jobs(False, default_mode, release_ok=False),
-                ['build', 'release', 'boards', 'acceptance_macos26'],
+                ['build', 'release', 'boards', 'acceptance_macos27'],
             )
 
     def test_execution_tier_and_label_parsing_fail_open_on_malformed_input(self):

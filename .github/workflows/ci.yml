@@ -67,6 +67,7 @@ jobs:
         python3 scripts/ci-test-xcode.py
         python3 scripts/test-ci-heavy.py
         python3 scripts/test-check-acceptance-screenshots.py
+        python3 scripts/test-b19-acceptance-summary.py
         python3 scripts/verify-model-vendor.py
         python3 scripts/ci-changes.py
   build:
@@ -592,6 +593,9 @@ jobs:
     - changes
     - build
     if: ${{ always() && !cancelled() && needs.build.result == 'success' && (needs.changes.outputs.full_ci == 'true' || needs.changes.outputs.ui_shots == 'true') && needs.changes.outputs.boards != 'false' }}
+    permissions:
+      contents: read
+      pull-requests: write
     uses: ./.github/workflows/ux-boards.yml
     with:
       products_ready: true
@@ -660,6 +664,9 @@ jobs:
     - build
     - build_release
     if: ${{ always() && !cancelled() && needs.build.result == 'success' && needs.build_release.result == 'success' && needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.boards != 'false' }}
+    permissions:
+      contents: read
+      pull-requests: write
     uses: ./.github/workflows/ux-boards.yml
     with:
       products_ready: true
