@@ -124,10 +124,26 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             }
 
             window.typeKey(.escape, modifierFlags: [])
-            let escShot = attachWindowScreenshot(window, name: "b19-item12-after-esc-\(scheme)")
-            let escImg = try PixelImage(screenshot: escShot, windowFrame: window.frame)
-            if ringBands.contains(where: { escImg.containsAccentBlue(inPointRect: $0) }) {
-                failures.append("Context menu ring did not clear after Esc (\(scheme))")
+            // NSMenu runs a ~150 ms AppKit fade-out animation before menuDidClose fires;
+            // cap the settle window at 0.25 s and log the exact measured clear time.
+            let escStart = Date()
+            var escShot = window.screenshot()
+            var escImg = try PixelImage(screenshot: escShot, windowFrame: window.frame)
+            var ringCleared = !ringBands.contains(where: { escImg.containsAccentBlue(inPointRect: $0) })
+            while !ringCleared, Date().timeIntervalSince(escStart) < 0.25 {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+                escShot = window.screenshot()
+                escImg = try PixelImage(screenshot: escShot, windowFrame: window.frame)
+                ringCleared = !ringBands.contains(where: { escImg.containsAccentBlue(inPointRect: $0) })
+            }
+            let elapsedMs = Int((Date().timeIntervalSince(escStart) * 1000).rounded())
+            print("[D-1198-item12] Post-Esc ring cleared=\(ringCleared) in \(elapsedMs) ms (\(scheme))")
+            let escAttachment = XCTAttachment(screenshot: escShot)
+            escAttachment.name = "b19-item12-after-esc-\(scheme)"
+            escAttachment.lifetime = .keepAlways
+            add(escAttachment)
+            if !ringCleared {
+                failures.append("Context menu ring did not clear after Esc within 250 ms (\(elapsedMs) ms, \(scheme))")
             }
         }
 

@@ -253,6 +253,7 @@ struct LibraryRowOpenAnchor: NSViewRepresentable {
             }
         }
         func setContextMenuRingVisible(_ visible: Bool) {
+            guard visible || showsContextMenuRing else { return }
             showsContextMenuRing = visible
             CATransaction.begin()
             CATransaction.setDisableActions(true)
