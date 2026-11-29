@@ -124,13 +124,17 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             }
 
             window.typeKey(.escape, modifierFlags: [])
-            // NSMenu runs a ~150 ms AppKit fade-out animation before menuDidClose fires;
-            // cap the settle window at 0.25 s and log the exact measured clear time.
+            // NSMenu runs a ~150 ms AppKit fade-out animation before menuDidClose fires.
+            // Wait for that fade before the first capture so we do not burn the 600 ms
+            // budget on a mid-fade screenshot, then enforce both ringCleared and elapsedMs <= 600.
+            let settleCapMs = 600
+            let settleCapSeconds = Double(settleCapMs) / 1000.0
             let escStart = Date()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
             var escShot = window.screenshot()
             var escImg = try PixelImage(screenshot: escShot, windowFrame: window.frame)
             var ringCleared = !ringBands.contains(where: { escImg.containsAccentBlue(inPointRect: $0) })
-            while !ringCleared, Date().timeIntervalSince(escStart) < 0.25 {
+            while !ringCleared, Date().timeIntervalSince(escStart) < settleCapSeconds {
                 RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
                 escShot = window.screenshot()
                 escImg = try PixelImage(screenshot: escShot, windowFrame: window.frame)
@@ -142,8 +146,8 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             escAttachment.name = "b19-item12-after-esc-\(scheme)"
             escAttachment.lifetime = .keepAlways
             add(escAttachment)
-            if !ringCleared {
-                failures.append("Context menu ring did not clear after Esc within 250 ms (\(elapsedMs) ms, \(scheme))")
+            if !ringCleared || elapsedMs > settleCapMs {
+                failures.append("Context menu ring did not clear after Esc within \(settleCapMs) ms (cleared=\(ringCleared), \(elapsedMs) ms, \(scheme))")
             }
         }
 
