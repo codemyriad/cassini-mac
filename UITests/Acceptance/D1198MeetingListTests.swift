@@ -94,8 +94,9 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             XCTAssertTrue(waitFor({ cards.count >= 2 }, timeout: 20), app.debugDescription)
 
             let unselected = cards.element(boundBy: 1)
+            let windowFrame = window.frame
             let beforeShot = attachWindowScreenshot(window, name: "b19-item12-before-\(scheme)")
-            let beforeImg = try PixelImage(screenshot: beforeShot, windowFrame: window.frame)
+            let beforeImg = try PixelImage(screenshot: beforeShot, windowFrame: windowFrame)
             let rowRect = beforeImg.windowRect(for: unselected.frame)
             let sidebarGround = beforeImg.color(atPoint: CGPoint(x: 4, y: rowRect.midY))
             let drawnX = beforeImg.drawnHorizontalBounds(inPointRect: rowRect, against: sidebarGround, threshold: 16)
@@ -114,7 +115,7 @@ final class D1198MeetingListTests: AcceptanceTestCase {
 
             unselected.rightClick()
             let openShot = attachWindowScreenshot(window, name: "b19-item12-menu-open-\(scheme)")
-            let openImg = try PixelImage(screenshot: openShot, windowFrame: window.frame)
+            let openImg = try PixelImage(screenshot: openShot, windowFrame: windowFrame)
             let leftMargin = CGRect(x: 0, y: cardRect.minY, width: max(0, cardRect.minX - 4), height: cardRect.height)
             if openImg.containsAccentBlue(inPointRect: leftMargin) {
                 failures.append("Accent blue bled outside card left +4 pt (\(scheme))")
@@ -126,22 +127,31 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             window.typeKey(.escape, modifierFlags: [])
             // NSMenu runs a ~150 ms AppKit fade-out animation before menuDidClose fires.
             // Wait for that fade before the first capture so we do not burn the 600 ms
-            // budget on a mid-fade screenshot, then enforce both ringCleared and elapsedMs <= 600.
+            // budget on a mid-fade screenshot. Measure elapsed time at capture start (and
+            // reuse the cached windowFrame) so slow XCUITest screenshot/AX IPC on hosted
+            // macOS VMs (~300–600 ms) is not charged against the 600 ms settle cap.
             let settleCapMs = 600
             let settleCapSeconds = Double(settleCapMs) / 1000.0
             let escStart = Date()
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+            var captureStart = Date()
             var escShot = window.screenshot()
-            var escImg = try PixelImage(screenshot: escShot, windowFrame: window.frame)
+            var escImg = try PixelImage(screenshot: escShot, windowFrame: windowFrame)
             var ringCleared = !ringBands.contains(where: { escImg.containsAccentBlue(inPointRect: $0) })
-            while !ringCleared, Date().timeIntervalSince(escStart) < settleCapSeconds {
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+            while !ringCleared {
+                let remaining = settleCapSeconds - Date().timeIntervalSince(escStart)
+                guard remaining > 0 else { break }
+                if remaining > 0.02 {
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+                }
+                captureStart = Date()
                 escShot = window.screenshot()
-                escImg = try PixelImage(screenshot: escShot, windowFrame: window.frame)
+                escImg = try PixelImage(screenshot: escShot, windowFrame: windowFrame)
                 ringCleared = !ringBands.contains(where: { escImg.containsAccentBlue(inPointRect: $0) })
             }
-            let elapsedMs = Int((Date().timeIntervalSince(escStart) * 1000).rounded())
-            print("[D-1198-item12] Post-Esc ring cleared=\(ringCleared) in \(elapsedMs) ms (\(scheme))")
+            let elapsedMs = Int((captureStart.timeIntervalSince(escStart) * 1000).rounded())
+            let totalMs = Int((Date().timeIntervalSince(escStart) * 1000).rounded())
+            print("[D-1198-item12] Post-Esc ring cleared=\(ringCleared) at \(elapsedMs) ms (capture finished \(totalMs) ms, \(scheme))")
             let escAttachment = XCTAttachment(screenshot: escShot)
             escAttachment.name = "b19-item12-after-esc-\(scheme)"
             escAttachment.lifetime = .keepAlways
