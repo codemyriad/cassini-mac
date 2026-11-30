@@ -157,9 +157,10 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
                 let meetingPane = window.descendants(matching: .any)["meeting-page"].firstMatch
                 XCTAssertTrue(meetingPane.waitForExistence(timeout: 20), app.debugDescription)
 
+                let windowBounds = CGRect(origin: .zero, size: window.frame.size)
                 let meetingShot = attachWindowScreenshot(window, name: "b19-item11-meeting-bg-\(size)-\(scheme)")
                 let meetingImg = try PixelImage(screenshot: meetingShot, windowFrame: window.frame)
-                let mRect = meetingImg.windowRect(for: meetingPane.frame)
+                let mRect = meetingImg.windowRect(for: meetingPane.frame).intersection(windowBounds)
                 let meetingBg = meetingImg.color(atPoint: CGPoint(x: mRect.maxX - 16, y: mRect.maxY - 80))
 
                 window.buttons["toolbar-record"].firstMatch.click()
@@ -171,7 +172,7 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
 
                 let recShot = attachWindowScreenshot(window, name: "b19-item11-recording-bg-\(size)-\(scheme)")
                 let recImg = try PixelImage(screenshot: recShot, windowFrame: window.frame)
-                let rRect = recImg.windowRect(for: recPage.frame)
+                let rRect = recImg.windowRect(for: recPage.frame).intersection(windowBounds)
                 let recBg = recImg.color(atPoint: CGPoint(x: rRect.maxX - 16, y: rRect.maxY - 80))
                 let sidebarBg = recImg.color(atPoint: CGPoint(x: 16, y: rRect.maxY - 80))
 

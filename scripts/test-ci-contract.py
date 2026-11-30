@@ -525,12 +525,14 @@ class RentedRunnerRouting(unittest.TestCase):
                     'python3 scripts/gui_session.py','python3 scripts/hosted-display.py',
                     'D1196BluetoothUITests','D1197FocusAndControlsTests','D1198MeetingListTests',
                     'D1199SidebarAndToolbarTests','D1200MeetingAndRecordingPageTests',
-                    'TODO(D-1203)',
                     'scripts/b19-acceptance-summary.py',
                     'scripts/check-acceptance-screenshots.py',
                     "name: b19-acceptance-screenshots-macos${{ steps.host_env.outputs.os_version || '27' }}",
                     'Clean interrupted Beta 19 macOS 27 DerivedData','Clean Beta 19 macOS 27 DerivedData after artifact upload']:
             self.assertIn(req,macos27)
+        self.assertNotIn('TODO(D-1203)',macos27)
+        acceptance_step=macos27.split('- name: Beta 19 acceptance UI tests (macOS 27)',1)[1].split('\n    - name: ',1)[0]
+        self.assertNotIn('continue-on-error',acceptance_step)
         self.assertEqual("runner.environment == 'github-hosted'",step_condition(macos27,'- uses: actions/setup-python'))
         body=(ROOT/'.github/workflows/ux-whistle.yml').read_text().split('  bundle:',1)[1]
         self.assertIn('runs-on: macos-15',body)

@@ -507,14 +507,8 @@ jobs:
           2>&1 | tee build/b19-macos27-build.log
     - name: Beta 19 acceptance UI tests (macOS 27)
       id: acceptance_tests
-      # TODO(D-1203): Remove `continue-on-error: true` so this step becomes
-      # blocking once D-1198 and D-1199's new-OS failures are fixed.
-      # Until then, failures are posted directly on the PR as a sticky comment
-      # (plus step summary) so reviewers see them; build failures and missing
-      # b19-* screenshots below still fail this job.
       # Run without the compiler heavy lock: cm-mac-gui already serializes GUI runs,
       # and holding a heavy slot for ~15 min of UI waits can starve concurrent workers.
-      continue-on-error: true
       timeout-minutes: 20
       shell: bash
       env:
