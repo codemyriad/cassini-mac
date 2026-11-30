@@ -185,7 +185,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             let inactiveImg = try PixelImage(screenshot: inactiveShot, windowFrame: window.frame)
             app.activate()
 
-            let sampleRect = CGRect(x: 12, y: 120, width: 120, height: 180)
+            let sampleRect = CGRect(x: 12, y: 140, width: 120, height: 180)
             let activeMean = activeImg.meanColor(inPointRect: sampleRect)
             let inactiveMean = inactiveImg.meanColor(inPointRect: sampleRect)
             let inactiveVar = inactiveImg.colorVariance(inPointRect: sampleRect)
@@ -424,7 +424,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             }
             _ = attachWindowScreenshot(window, name: "d1199-item28-before-cancel-\(scheme)")
 
-            let cancelBtn = field.buttons.firstMatch
+            let cancelBtn = field.buttons.matching(
+                NSPredicate(format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@ OR identifier CONTAINS[c] %@", "cancel", "cancel", "cancel")
+            ).firstMatch
             if cancelBtn.exists && cancelBtn.isHittable {
                 cancelBtn.click()
             } else {

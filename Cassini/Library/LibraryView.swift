@@ -506,9 +506,10 @@ struct LibraryView: View {
         .accessibilityIdentifier("toolbar-sidebar-toggle")
     }
 
+    @ViewBuilder
     private var sidebarImportButton: some View {
         let enabled = !LibraryMoveCoordinator.shared.busy && LibraryLocationModel.shared.available
-        return Button {
+        let button = Button {
             LegacyOpening.chooseDocuments()
         } label: {
             ImportTrayIcon(size: 15, strokeWidth: 1.8)
@@ -517,6 +518,22 @@ struct LibraryView: View {
         .help(UXText.text("import.action"))
         .accessibilityLabel(UXText.text("import.action"))
         .accessibilityIdentifier("toolbar-import")
+
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            button
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+        } else {
+            button
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+        }
+        #else
+        button
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+        #endif
     }
 
     private var sidebarRecordToolbarButton: some View {
@@ -536,6 +553,7 @@ struct LibraryView: View {
             .padding(.horizontal, 4)
         }
         .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
         .tint(CassiniTheme.record)
         .disabled(!enabled)
         .help(title)
@@ -543,50 +561,43 @@ struct LibraryView: View {
         .accessibilityIdentifier("toolbar-record")
     }
 
+    private var sidebarImportAndRecordGroup: some View {
+        HStack(spacing: 8) {
+            sidebarImportButton
+            if showsLiveToolbarPill {
+                liveRecordingToolbarControl(height: standardToolbarPillHeight)
+            } else {
+                sidebarRecordToolbarButton
+            }
+        }
+        .fixedSize()
+    }
+
     /// Option C (D-1199 items 20–22): one sidebar toggle next to window buttons,
     /// one standard Import button and one standard prominent Record button (or live pill)
-    /// in every state. When the sidebar closes, macOS carries Import and Record into the
-    /// window toolbar after the sidebar button without size or visibility jumps.
+    /// 8 pt apart in every state. Populated on the sidebar column while open and on the
+    /// detail column while collapsed so neither macOS 15 (duplication) nor macOS 27 (hiding)
+    /// drops or duplicates items.
     @ToolbarContentBuilder
     private var sidebarToolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            sidebarToggleToolbarButton
-        }
-        ToolbarItem(placement: .primaryAction) {
-            sidebarImportButton
-        }
-        if showsLiveToolbarPill {
+        if columnVisibility != .detailOnly {
+            ToolbarItem(placement: .navigation) {
+                sidebarToggleToolbarButton
+            }
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 ToolbarItem(placement: .primaryAction) {
-                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                    sidebarImportAndRecordGroup
                 }
                 .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItem(placement: .primaryAction) {
-                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                    sidebarImportAndRecordGroup
                 }
             }
             #else
             ToolbarItem(placement: .primaryAction) {
-                liveRecordingToolbarControl(height: standardToolbarPillHeight)
-            }
-            #endif
-        } else {
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .primaryAction) {
-                    sidebarRecordToolbarButton
-                }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItem(placement: .primaryAction) {
-                    sidebarRecordToolbarButton
-                }
-            }
-            #else
-            ToolbarItem(placement: .primaryAction) {
-                sidebarRecordToolbarButton
+                sidebarImportAndRecordGroup
             }
             #endif
         }
@@ -692,6 +703,27 @@ struct LibraryView: View {
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
         let target = detailToolbarTarget
+        if columnVisibility == .detailOnly {
+            ToolbarItem(placement: .navigation) {
+                sidebarToggleToolbarButton
+            }
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .navigation) {
+                    sidebarImportAndRecordGroup
+                }
+                .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .navigation) {
+                    sidebarImportAndRecordGroup
+                }
+            }
+            #else
+            ToolbarItem(placement: .navigation) {
+                sidebarImportAndRecordGroup
+            }
+            #endif
+        }
         detailCompactHeaderToolbarItem(for: target)
         detailToolbarSpacer
         detailFindToolbarItem(for: target)
@@ -708,7 +740,7 @@ struct LibraryView: View {
                 received: detail.meeting.state.origin == .received,
                 transcribedOnAnotherDevice: detail.meeting.transcribedOnAnotherDevice
             )
-            let titleMaxWidth: CGFloat = toolbarWidth < 860 ? 180 : 320
+            let titleMaxWidth: CGFloat = toolbarWidth < 960 ? 180 : 320
             // Item 25: 44 pt from sidebar edge when docked (32 pt + ~12 pt detail toolbar margin),
             // 12 pt after Record when closed (4 pt + ~8 pt toolbar spacing). Animated with sidebar slide.
             let leadingInset: CGFloat = columnVisibility == .detailOnly ? 4 : 32
@@ -933,7 +965,7 @@ struct LibraryView: View {
             .padding(.leading, 10)
             .padding(.trailing, 10)
             .padding(.top, isFirst ? 10 : 18)
-            .padding(.bottom, 2)
+            .padding(.bottom, 5.5)
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))

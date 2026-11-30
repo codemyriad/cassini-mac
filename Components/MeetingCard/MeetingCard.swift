@@ -100,7 +100,7 @@ struct MeetingCardPaint {
             : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1.0)
         let restBorder: NSColor = dark
             ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.07)
-            : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.08)
+            : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.12)
 
         if pressed {
             fill = selectionAccent.withAlphaComponent(dark ? 0.28 : 0.18)
