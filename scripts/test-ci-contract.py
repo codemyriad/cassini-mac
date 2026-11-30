@@ -390,6 +390,29 @@ class FoldedJobs(unittest.TestCase):
                         shot.index('python3 scripts/check-window-screenshots.py build/board-screenshots 1120x720'))
         self.assertFalse((ROOT/'.github/workflows/ux-board-shot.yml').exists())
 
+    def test_window_screenshots_scope_to_window_suite_and_bound_png_exports(self):
+        shot = (ROOT/'.github/workflows/ux-shot.yml').read_text()
+        # Both phases must scope xcodebuild to WindowScreenshots so unrelated suites
+        # in CassiniWindowScreenshots (such as Beta 19 acceptance tests) do not run here.
+        self.assertEqual(shot.count('xcodebuild test-without-building '), 2)
+        self.assertEqual(shot.count('-only-testing:CassiniWindowScreenshots/WindowScreenshots'), 2)
+        # Exporting PNGs, checking them, and cleaning DerivedData must not wait on
+        # the shared host compiler lock (ci-heavy.py), and PNG exports are time-bounded
+        # so a failed capture cannot starve the board-size phase.
+        def step_block(name):
+            marker = f'    - name: {name}\n'
+            self.assertIn(marker, shot)
+            rest = shot[shot.index(marker) + len(marker):]
+            return rest.split('\n    - ', 1)[0]
+        for export_step in ('Export window PNGs', 'Export board-size PNGs'):
+            block = step_block(export_step)
+            self.assertIn('shell: bash', block, export_step)
+            self.assertIn('timeout-minutes: 2', block, export_step)
+        for fast_step in ('Require both whole-window PNGs',
+                          'Require exact board-size PNGs',
+                          'Clean screenshot DerivedData after artifact upload'):
+            self.assertIn('shell: bash', step_block(fast_step), fast_step)
+
 
 class RentedRunnerRouting(unittest.TestCase):
     def evaluate(self, expression, event, head, label, runner):
