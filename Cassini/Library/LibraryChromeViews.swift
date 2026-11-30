@@ -382,20 +382,6 @@ struct MeetingWindowTitleView: View {
     }
 }
 
-struct SidebarGlassCircleModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: .circle)
-        } else {
-            content.background(CassiniTheme.chipFill, in: Circle())
-        }
-        #else
-        content.background(CassiniTheme.chipFill, in: Circle())
-        #endif
-    }
-}
-
 struct FloatingSidebarGlassModifier: ViewModifier {
     let cornerRadius: CGFloat
 

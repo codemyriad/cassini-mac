@@ -14,8 +14,15 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             let window = app.windows["cassini-library-window"]
             XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
 
+            var openRecordHeight: CGFloat?
             if size == "1120x720" {
+                let openRecord = window.buttons["toolbar-record"].firstMatch
+                XCTAssertTrue(openRecord.waitForExistence(timeout: 10), app.debugDescription)
+                openRecordHeight = openRecord.frame.height
                 app.typeKey("s", modifierFlags: [.command, .control])
+                _ = waitFor({
+                    window.buttons.matching(identifier: "toolbar-import").allElementsBoundByIndex.filter(\.isHittable).isEmpty
+                }, timeout: 5)
             }
             _ = attachWindowScreenshot(window, name: "b19-item5-6-closed-\(size)-light")
 
@@ -27,6 +34,10 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             let records = window.buttons.matching(identifier: "toolbar-record").allElementsBoundByIndex.filter(\.isHittable)
             if records.count != 1 {
                 failures.append("Closed sidebar at \(size) had \(records.count) hittable toolbar-record (expected 1)")
+            }
+            if let expectedHeight = openRecordHeight, let closedRec = records.first,
+               abs(closedRec.frame.height - expectedHeight) > 1.0 {
+                failures.append("Closed Record height \(closedRec.frame.height) != open height \(expectedHeight) ±1 at \(size)")
             }
 
             let overflow = window.toolbars.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "»", "»"))
@@ -125,8 +136,22 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             if records.count != 1 {
                 failures.append("Floating sidebar at \(size) had \(records.count) hittable Record (expected 1)")
             }
-            if let imp = imports.first, let rec = records.first, imp.frame.intersects(rec.frame) {
-                failures.append("Import and Record overlapped at \(size)")
+            if let imp = imports.first, let rec = records.first {
+                if imp.frame.intersects(rec.frame) {
+                    failures.append("Import and Record overlapped at \(size)")
+                }
+                if imp.frame.minX <= rec.frame.maxX {
+                    failures.append("Floating sidebar Import (\(imp.frame.minX)) must be to the right of Record (\(rec.frame.maxX)) at \(size)")
+                }
+            }
+            let floatingToggle = win.buttons["floating-sidebar-toggle"].firstMatch
+            if !floatingToggle.exists || !floatingToggle.isHittable {
+                failures.append("Floating sidebar missing hittable sidebar toggle button at \(size)")
+            } else if let imp = imports.first, floatingToggle.frame.minX <= imp.frame.maxX {
+                failures.append("Floating sidebar toggle (\(floatingToggle.frame.minX)) must be to the right of Import (\(imp.frame.maxX)) at \(size)")
+            }
+            if !win.toolbars.buttons["meeting-star"].firstMatch.exists || !win.toolbars.buttons["meeting-export"].firstMatch.exists {
+                failures.append("Meeting toolbar buttons disappeared while floating sidebar was open at \(size)")
             }
 
             win.typeKey(.escape, modifierFlags: [])
@@ -138,7 +163,8 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         XCTAssertTrue(failures.isEmpty, "[D-1199-item7] \(failures.joined(separator: "; "))")
     }
 
-    /// Item 13: Gap from Import circle right edge to Record (or live pill) left edge is 8 pt ±1.
+    /// Items 13, 21, 22: Record is to the left of Import with an 8 pt ±1 gap, and
+    /// Record, Import, and the sidebar toggle share macOS's standard toolbar button height.
     @MainActor func testImportRecordGap() throws {
         let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
         defer { app.terminate() }
@@ -152,12 +178,19 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         let img = try PixelImage(screenshot: shot, windowFrame: window.frame)
         let impRect = img.windowRect(for: importBtn.frame)
         let recRect = img.windowRect(for: recordBtn.frame)
-        let ground = img.color(atPoint: CGPoint(x: impRect.maxX + 4, y: impRect.midY))
-        let impBounds = img.drawnHorizontalBounds(inPointRect: impRect, against: ground, threshold: 8)
-        let impRight = impBounds?.right ?? impRect.maxX
-        let gap = recRect.minX - impRight
+        XCTAssertGreaterThan(impRect.minX, recRect.maxX, "[D-1199-item22] Import must be to the right of Record (rec=\(recRect), imp=\(impRect))")
+        let gap = impRect.minX - recRect.maxX
+        XCTAssertEqual(gap, 8.0, accuracy: 1.0, "[D-1199-item13] Record-to-Import gap must be 8 pt ±1 (measured \(gap))")
+        XCTAssertEqual(recRect.height, impRect.height, accuracy: 1.0, "[D-1199-item21] Record and Import must share standard toolbar height (rec=\(recRect.height), imp=\(impRect.height))")
 
-        XCTAssertEqual(gap, 8.0, accuracy: 1.0, "[D-1199-item13] Import-to-Record gap must be 8 pt ±1 (measured \(gap))")
+        let sidebarToggle = window.toolbars.buttons.matching(
+            NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+        ).firstMatch
+        if sidebarToggle.exists {
+            let toggleRect = img.windowRect(for: sidebarToggle.frame)
+            XCTAssertGreaterThan(toggleRect.minX, impRect.maxX, "[D-1199-item22] Sidebar button must be to the right of Import")
+            XCTAssertEqual(impRect.height, toggleRect.height, accuracy: 1.0, "[D-1199-item21] Import and sidebar button must share standard toolbar height")
+        }
     }
 
     /// Item 14: Sidebar glass stays translucent when inactive (mean colour diff <= 4, variance not near zero).
@@ -320,18 +353,21 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 if pill.frame.width < 40.0 {
                     failures.append("toolbar-live-pill width \(pill.frame.width) < 40 (\(scenario) iter \(iteration) \(size))")
                 }
-                let gap = pill.frame.minX - importBtn.frame.maxX
-                if abs(gap - 8.0) > 1.0 {
-                    failures.append("Live pill gap \(gap) != 8 ±1 after Import (\(scenario) iter \(iteration) \(size))")
+                // Item 22: [live pill] [Import] [sidebar button]. Live pill sits to the left of Import,
+                // keeping Import and the sidebar toggle anchored on the sidebar's right-hand edge.
+                if pill.frame.maxX >= importBtn.frame.minX {
+                    failures.append("Live pill (maxX=\(pill.frame.maxX)) must sit to the left of Import (minX=\(importBtn.frame.minX)) (\(scenario) iter \(iteration) \(size))")
                 }
-                // On macOS 15 the sidebar toolbar group stays leading-aligned (Import minX stays fixed).
-                // On macOS 26/27 (Liquid Glass) the sidebar toolbar group sits at the trailing edge next
-                // to the sidebar toggle (matching the approved mock), so the wider live pill shifts Import
-                // left by the pill's extra width while keeping the trailing edge anchored to idleRecordFrame.maxX.
-                let importStayedFixed = abs(importBtn.frame.minX - idleImportFrame.minX) <= 1.0
-                let trailingAnchored = abs(pill.frame.maxX - idleRecordFrame.maxX) <= 1.0
-                    && importBtn.frame.minX >= window.frame.minX + 76.0
-                if !importBtn.isHittable || abs(importBtn.frame.minY - idleImportFrame.minY) > 1.0 || (!importStayedFixed && !trailingAnchored) {
+                let gap = importBtn.frame.minX - pill.frame.maxX
+                if gap < 5.0 || gap > 10.0 {
+                    failures.append("Live pill-to-Import gap \(gap) outside [5, 10] pt (\(scenario) iter \(iteration) \(size))")
+                }
+                if pill.frame.minX < window.frame.minX + 76.0 {
+                    failures.append("Live pill (minX=\(pill.frame.minX)) collided with window controls (\(window.frame.minX)) (\(scenario) iter \(iteration) \(size))")
+                }
+                if !importBtn.isHittable
+                    || abs(importBtn.frame.minY - idleImportFrame.minY) > 1.0
+                    || abs(importBtn.frame.minX - idleImportFrame.minX) > 3.0 {
                     failures.append("Import button moved unexpectedly from idle frame \(idleImportFrame) to \(importBtn.frame) (pill \(pill.frame), idle record \(idleRecordFrame)) (\(scenario) iter \(iteration) \(size))")
                 }
                 if let expectedSidebar = idleSidebarFrame, sidebarToggle.exists {

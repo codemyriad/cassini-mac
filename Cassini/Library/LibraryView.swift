@@ -93,7 +93,7 @@ struct LibraryView: View {
             if isNarrowWindow {
                 if newValue != .detailOnly {
                     columnVisibility = .detailOnly
-                    floatingSidebarOpen.toggle()
+                    setFloatingSidebarOpen(!floatingSidebarOpen)
                 }
             } else {
                 autoCollapsedSidebar = false
@@ -163,30 +163,25 @@ struct LibraryView: View {
 
     var body: some View {
         chromeWrappedSurface
-        .toolbar {
-            if isFloatingSidebarVisible {
-                #if compiler(>=6.2)
-                if #available(macOS 26.0, *) {
-                    ToolbarItem(placement: .navigation) {
-                        sidebarToolbarActions
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .navigation) {
-                        sidebarToolbarActions
-                    }
-                }
-                #else
-                ToolbarItem(placement: .navigation) {
-                    sidebarToolbarActions
-                }
-                #endif
-            }
-        }
         .overlay(alignment: .leading) {
-            if isNarrowWindow && floatingSidebarOpen {
-                floatingSidebarOverlay
+            ZStack(alignment: .leading) {
+                if isFloatingSidebarVisible {
+                    Color.black.opacity(0.001)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture { setFloatingSidebarOpen(false) }
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+
+                    floatingSidebarPanel
+                        .transition(.move(edge: .leading))
+                        .zIndex(1)
+                }
             }
+            .animation(.easeInOut(duration: 0.22), value: isFloatingSidebarVisible)
+            .disabled(rename.presentation == .speakers)
+            .accessibilityHidden(rename.presentation == .speakers)
         }
         .overlay {
             if rename.presentation == .speakers {
@@ -245,7 +240,7 @@ struct LibraryView: View {
         .onReceive(NotificationCenter.default.publisher(for: .cassiniToggleSidebar)) { _ in
             guard !showsFirstRun else { return }
             if isNarrowWindow {
-                floatingSidebarOpen.toggle()
+                setFloatingSidebarOpen(!floatingSidebarOpen)
             } else {
                 columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
             }
@@ -395,7 +390,7 @@ struct LibraryView: View {
             sidebarSearchPresented: sidebarSearchPresented
         )
         let target = presentation.requestFocus(isNarrowWindow: isNarrowWindow)
-        floatingSidebarOpen = presentation.floatingSidebarOpen
+        setFloatingSidebarOpen(presentation.floatingSidebarOpen)
         userHidSidebar = presentation.userHidSidebar
         if presentation.showsSplitSidebar && !isNarrowWindow {
             columnVisibility = .all
@@ -419,7 +414,7 @@ struct LibraryView: View {
             }
         } else if wasNarrow {
             if floatingSidebarOpen {
-                floatingSidebarOpen = false
+                setFloatingSidebarOpen(false, animated: false)
                 userHidSidebar = false
                 autoCollapsedSidebar = false
                 columnVisibility = .all
@@ -430,32 +425,111 @@ struct LibraryView: View {
         }
     }
 
-    private var floatingSidebarOverlay: some View {
-        let overlayWidth = min(390, max(280, toolbarWidth - 60))
-        return HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                sidebarColumn(isFloating: true)
-                    .padding(.top, 44)
+    private func setFloatingSidebarOpen(_ open: Bool, animated: Bool = true) {
+        guard floatingSidebarOpen != open else { return }
+        if animated {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                floatingSidebarOpen = open
             }
-            .frame(width: overlayWidth)
-            .frame(maxHeight: .infinity)
-            .modifier(FloatingSidebarGlassModifier(cornerRadius: 16))
-            .shadow(color: CassiniTheme.shadow, radius: 18, x: 0, y: 6)
-            .padding(8)
-            .ignoresSafeArea(edges: .top)
-            .onExitCommand { floatingSidebarOpen = false }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("floating-sidebar")
-
-            Color.black.opacity(0.001)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { floatingSidebarOpen = false }
-                .accessibilityHidden(true)
+        } else {
+            floatingSidebarOpen = open
         }
-        .disabled(rename.presentation == .speakers)
-        .accessibilityHidden(rename.presentation == .speakers)
+    }
+
+    private var floatingSidebarPanel: some View {
+        let overlayWidth = min(390, max(280, toolbarWidth - 60))
+        return VStack(spacing: 0) {
+            floatingSidebarHeaderRow
+            sidebarColumn(isFloating: true)
+        }
+        .frame(width: overlayWidth)
+        .frame(maxHeight: .infinity)
+        .modifier(FloatingSidebarGlassModifier(cornerRadius: 16))
+        .shadow(color: CassiniTheme.shadow, radius: 18, x: 0, y: 6)
+        .padding(8)
+        .ignoresSafeArea(edges: .top)
+        .onExitCommand { setFloatingSidebarOpen(false) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("floating-sidebar")
+    }
+
+    private var floatingSidebarHeaderRow: some View {
+        let importEnabled = !LibraryMoveCoordinator.shared.busy && LibraryLocationModel.shared.available
+        return HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            if showsLiveToolbarPill {
+                liveRecordingToolbarControl
+            } else {
+                sidebarRecordButton
+                    .controlSize(.large)
+            }
+            floatingSidebarIconButton(
+                identifier: "toolbar-import",
+                label: UXText.text("import.action"),
+                enabled: importEnabled,
+                action: { LegacyOpening.chooseDocuments() }
+            ) {
+                ImportTrayIcon(size: 15, strokeWidth: 1.8)
+            }
+            floatingSidebarIconButton(
+                identifier: "floating-sidebar-toggle",
+                label: UXText.text("library.listPane.a11y"),
+                enabled: true,
+                action: { setFloatingSidebarOpen(false) }
+            ) {
+                Image(systemName: "sidebar.leading")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .frame(height: 44)
+    }
+
+    @ViewBuilder
+    private func floatingSidebarIconButton<Icon: View>(
+        identifier: String,
+        label: String,
+        enabled: Bool,
+        action: @escaping () -> Void,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            Button(action: action) {
+                icon()
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .disabled(!enabled)
+            .help(label)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(identifier)
+        } else {
+            Button(action: action) {
+                icon()
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .disabled(!enabled)
+            .help(label)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(identifier)
+        }
+        #else
+        Button(action: action) {
+            icon()
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
+        .disabled(!enabled)
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+        #endif
     }
 
     private var showsLiveToolbarPill: Bool {
@@ -463,30 +537,13 @@ struct LibraryView: View {
             || store.meetings.contains(where: { $0.state.lifecycle == .recording })
     }
 
-    private var sidebarToolbarActions: some View {
-        HStack(spacing: 8) {
-            sidebarImportButton
-            if showsLiveToolbarPill {
-                liveRecordingToolbarControl(height: 24)
-            } else {
-                sidebarRecordButton(height: 24)
-            }
-        }
-        .fixedSize()
-    }
-
     private var sidebarImportButton: some View {
         let enabled = !LibraryMoveCoordinator.shared.busy && LibraryLocationModel.shared.available
         return Button {
             LegacyOpening.chooseDocuments()
         } label: {
-            ImportTrayIcon(size: 13, strokeWidth: 1.8)
-                .foregroundStyle(enabled ? CassiniTheme.ink : CassiniTheme.ink3)
-                .frame(width: 24, height: 24)
-                .modifier(SidebarGlassCircleModifier())
-                .contentShape(Circle())
+            ImportTrayIcon(size: 15, strokeWidth: 1.8)
         }
-        .buttonStyle(.plain)
         .disabled(!enabled)
         .help(UXText.text("import.action"))
         .accessibilityLabel(UXText.text("import.action"))
@@ -495,29 +552,45 @@ struct LibraryView: View {
 
     @ToolbarContentBuilder
     private var sidebarToolbar: some ToolbarContent {
-        if columnVisibility != .detailOnly {
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .primaryAction) {
-                    sidebarToolbarActions
+        if !isFloatingSidebarVisible {
+            if showsLiveToolbarPill {
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *) {
+                    ToolbarItem(placement: .primaryAction) {
+                        liveRecordingToolbarControl
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .primaryAction) {
+                        liveRecordingToolbarControl
+                    }
                 }
-                .sharedBackgroundVisibility(.hidden)
+                #else
+                ToolbarItem(placement: .primaryAction) {
+                    liveRecordingToolbarControl
+                }
+                #endif
             } else {
                 ToolbarItem(placement: .primaryAction) {
-                    sidebarToolbarActions
+                    sidebarRecordButton
                 }
             }
-            #else
-            ToolbarItem(placement: .primaryAction) {
-                sidebarToolbarActions
+            if columnVisibility != .detailOnly {
+                ToolbarItem(placement: .primaryAction) {
+                    sidebarImportButton
+                }
             }
-            #endif
         }
     }
 
+    private static var standardToolbarPillHeight: CGFloat {
+        if #available(macOS 26.0, *) { return 36 }
+        return 32
+    }
+
     @ViewBuilder
-    private func liveRecordingToolbarControl(height: CGFloat) -> some View {
-        let compact = height <= 24
+    private var liveRecordingToolbarControl: some View {
+        let height = Self.standardToolbarPillHeight
         let innerHeight = max(18, height - 6)
         if RecordingOverview.active {
             LiveRecordingPill(
@@ -530,29 +603,29 @@ struct LibraryView: View {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
                 Text(UXText.text("states.badge.saving"))
-                    .font(.system(size: compact ? 12 : 13, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(CassiniTheme.ink2)
             }
-            .padding(.horizontal, compact ? 10 : 14)
+            .padding(.horizontal, 14)
             .frame(height: height)
             .background(CassiniTheme.neutralPillFill, in: Capsule())
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("toolbar-saving")
         } else if let live = store.meetings.first(where: { $0.state.lifecycle == .recording }) {
             HStack(spacing: 6) {
-                Circle().fill(CassiniTheme.recordInk).frame(width: compact ? 7 : 8, height: compact ? 7 : 8)
+                Circle().fill(CassiniTheme.recordInk).frame(width: 8, height: 8)
                 Text(LibraryFormat.liveBadge(live.state.liveMs ?? 0))
-                    .font(.system(size: compact ? 12 : 13, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .monospacedDigit().foregroundStyle(CassiniTheme.recordInk)
                 Text(UXText.text("common.stop"))
-                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(CassiniTheme.onRecord)
-                    .padding(.horizontal, compact ? 8 : 12)
+                    .padding(.horizontal, 12)
                     .frame(height: innerHeight)
                     .background(CassiniTheme.record, in: Capsule())
             }
             .fixedSize()
-            .padding(.leading, compact ? 8 : 12)
+            .padding(.leading, 12)
             .padding(.trailing, 3)
             .frame(height: height)
             .background(CassiniTheme.recordTint, in: Capsule())
@@ -561,28 +634,26 @@ struct LibraryView: View {
         }
     }
 
-    private func sidebarRecordButton(height: CGFloat) -> some View {
-        let compact = height <= 24
+    private var sidebarRecordButton: some View {
         let enabled = RecordingOverview.canStart
         let title = UXText.text("common.record")
         return Button {
             sessionPlayback.stop()
             RecordCoordinator.shared.request(parent: store.context.root)
         } label: {
-            HStack(spacing: compact ? 6 : 7) {
+            HStack(spacing: 6) {
                 Circle()
                     .fill(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
-                    .frame(width: compact ? 7 : 8, height: compact ? 7 : 8)
+                    .frame(width: 7, height: 7)
                 Text(title)
-                    .font(.system(size: compact ? 12.5 : 13, weight: .semibold))
-                    .foregroundStyle(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
+                    .font(.system(size: 13, weight: .semibold))
             }
-            .padding(.horizontal, compact ? 10 : 12)
-            .frame(minWidth: 80, minHeight: height, maxHeight: height)
-            .background(enabled ? CassiniTheme.record : CassiniTheme.chipFill, in: Capsule())
-            .contentShape(Capsule())
+            .padding(.horizontal, 6)
+            .fixedSize()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .tint(CassiniTheme.record)
         .disabled(!enabled)
         .help(title)
         .accessibilityLabel(title)
@@ -643,48 +714,11 @@ struct LibraryView: View {
 
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
-        if !isFloatingSidebarVisible {
-            let target = detailToolbarTarget
-            detailSidebarCollapsedToolbarItem
-            detailCompactHeaderToolbarItem(for: target)
-            detailToolbarSpacer
-            detailFindToolbarItem(for: target)
-            detailActionToolbarItem(for: target)
-        }
-    }
-
-    private var collapsedSidebarRecordControl: some View {
-        HStack(spacing: 0) {
-            if showsLiveToolbarPill {
-                liveRecordingToolbarControl(height: 32)
-            } else {
-                sidebarRecordButton(height: 32)
-            }
-            Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    @ToolbarContentBuilder
-    private var detailSidebarCollapsedToolbarItem: some ToolbarContent {
-        if columnVisibility == .detailOnly {
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .navigation) {
-                    collapsedSidebarRecordControl
-                }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItem(placement: .navigation) {
-                    collapsedSidebarRecordControl
-                }
-            }
-            #else
-            ToolbarItem(placement: .navigation) {
-                collapsedSidebarRecordControl
-            }
-            #endif
-        }
+        let target = detailToolbarTarget
+        detailCompactHeaderToolbarItem(for: target)
+        detailToolbarSpacer
+        detailFindToolbarItem(for: target)
+        detailActionToolbarItem(for: target)
     }
 
     @ToolbarContentBuilder
@@ -853,7 +887,7 @@ struct LibraryView: View {
                         let hadQueryOrSearch = !search.query.isEmpty || search.visible
                         search.close()
                         if isFloating && !hadQueryOrSearch {
-                            floatingSidebarOpen = false
+                            setFloatingSidebarOpen(false)
                         }
                     }
                 )
@@ -874,7 +908,7 @@ struct LibraryView: View {
                             sidebarSearchPresented: sidebarSearchPresented
                         )
                         presentation.didPickSearchResult()
-                        floatingSidebarOpen = presentation.floatingSidebarOpen
+                        setFloatingSidebarOpen(presentation.floatingSidebarOpen)
                     }
                 )
             } else {
@@ -989,7 +1023,7 @@ struct LibraryView: View {
                                         if NSEvent.modifierFlags.intersection([.command, .shift]).isEmpty {
                                             store.selectedKey = meeting.libraryKey
                                             openSelection(userInitiated: true)
-                                            if floatingSidebarOpen { floatingSidebarOpen = false }
+                                            if floatingSidebarOpen { setFloatingSidebarOpen(false) }
                                             LibraryKeyboardMenu.focusList()
                                             DispatchQueue.main.async { LibraryKeyboardMenu.focusList() }
                                         }
