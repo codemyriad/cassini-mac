@@ -51,6 +51,7 @@ struct LibraryView: View {
     @State private var importer = LibraryImportCoordinator.shared
     @State private var dropState: LibraryDropState = .idle
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.appearsActive) private var appearsActive
     private var showsFirstRun: Bool {
         store.loaded && store.meetings.isEmpty && importer.transientItems.isEmpty && !store.offline
     }
@@ -156,6 +157,13 @@ struct LibraryView: View {
                 window.setAccessibilityIdentifier("cassini-library-window")
                 window.backgroundColor = showsFirstRun ? NSColor(CassiniTheme.surface) : .windowBackgroundColor
                 ScrollEdgeChrome.configureUnifiedWindow(window)
+                if let toolbar = window.toolbar {
+                    for index in toolbar.items.indices.reversed() {
+                        if toolbar.items[index].itemIdentifier == .toggleSidebar {
+                            toolbar.removeItem(at: index)
+                        }
+                    }
+                }
                 window.titleVisibility = .hidden
                 RecordingConfirmation.attach(to: window)
                 WindowClickAwayFocusController.attach(to: window) { endedControl in
@@ -343,6 +351,7 @@ struct LibraryView: View {
             sidebarColumn(isFloating: false)
                 .cassiniSidebarBackground()
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebarWidth = $0 }
+                .toolbar(removing: .sidebarToggle)
                 .toolbar {
                     sidebarToolbar
                 }
@@ -491,7 +500,7 @@ struct LibraryView: View {
     }
 
     private var standardToolbarPillHeight: CGFloat {
-        if #available(macOS 26.0, *) { return 34 }
+        if #available(macOS 26.0, *) { return 32 }
         return 28
     }
 
@@ -506,55 +515,49 @@ struct LibraryView: View {
         .accessibilityIdentifier("toolbar-sidebar-toggle")
     }
 
-    @ViewBuilder
     private var sidebarImportButton: some View {
         let enabled = !LibraryMoveCoordinator.shared.busy && LibraryLocationModel.shared.available
-        let button = Button {
+        let size = standardToolbarPillHeight
+        return Button {
             LegacyOpening.chooseDocuments()
         } label: {
             ImportTrayIcon(size: 15, strokeWidth: 1.8)
+                .foregroundStyle(enabled ? CassiniTheme.ink : CassiniTheme.ink3)
+                .frame(width: size, height: size)
+                .modifier(SidebarGlassCircleModifier())
+                .contentShape(Circle())
         }
+        .buttonStyle(.plain)
+        .opacity(appearsActive ? 1.0 : 0.65)
         .disabled(!enabled)
         .help(UXText.text("import.action"))
         .accessibilityLabel(UXText.text("import.action"))
         .accessibilityIdentifier("toolbar-import")
-
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            button
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-        } else {
-            button
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
-        }
-        #else
-        button
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.circle)
-        #endif
     }
 
     private var sidebarRecordToolbarButton: some View {
         let enabled = RecordingOverview.canStart
         let title = UXText.text("common.record")
+        let height = standardToolbarPillHeight
         return Button {
             sessionPlayback.stop()
             RecordCoordinator.shared.request(parent: store.context.root)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Circle()
                     .fill(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 8, height: 8)
                 Text(title)
-                    .fontWeight(.semibold)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 12)
+            .frame(minWidth: 84, minHeight: height, maxHeight: height)
+            .background(enabled ? CassiniTheme.record : CassiniTheme.chipFill, in: Capsule())
+            .contentShape(Capsule())
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.capsule)
-        .tint(CassiniTheme.record)
+        .buttonStyle(.plain)
+        .opacity(appearsActive ? 1.0 : 0.72)
         .disabled(!enabled)
         .help(title)
         .accessibilityLabel(title)
@@ -562,7 +565,7 @@ struct LibraryView: View {
     }
 
     private var sidebarImportAndRecordGroup: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             sidebarImportButton
             if showsLiveToolbarPill {
                 liveRecordingToolbarControl(height: standardToolbarPillHeight)
@@ -570,32 +573,39 @@ struct LibraryView: View {
                 sidebarRecordToolbarButton
             }
         }
+        .frame(height: standardToolbarPillHeight)
         .fixedSize()
     }
 
     /// Option C (D-1199 items 20–22): one sidebar toggle next to window buttons,
-    /// one standard Import button and one standard prominent Record button (or live pill)
-    /// 8 pt apart in every state. Populated on the sidebar column while open and on the
-    /// detail column while collapsed so neither macOS 15 (duplication) nor macOS 27 (hiding)
-    /// drops or duplicates items.
+    /// one Import button and one prominent red Record button (or matching-height live pill)
+    /// 8 pt apart at the sidebar's right-hand edge while open, and after the sidebar button
+    /// while collapsed.
     @ToolbarContentBuilder
     private var sidebarToolbar: some ToolbarContent {
         if columnVisibility != .detailOnly {
-            ToolbarItem(placement: .navigation) {
+            ToolbarItem(placement: .primaryAction) {
                 sidebarToggleToolbarButton
             }
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
+                ToolbarSpacer(.flexible, placement: .primaryAction)
                 ToolbarItem(placement: .primaryAction) {
                     sidebarImportAndRecordGroup
                 }
                 .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItem(placement: .primaryAction) {
+                    Spacer()
+                }
+                ToolbarItem(placement: .primaryAction) {
                     sidebarImportAndRecordGroup
                 }
             }
             #else
+            ToolbarItem(placement: .primaryAction) {
+                Spacer()
+            }
             ToolbarItem(placement: .primaryAction) {
                 sidebarImportAndRecordGroup
             }

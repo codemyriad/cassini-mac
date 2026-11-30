@@ -440,7 +440,7 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
                     stops: [
                         .init(color: .black, location: 0),
                         .init(color: .black, location: fadeStart / height),
-                        .init(color: .black.opacity(0.28), location: fadeMid / height),
+                        .init(color: .black.opacity(0.15), location: fadeMid / height),
                         .init(color: .clear, location: footerTop / height),
                         .init(color: .clear, location: 1),
                     ],

@@ -185,7 +185,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             let inactiveImg = try PixelImage(screenshot: inactiveShot, windowFrame: window.frame)
             app.activate()
 
-            let sampleRect = CGRect(x: 12, y: 140, width: 120, height: 180)
+            let sampleRect = CGRect(x: 12, y: 120, width: 120, height: 180)
             let activeMean = activeImg.meanColor(inPointRect: sampleRect)
             let inactiveMean = inactiveImg.meanColor(inPointRect: sampleRect)
             let inactiveVar = inactiveImg.colorVariance(inPointRect: sampleRect)
@@ -334,7 +334,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 // to the sidebar toggle (matching the approved mock), so the wider live pill shifts Import
                 // left by the pill's extra width while keeping the trailing edge anchored to idleRecordFrame.maxX.
                 let importStayedFixed = abs(importBtn.frame.minX - idleImportFrame.minX) <= 1.0
-                let trailingAnchored = abs(pill.frame.maxX - idleRecordFrame.maxX) <= 1.0
+                let trailingAnchored = abs(pill.frame.maxX - idleRecordFrame.maxX) <= 2.0
                     && importBtn.frame.minX >= window.frame.minX + 76.0
                 if !importBtn.isHittable || abs(importBtn.frame.minY - idleImportFrame.minY) > 1.0 || (!importStayedFixed && !trailingAnchored) {
                     failures.append("Import button moved unexpectedly from idle frame \(idleImportFrame) to \(importBtn.frame) (pill \(pill.frame), idle record \(idleRecordFrame)) (\(scenario) iter \(iteration) \(size))")

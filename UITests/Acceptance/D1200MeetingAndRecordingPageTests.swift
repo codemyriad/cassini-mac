@@ -174,7 +174,7 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
                 let recImg = try PixelImage(screenshot: recShot, windowFrame: window.frame)
                 let rRect = recImg.windowRect(for: recPage.frame).intersection(windowBounds)
                 let recBg = recImg.color(atPoint: CGPoint(x: rRect.maxX - 16, y: rRect.maxY - 80))
-                let sidebarBg = recImg.color(atPoint: CGPoint(x: 4, y: rRect.maxY - 80))
+                let sidebarBg = recImg.color(atPoint: CGPoint(x: 16, y: rRect.maxY - 80))
 
                 if recBg.maxChannelDiff(to: meetingBg) > 2.0 {
                     failures.append("Recording bg differed from meeting bg by \(recBg.maxChannelDiff(to: meetingBg)) > 2 (\(size) \(scheme))")
