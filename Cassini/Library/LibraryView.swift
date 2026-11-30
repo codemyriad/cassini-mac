@@ -51,7 +51,6 @@ struct LibraryView: View {
     @State private var importer = LibraryImportCoordinator.shared
     @State private var dropState: LibraryDropState = .idle
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.appearsActive) private var appearsActive
     private var showsFirstRun: Bool {
         store.loaded && store.meetings.isEmpty && importer.transientItems.isEmpty && !store.offline
     }
@@ -500,87 +499,94 @@ struct LibraryView: View {
     }
 
     private var standardToolbarPillHeight: CGFloat {
-        if #available(macOS 26.0, *) { return 32 }
+        if #available(macOS 26.0, *) { return 36 }
         return 28
     }
 
-    private var sidebarToggleToolbarButton: some View {
-        Button {
-            toggleSidebar()
-        } label: {
-            Image(systemName: "sidebar.left")
+    /// On macOS 15, SwiftUI's NSToolbarItemViewer copies a direct child Button's
+    /// accessibilityIdentifier onto both the viewer and inner NSButton (2 hittable matches).
+    /// Wrapping in HStack(spacing: 0) on macOS 15 avoids the duplicate AX node while keeping
+    /// pure standalone ToolbarItem Buttons on macOS 26+.
+    @ViewBuilder
+    private func toolbarButtonContainer<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content()
+        } else {
+            HStack(spacing: 0) {
+                content()
+            }
         }
-        .help("\(sidebarToggleLabel) (⌃⌘S)")
-        .accessibilityLabel(sidebarToggleLabel)
-        .accessibilityIdentifier("toolbar-sidebar-toggle")
+    }
+
+    private var sidebarToggleToolbarButton: some View {
+        toolbarButtonContainer {
+            Button {
+                toggleSidebar()
+            } label: {
+                Image(systemName: "sidebar.left")
+            }
+            .help("\(sidebarToggleLabel) (⌃⌘S)")
+            .accessibilityLabel(sidebarToggleLabel)
+            .accessibilityIdentifier("toolbar-sidebar-toggle")
+        }
     }
 
     private var sidebarImportButton: some View {
         let enabled = !LibraryMoveCoordinator.shared.busy && LibraryLocationModel.shared.available
-        let size = standardToolbarPillHeight
-        return Button {
-            LegacyOpening.chooseDocuments()
-        } label: {
-            ImportTrayIcon(size: 15, strokeWidth: 1.8)
-                .foregroundStyle(enabled ? CassiniTheme.ink : CassiniTheme.ink3)
-                .frame(width: size, height: size)
-                .modifier(SidebarGlassCircleModifier())
-                .contentShape(Circle())
+        return toolbarButtonContainer {
+            Button {
+                LegacyOpening.chooseDocuments()
+            } label: {
+                ImportTrayIcon(size: 15, strokeWidth: 1.8)
+            }
+            .disabled(!enabled)
+            .help(UXText.text("import.action"))
+            .accessibilityLabel(UXText.text("import.action"))
+            .accessibilityIdentifier("toolbar-import")
         }
-        .buttonStyle(.plain)
-        .opacity(appearsActive ? 1.0 : 0.65)
-        .disabled(!enabled)
-        .help(UXText.text("import.action"))
-        .accessibilityLabel(UXText.text("import.action"))
-        .accessibilityIdentifier("toolbar-import")
     }
 
+    @ViewBuilder
     private var sidebarRecordToolbarButton: some View {
         let enabled = RecordingOverview.canStart
         let title = UXText.text("common.record")
-        let height = standardToolbarPillHeight
-        return Button {
+        let button = Button {
             sessionPlayback.stop()
             RecordCoordinator.shared.request(parent: store.context.root)
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Circle()
                     .fill(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
-                    .frame(width: 8, height: 8)
+                    .frame(width: 7, height: 7)
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
+                    .fontWeight(.semibold)
             }
-            .padding(.horizontal, 12)
-            .frame(minWidth: 84, minHeight: height, maxHeight: height)
-            .background(enabled ? CassiniTheme.record : CassiniTheme.chipFill, in: Capsule())
-            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .opacity(appearsActive ? 1.0 : 0.72)
+        .tint(CassiniTheme.record)
         .disabled(!enabled)
         .help(title)
         .accessibilityLabel(title)
         .accessibilityIdentifier("toolbar-record")
-    }
 
-    private var sidebarImportAndRecordGroup: some View {
-        HStack(alignment: .center, spacing: 8) {
-            sidebarImportButton
-            if showsLiveToolbarPill {
-                liveRecordingToolbarControl(height: standardToolbarPillHeight)
-            } else {
-                sidebarRecordToolbarButton
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            button.buttonStyle(.glassProminent)
+        } else {
+            HStack(spacing: 0) {
+                button.buttonStyle(.borderedProminent)
             }
         }
-        .frame(height: standardToolbarPillHeight)
-        .fixedSize()
+        #else
+        HStack(spacing: 0) {
+            button.buttonStyle(.borderedProminent)
+        }
+        #endif
     }
 
-    /// Option C (D-1199 items 20–22): one sidebar toggle next to window buttons,
-    /// one Import button and one prominent red Record button (or matching-height live pill)
-    /// 8 pt apart at the sidebar's right-hand edge while open, and after the sidebar button
-    /// while collapsed.
+    /// Option C (D-1199 items 20–22): standard toolbar buttons as separate ToolbarItems
+    /// (no app-drawn circles or fixed heights). Sidebar toggle next to window buttons;
+    /// Import and Record (or live pill) at the sidebar's right-hand edge while open,
+    /// and after the sidebar button while collapsed.
     @ToolbarContentBuilder
     private var sidebarToolbar: some ToolbarContent {
         if columnVisibility != .detailOnly {
@@ -590,26 +596,41 @@ struct LibraryView: View {
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 ToolbarSpacer(.flexible, placement: .primaryAction)
-                ToolbarItem(placement: .primaryAction) {
-                    sidebarImportAndRecordGroup
-                }
-                .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItem(placement: .primaryAction) {
                     Spacer()
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    sidebarImportAndRecordGroup
                 }
             }
             #else
             ToolbarItem(placement: .primaryAction) {
                 Spacer()
             }
-            ToolbarItem(placement: .primaryAction) {
-                sidebarImportAndRecordGroup
-            }
             #endif
+            ToolbarItem(placement: .primaryAction) {
+                sidebarImportButton
+            }
+            if showsLiveToolbarPill {
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *) {
+                    ToolbarItem(placement: .primaryAction) {
+                        liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .primaryAction) {
+                        liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                    }
+                }
+                #else
+                ToolbarItem(placement: .primaryAction) {
+                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                }
+                #endif
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    sidebarRecordToolbarButton
+                }
+            }
         }
     }
 
@@ -717,22 +738,31 @@ struct LibraryView: View {
             ToolbarItem(placement: .navigation) {
                 sidebarToggleToolbarButton
             }
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .navigation) {
-                    sidebarImportAndRecordGroup
+            ToolbarItem(placement: .navigation) {
+                sidebarImportButton
+            }
+            if showsLiveToolbarPill {
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *) {
+                    ToolbarItem(placement: .navigation) {
+                        liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .navigation) {
+                        liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                    }
                 }
-                .sharedBackgroundVisibility(.hidden)
+                #else
+                ToolbarItem(placement: .navigation) {
+                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                }
+                #endif
             } else {
                 ToolbarItem(placement: .navigation) {
-                    sidebarImportAndRecordGroup
+                    sidebarRecordToolbarButton
                 }
             }
-            #else
-            ToolbarItem(placement: .navigation) {
-                sidebarImportAndRecordGroup
-            }
-            #endif
         }
         detailCompactHeaderToolbarItem(for: target)
         detailToolbarSpacer

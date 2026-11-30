@@ -382,20 +382,6 @@ struct MeetingWindowTitleView: View {
     }
 }
 
-struct SidebarGlassCircleModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: .circle)
-        } else {
-            content.background(CassiniTheme.chipFill, in: Circle())
-        }
-        #else
-        content.background(CassiniTheme.chipFill, in: Circle())
-        #endif
-    }
-}
-
 struct FloatingSidebarGlassModifier: ViewModifier {
     let cornerRadius: CGFloat
 
@@ -440,7 +426,7 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
                     stops: [
                         .init(color: .black, location: 0),
                         .init(color: .black, location: fadeStart / height),
-                        .init(color: .black.opacity(0.15), location: fadeMid / height),
+                        .init(color: .black.opacity(0.28), location: fadeMid / height),
                         .init(color: .clear, location: footerTop / height),
                         .init(color: .clear, location: 1),
                     ],

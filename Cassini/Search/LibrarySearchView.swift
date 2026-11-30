@@ -290,6 +290,8 @@ struct LibrarySearchField: NSViewRepresentable {
         )
         field.setAccessibilityLabel(UXText.text("search.field.a11y"))
         field.setAccessibilityIdentifier("library-search-field")
+        field.sendsWholeSearchString = false
+        field.sendsSearchStringImmediately = true
         bindCancelButton(of: field, to: context.coordinator)
         return field
     }
@@ -314,12 +316,19 @@ struct LibrarySearchField: NSViewRepresentable {
         }
     }
     private func bindCancelButton(of field: NSSearchField, to coordinator: Coordinator) {
-        if let cell = field.cell as? NSSearchFieldCell {
+        if let cell = field.cell as? BrandedSearchFieldCell {
+            cell.onCancel = { [weak coordinator] in
+                coordinator?.cancel()
+            }
+            cell.cancelButtonCell?.target = coordinator
+            cell.cancelButtonCell?.action = #selector(Coordinator.cancel)
+        } else if let cell = field.cell as? NSSearchFieldCell {
             cell.cancelButtonCell?.target = coordinator
             cell.cancelButtonCell?.action = #selector(Coordinator.cancel)
         }
     }
     final class BrandedSearchFieldCell: NSSearchFieldCell {
+        var onCancel: (() -> Void)?
         private var hasText: Bool {
             if !stringValue.isEmpty { return true }
             if let editor = (controlView as? NSControl)?.currentEditor(), !editor.string.isEmpty {
@@ -329,18 +338,31 @@ struct LibrarySearchField: NSViewRepresentable {
         }
         override func searchButtonRect(forBounds rect: NSRect) -> NSRect {
             let base = super.searchButtonRect(forBounds: rect)
+            let w: CGFloat = base.width > 0 ? base.width : 14
+            let h: CGFloat = base.height > 0 ? base.height : 14
             // D-1199 item 27: centre the magnifier 14 pt from the leading rounded end.
-            let x = rect.minX + 14 - base.width / 2
-            let y = rect.minY + (rect.height - base.height) / 2
-            return NSRect(x: x, y: y, width: base.width, height: base.height)
+            let x = rect.minX + 14 - w / 2
+            let y = rect.minY + (rect.height - h) / 2
+            return NSRect(x: x, y: y, width: w, height: h)
         }
         override func cancelButtonRect(forBounds rect: NSRect) -> NSRect {
             guard hasText else { return .zero }
             let base = super.cancelButtonRect(forBounds: rect)
+            let w: CGFloat = base.width > 0 ? base.width : 14
+            let h: CGFloat = base.height > 0 ? base.height : 14
             // D-1199 item 27: centre the × 14 pt from the trailing rounded end (7 pt clear around 14 pt ×).
-            let x = rect.maxX - 14 - base.width / 2
-            let y = rect.minY + (rect.height - base.height) / 2
-            return NSRect(x: x, y: y, width: base.width, height: base.height)
+            let x = rect.maxX - 14 - w / 2
+            let y = rect.minY + (rect.height - h) / 2
+            return NSRect(x: x, y: y, width: w, height: h)
+        }
+        override func trackMouse(with event: NSEvent, in cellFrame: NSRect, of controlView: NSView, untilMouseUp flag: Bool) -> Bool {
+            let point = controlView.convert(event.locationInWindow, from: nil)
+            let cancelRect = cancelButtonRect(forBounds: cellFrame)
+            if !cancelRect.isEmpty, cancelRect.insetBy(dx: -3, dy: -3).contains(point) {
+                onCancel?()
+                return true
+            }
+            return super.trackMouse(with: event, in: cellFrame, of: controlView, untilMouseUp: flag)
         }
         override func searchTextRect(forBounds rect: NSRect) -> NSRect {
             let minX = searchButtonRect(forBounds: rect).maxX + 4
@@ -471,6 +493,11 @@ struct LibrarySearchField: NSViewRepresentable {
             }
             parent.text = field.stringValue
             parent.onChange()
+        }
+        func searchFieldDidEndSearching(_ sender: NSSearchField) {
+            if sender.stringValue.isEmpty {
+                cancel()
+            }
         }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if commandSelector == #selector(NSResponder.cancelOperation(_:)) { cancel(); return true }

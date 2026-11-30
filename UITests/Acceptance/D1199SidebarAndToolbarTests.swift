@@ -459,4 +459,61 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
 
         XCTAssertTrue(failures.isEmpty, "[D-1199-item28] \(failures.joined(separator: "; "))")
     }
+
+    /// Step 1 visual capture: sequential transition frames during sidebar open and close
+    /// at 1120, 900, and 560 pt, light and dark, idle and recording.
+    @MainActor func testStep1SidebarTransitionFrames() throws {
+        func captureStrip(window: XCUIElement, prefix: String, toggle: () -> Void) {
+            _ = attachWindowScreenshot(window, name: "\(prefix)-f0-before")
+            toggle()
+            for frame in 1...6 {
+                _ = attachWindowScreenshot(window, name: "\(prefix)-f\(frame)")
+            }
+        }
+
+        for dark in [false, true] {
+            let scheme = dark ? "dark" : "light"
+            for size in ["1120x720", "900x720", "560x720"] {
+                let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+                defer { app.terminate() }
+                let window = app.windows["cassini-library-window"]
+                XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
+                let toggle = window.buttons["toolbar-sidebar-toggle"].firstMatch
+                XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
+
+                if size == "1120x720" {
+                    captureStrip(window: window, prefix: "d1199-step1-idle-close-\(size)-\(scheme)") { toggle.click() }
+                    captureStrip(window: window, prefix: "d1199-step1-idle-open-\(size)-\(scheme)") { toggle.click() }
+                } else {
+                    captureStrip(window: window, prefix: "d1199-step1-idle-open-\(size)-\(scheme)") { toggle.click() }
+                    captureStrip(window: window, prefix: "d1199-step1-idle-close-\(size)-\(scheme)") { toggle.click() }
+                }
+            }
+
+            // Recording state at 1120 and 900
+            for size in ["1120x720", "900x720"] {
+                let recApp = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: seededRecordingArgs())
+                defer { recApp.terminate() }
+                let recWin = recApp.windows["cassini-library-window"]
+                XCTAssertTrue(recWin.waitForExistence(timeout: 20), recApp.debugDescription)
+                let recordBtn = recWin.buttons["toolbar-record"].firstMatch
+                XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), recApp.debugDescription)
+                recordBtn.click()
+                if recWin.sheets.buttons["record-first-start"].waitForExistence(timeout: 3) {
+                    recWin.sheets.buttons["record-first-start"].click()
+                }
+                _ = recWin.descendants(matching: .any)["toolbar-live-pill"].firstMatch.waitForExistence(timeout: 10)
+                let toggle = recWin.buttons["toolbar-sidebar-toggle"].firstMatch
+                XCTAssertTrue(toggle.waitForExistence(timeout: 10), recApp.debugDescription)
+
+                if size == "1120x720" {
+                    captureStrip(window: recWin, prefix: "d1199-step1-rec-close-\(size)-\(scheme)") { toggle.click() }
+                    captureStrip(window: recWin, prefix: "d1199-step1-rec-open-\(size)-\(scheme)") { toggle.click() }
+                } else {
+                    captureStrip(window: recWin, prefix: "d1199-step1-rec-open-\(size)-\(scheme)") { toggle.click() }
+                    captureStrip(window: recWin, prefix: "d1199-step1-rec-close-\(size)-\(scheme)") { toggle.click() }
+                }
+            }
+        }
+    }
 }

@@ -194,7 +194,8 @@ final class D1198MeetingListTests: AcceptanceTestCase {
                 let fadeContrast = img.maxContrast(inPointRect: fadeBand, against: ground)
                 let upperContrast = img.maxContrast(inPointRect: upperBand, against: ground)
                 if !(fadeContrast < upperContrast * 0.5) {
-                    failures.append("Fade contrast \(fadeContrast) not < half of upper \(upperContrast) (\(size) \(scheme))")
+                    let fMean = img.meanColor(inPointRect: fadeBand); let uMean = img.meanColor(inPointRect: upperBand)
+                    failures.append("Fade contrast \(fadeContrast) not < half of upper \(upperContrast) (\(size) \(scheme); ground=\(ground), fadeMean=\(fMean), upperMean=\(uMean))")
                 }
             }
         }
