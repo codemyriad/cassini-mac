@@ -206,14 +206,45 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             let window = app.windows["cassini-library-window"]
             let meetingPane = window.descendants(matching: .any)["meeting-page"].firstMatch
             XCTAssertTrue(meetingPane.waitForExistence(timeout: 20), app.debugDescription)
-            _ = attachWindowScreenshot(window, name: "b19-sidebar-width-\(size)-light")
+            let shot = attachWindowScreenshot(window, name: "b19-sidebar-width-\(size)-light")
 
-            let sidebarWidth = meetingPane.frame.minX - window.frame.minX
+            let axSidebarWidth = meetingPane.frame.minX - window.frame.minX
+            let sidebarWidth: CGFloat
+            let visibleMeetingWidth: CGFloat
+            if axSidebarWidth > 1.0 {
+                sidebarWidth = axSidebarWidth
+                visibleMeetingWidth = meetingPane.frame.width
+            } else {
+                // On macOS 26/27 (Liquid Glass), NavigationSplitView extends the detail column
+                // underneath the translucent sidebar so meetingPane.frame.minX == window.frame.minX.
+                // Measure the rendered sidebar-to-meeting boundary directly in the screenshot from
+                // the meeting pane's leading white margin leftward to the sidebar edge.
+                let inlineTitle = window.descendants(matching: .any)["meeting-inline-title"].firstMatch
+                XCTAssertTrue(inlineTitle.waitForExistence(timeout: 10), app.debugDescription)
+                let img = try PixelImage(screenshot: shot, windowFrame: window.frame)
+                let startXPt = max(10.0, min(window.frame.width - 16.0, inlineTitle.frame.minX - window.frame.minX - 4.0))
+                let startPx = Int((startXPt * img.scale).rounded(.down))
+                var edges: [CGFloat] = []
+                for yPt in [CGFloat(120), 200, 300, 400, 500] {
+                    let py = max(0, min(img.height - 1, Int((yPt * img.scale).rounded())))
+                    let ground = img.pixelColor(px: startPx, py: py)
+                    for px in stride(from: startPx - 1, through: 0, by: -1) {
+                        if img.pixelColor(px: px, py: py).maxChannelDiff(to: ground) > 4.0 {
+                            edges.append(CGFloat(px + 1) / img.scale)
+                            break
+                        }
+                    }
+                }
+                edges.sort()
+                sidebarWidth = edges.isEmpty ? 0.0 : edges[edges.count / 2]
+                visibleMeetingWidth = window.frame.width - sidebarWidth
+            }
+
             if abs(sidebarWidth - 390.0) > 2.0 {
                 failures.append("Sidebar width at \(size) was \(sidebarWidth), expected 390 ±2")
             }
-            if size == "920x720" && meetingPane.frame.width < 520.0 {
-                failures.append("Meeting pane width at 920 was \(meetingPane.frame.width), expected >= 520")
+            if size == "920x720" && visibleMeetingWidth < 520.0 {
+                failures.append("Meeting pane width at 920 was \(visibleMeetingWidth), expected >= 520")
             }
         }
 
@@ -247,6 +278,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
             ).firstMatch
             let idleImportFrame = importBtn.frame
+            let idleRecordFrame = recordBtn.frame
             let idleSidebarFrame = sidebarToggle.exists ? sidebarToggle.frame : nil
 
             func dismissRecordFirstSheetIfNeeded() {
@@ -292,8 +324,15 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 if abs(gap - 8.0) > 1.0 {
                     failures.append("Live pill gap \(gap) != 8 ±1 after Import (\(scenario) iter \(iteration) \(size))")
                 }
-                if abs(importBtn.frame.minX - idleImportFrame.minX) > 1.0 || abs(importBtn.frame.minY - idleImportFrame.minY) > 1.0 {
-                    failures.append("Import button moved from idle frame \(idleImportFrame) to \(importBtn.frame) (\(scenario) iter \(iteration) \(size))")
+                // On macOS 15 the sidebar toolbar group stays leading-aligned (Import minX stays fixed).
+                // On macOS 26/27 (Liquid Glass) the sidebar toolbar group sits at the trailing edge next
+                // to the sidebar toggle (matching the approved mock), so the wider live pill shifts Import
+                // left by the pill's extra width while keeping the trailing edge anchored to idleRecordFrame.maxX.
+                let importStayedFixed = abs(importBtn.frame.minX - idleImportFrame.minX) <= 1.0
+                let trailingAnchored = abs(pill.frame.maxX - idleRecordFrame.maxX) <= 1.0
+                    && importBtn.frame.minX >= window.frame.minX + 76.0
+                if !importBtn.isHittable || abs(importBtn.frame.minY - idleImportFrame.minY) > 1.0 || (!importStayedFixed && !trailingAnchored) {
+                    failures.append("Import button moved unexpectedly from idle frame \(idleImportFrame) to \(importBtn.frame) (pill \(pill.frame), idle record \(idleRecordFrame)) (\(scenario) iter \(iteration) \(size))")
                 }
                 if let expectedSidebar = idleSidebarFrame, sidebarToggle.exists {
                     if abs(sidebarToggle.frame.minX - expectedSidebar.minX) > 1.0 || abs(sidebarToggle.frame.minY - expectedSidebar.minY) > 1.0 {
