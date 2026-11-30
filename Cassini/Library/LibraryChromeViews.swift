@@ -471,6 +471,35 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
     }
 }
 
+/// Item 30: on macOS 26+, places the sidebar top controls (search field + filter bar)
+/// in a `safeAreaBar(edge: .top)` with `.scrollEdgeEffectStyle(.soft, for: .top)` so
+/// the scrolling list fades softly beneath them. macOS 15 keeps a standard `VStack`.
+struct SidebarTopControlsModifier<Header: View>: ViewModifier {
+    let header: () -> Header
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            content
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .safeAreaBar(edge: .top, spacing: 0) {
+                    header()
+                }
+        } else {
+            VStack(spacing: 0) {
+                header()
+                content
+            }
+        }
+        #else
+        VStack(spacing: 0) {
+            header()
+            content
+        }
+        #endif
+    }
+}
+
 struct SidebarDropFooterModifier<Footer: View>: ViewModifier {
     let footer: () -> Footer
 

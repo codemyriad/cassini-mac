@@ -87,7 +87,7 @@ struct AppCommands: Commands {
             }.keyboardShortcut(.delete,modifiers:.command).disabled(speakerDialog || !MeetingTrashCoordinator.shared.commandEnabled)
         }
         CommandGroup(replacing: .sidebar) {
-            Button(UXText.text("library.listPane.a11y")) {
+            Button(UXText.mac(LibrarySidebarState.shared.isVisible ? "sidebar.hide" : "sidebar.show")) {
                 NotificationCenter.default.post(name: .cassiniToggleSidebar, object: nil)
             }
             .keyboardShortcut("s", modifiers: [.command, .control])

@@ -97,6 +97,8 @@ import Observation
     var tickedSummaryItems: Set<Int> = []
     func focusFind() { tab = .transcript; find.requestFocus() }
     var compactHeader = false
+    /// D-1199 item 25: 0...1 scroll progress driving the toolbar title opacity and 6 pt rise.
+    var compactHeaderProgress: CGFloat = 0
     private(set) var turnsRevision = 0
     var revealPositionMs: Int64?
     var revealTurnID: Int?

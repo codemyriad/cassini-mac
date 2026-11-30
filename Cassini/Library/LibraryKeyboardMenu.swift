@@ -230,7 +230,7 @@ struct LibraryRowOpenAnchor: NSViewRepresentable {
         private lazy var contextMenuRingLayer: CAShapeLayer = {
             let ring = CAShapeLayer()
             ring.fillColor = nil
-            ring.lineWidth = 2
+            ring.lineWidth = 1.5
             ring.masksToBounds = false
             ring.isHidden = true
             return ring
@@ -246,10 +246,10 @@ struct LibraryRowOpenAnchor: NSViewRepresentable {
             }
             contextMenuRingLayer.zPosition = 1000
             contextMenuRingLayer.frame = hostView.bounds
-            let rect = hostView.convert(bounds.insetBy(dx: -1, dy: -1), from: self)
-            contextMenuRingLayer.path = CGPath(roundedRect: rect, cornerWidth: 8, cornerHeight: 8, transform: nil)
+            let rect = hostView.convert(bounds.insetBy(dx: 0.75, dy: 0.75), from: self)
+            contextMenuRingLayer.path = CGPath(roundedRect: rect, cornerWidth: 10, cornerHeight: 10, transform: nil)
             effectiveAppearance.performAsCurrentDrawingAppearance {
-                contextMenuRingLayer.strokeColor = NSColor.controlAccentColor.cgColor
+                contextMenuRingLayer.strokeColor = NSColor.selectedContentBackgroundColor.cgColor
             }
         }
         func setContextMenuRingVisible(_ visible: Bool) {

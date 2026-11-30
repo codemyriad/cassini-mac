@@ -43,6 +43,14 @@ enum CassiniTheme {
     static let nsPaneGround: NSColor = CassiniTokens.ns.ground
     static let windowGround = CassiniTokens.ground
     static let surface = CassiniTokens.surface
+    /// Meeting & recording page background (D-1199 item 33): light mode stays white (`surface`),
+    /// dark mode stays `ground` (`#0D1015`) so the sidebar reads as its own lighter layer.
+    static let meetingPageBackground = Color(nsColor: NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return dark
+            ? CassiniTokens.groundEntry.resolvedNSColor(dark: true)
+            : CassiniTokens.surfaceEntry.resolvedNSColor(dark: false)
+    })
     static let raised = CassiniTokens.raised
     static let subtleWash = CassiniTokens.sunken
     static let cardRest = CassiniTokens.cardRest

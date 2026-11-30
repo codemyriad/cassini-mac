@@ -3,8 +3,8 @@ import AppKit
 import XCTest
 
 final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
-    /// Items 5 and 6: Closed sidebar toolbar has no hittable Import, exactly one Record, no overflow (»),
-    /// and shows toolbar-live-pill (with no Record) while recording.
+    /// Items 20–22 (replacing items 5 and 6): Closed sidebar toolbar keeps sidebar toggle,
+    /// one Import, and one Record (no overflow »), and shows toolbar-live-pill (with no Record) while recording.
     @MainActor func testClosedSidebarToolbar() throws {
         var failures: [String] = []
 
@@ -19,9 +19,14 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             }
             _ = attachWindowScreenshot(window, name: "b19-item5-6-closed-\(size)-light")
 
+            let toggles = window.buttons.matching(identifier: "toolbar-sidebar-toggle").allElementsBoundByIndex.filter(\.isHittable)
+            if toggles.count != 1 {
+                failures.append("Closed sidebar at \(size) had \(toggles.count) hittable toolbar-sidebar-toggle (expected 1)")
+            }
+
             let imports = window.buttons.matching(identifier: "toolbar-import").allElementsBoundByIndex.filter(\.isHittable)
-            if imports.count != 0 {
-                failures.append("Closed sidebar at \(size) had \(imports.count) hittable toolbar-import")
+            if imports.count != 1 {
+                failures.append("Closed sidebar at \(size) had \(imports.count) hittable toolbar-import (expected 1)")
             }
 
             let records = window.buttons.matching(identifier: "toolbar-record").allElementsBoundByIndex.filter(\.isHittable)
@@ -390,5 +395,66 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         }
 
         XCTAssertTrue(failures.isEmpty, "[D-1199-item11-live-pill] \(failures.joined(separator: "; "))")
+    }
+
+    /// Item 28: Clicking × in the sidebar search field clears the query, closes search results,
+    /// and restores the meeting list; Esc does the same.
+    @MainActor func testSearchCancelButtonClearsSearch() throws {
+        var failures: [String] = []
+
+        for dark in [false, true] {
+            let scheme = dark ? "dark" : "light"
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+            defer { app.terminate() }
+            let window = app.windows["cassini-library-window"]
+            XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
+
+            let field = sidebarSearchField(in: window)
+            XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+
+            // 1. Type query and click ×
+            field.click()
+            field.typeText("budget")
+            let hits = window.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH %@", "search-hit-")
+            )
+            if !waitFor({ hits.count > 0 }, timeout: 10) {
+                failures.append("Search hits did not appear after typing 'budget' (\(scheme))")
+                continue
+            }
+            _ = attachWindowScreenshot(window, name: "d1199-item28-before-cancel-\(scheme)")
+
+            let cancelBtn = field.buttons.firstMatch
+            if cancelBtn.exists && cancelBtn.isHittable {
+                cancelBtn.click()
+            } else {
+                // Click the × centre 14 pt from the trailing end of the 28 pt search field.
+                let dx = max(0.05, (field.frame.width - 14.0) / max(1.0, field.frame.width))
+                field.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).click()
+            }
+
+            if !waitFor({ (field.value as? String ?? "").isEmpty && hits.count == 0 }, timeout: 10) {
+                failures.append("Clicking × did not clear search field and close results (value='\(field.value as? String ?? "")', hits=\(hits.count), \(scheme))")
+            }
+            let cards = meetingCardRows(in: window)
+            if !waitFor({ cards.count > 0 }, timeout: 10) {
+                failures.append("Meeting list did not return after clicking × (\(scheme))")
+            }
+            _ = attachWindowScreenshot(window, name: "d1199-item28-after-cancel-\(scheme)")
+
+            // 2. Type query and press Esc
+            field.click()
+            field.typeText("budget")
+            if !waitFor({ hits.count > 0 }, timeout: 10) {
+                failures.append("Search hits did not appear before Esc (\(scheme))")
+                continue
+            }
+            window.typeKey(.escape, modifierFlags: [])
+            if !waitFor({ (field.value as? String ?? "").isEmpty && hits.count == 0 && cards.count > 0 }, timeout: 10) {
+                failures.append("Pressing Esc did not clear search field and restore meeting list (\(scheme))")
+            }
+        }
+
+        XCTAssertTrue(failures.isEmpty, "[D-1199-item28] \(failures.joined(separator: "; "))")
     }
 }

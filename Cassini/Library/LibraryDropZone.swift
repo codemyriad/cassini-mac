@@ -119,8 +119,9 @@ struct LibraryDropHintFooter: View {
     let entered: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .center, spacing: 6) {
             ImportTrayIcon(size: 14, strokeWidth: 2)
+                .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] }
             Text(UXText.text(entered ? "import.drop.enter" : "import.drop.rest"))
                 .lineLimit(1)
         }
@@ -135,61 +136,62 @@ struct LibraryDropHintFooter: View {
     }
 }
 
-/// Drop-target overlay over the meeting list (`L-25`, `DropImport.dc.html` states 2–4).
+/// Drop-target overlay over the meeting list or detail area (`L-25`, D-1199 item 31).
 struct LibraryDropListOverlay: View {
     let state: LibraryDropState
+    var inset: CGFloat = 4
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         switch state {
         case .idle:
             EmptyView()
         case .enteredWindow:
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(CassiniTheme.accent.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                .padding(8)
+            shape
+                .fill(CassiniTheme.accent.opacity(0.07))
+                .overlay(shape.strokeBorder(CassiniTheme.accent.opacity(0.55), lineWidth: 2))
+                .padding(inset)
                 .allowsHitTesting(false)
         case .supportedOverList:
-            let shape = RoundedRectangle(cornerRadius: 10)
             VStack(spacing: 8) {
                 ImportTrayIcon(size: 28, strokeWidth: 2)
                     .foregroundStyle(CassiniTheme.accent)
                 Text(UXText.text("import.drop.over"))
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(CassiniTheme.ink)
                     .multilineTextAlignment(.center)
                 Text(UXText.mac("import.drop.formats"))
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(CassiniTheme.ink2)
                     .multilineTextAlignment(.center)
             }
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(shape.fill(CassiniTheme.highlight.opacity(0.88)))
-            .overlay(shape.strokeBorder(CassiniTheme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
-            .padding(10)
+            .overlay(shape.strokeBorder(CassiniTheme.accent, lineWidth: 2))
+            .padding(inset)
             .allowsHitTesting(false)
             .accessibilityIdentifier("library-drop-overlay-supported")
         case .unsupportedOverList(let fileName):
-            let shape = RoundedRectangle(cornerRadius: 10)
             let formats = UXText.mac("import.drop.formats")
             VStack(spacing: 8) {
                 ImportErrorAlertIcon(size: 28)
                     .foregroundStyle(CassiniTheme.error)
                 Text(UXText.text("import.drop.cantImport", ["file": fileName]))
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(CassiniTheme.error)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(CassiniTheme.ink)
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
                 Text(UXText.text("import.drop.cantImport.detail", ["formats": formats]))
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(CassiniTheme.ink2)
                     .multilineTextAlignment(.center)
             }
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(shape.fill(CassiniTheme.errorTint.opacity(0.88)))
-            .overlay(shape.strokeBorder(CassiniTheme.error, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
-            .padding(10)
+            .overlay(shape.strokeBorder(CassiniTheme.error, lineWidth: 2))
+            .padding(inset)
             .allowsHitTesting(false)
             .accessibilityIdentifier("library-drop-overlay-unsupported")
         }

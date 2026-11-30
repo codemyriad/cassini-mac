@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
 import SwiftUI
 
-/// Neutral meeting card surface for desktop Library and Search lists (L-19, L-42, L-54).
+/// Neutral meeting card surface for desktop Library and Search lists (D-1199 item 32, D115 §6).
 /// The host owns selection, keyboard navigation, context menus, and content.
 struct MeetingCard<Content: View>: View {
     let isSelected: Bool
     var isContextMenuTarget: Bool = false
     private let content: Content
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appearsActive) private var appearsActive
     @State private var isHovered = false
+    @State private var isPressed = false
 
     init(isSelected: Bool, isContextMenuTarget: Bool = false, @ViewBuilder content: () -> Content) {
         self.isSelected = isSelected
@@ -17,20 +20,27 @@ struct MeetingCard<Content: View>: View {
     }
 
     enum Metrics {
-        static var radius: CGFloat { 7 }
+        static var radius: CGFloat { 10 }
         static var horizontalPadding: CGFloat { 10 }
         static var verticalPadding: CGFloat { 8 }
         static var border: CGFloat { 1 }
-        static var selectedInset: CGFloat { 0.5 }
-        static var interCardGap: CGFloat { 6 }
-        static var shadowRadius: CGFloat { 4 }
-        static var shadowY: CGFloat { 2 }
+        static var selectedBorder: CGFloat { 1.5 }
+        static var interCardGap: CGFloat { 7 }
+        static var restShadowRadius: CGFloat { 1 }
+        static var restShadowY: CGFloat { 1 }
     }
 
     var body: some View {
         let dark = scheme == .dark
-        let paint = MeetingCardPaint(dark: dark, selected: isSelected)
-        let shape = RoundedRectangle(cornerRadius: Metrics.radius)
+        let paint = MeetingCardPaint(
+            dark: dark,
+            selected: isSelected,
+            hovered: isHovered,
+            pressed: isPressed,
+            windowActive: appearsActive
+        )
+        let shape = RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous)
+        let borderWidth: CGFloat = (isSelected || isPressed) ? Metrics.selectedBorder : Metrics.border
         content
             .foregroundStyle(Color(nsColor: paint.ink))
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -39,82 +49,124 @@ struct MeetingCard<Content: View>: View {
             .padding(Metrics.border)
             .background {
                 shape.fill(Color(nsColor: paint.fill))
-                    .overlay {
-                        if isHovered && !isSelected {
-                            shape.fill(Color(nsColor: paint.ink).opacity(0.04))
-                        }
-                    }
-                    .shadow(color: Color(nsColor: paint.shadow), radius: Metrics.shadowRadius, y: Metrics.shadowY)
+                    .shadow(color: Color(nsColor: paint.shadow), radius: Metrics.restShadowRadius, y: Metrics.restShadowY)
             }
             .overlay {
-                shape.strokeBorder(Color(nsColor: paint.border),
-                    lineWidth: Metrics.border + (isSelected ? Metrics.selectedInset : 0))
+                shape.strokeBorder(Color(nsColor: paint.border), lineWidth: borderWidth)
             }
             .overlay {
                 if isContextMenuTarget {
-                    RoundedRectangle(cornerRadius: Metrics.radius + 1)
-                        .stroke(Color(nsColor: .controlAccentColor), lineWidth: 2)
-                        .padding(-1)
+                    shape
+                        .strokeBorder(Color(nsColor: .selectedContentBackgroundColor), lineWidth: Metrics.selectedBorder)
                         .allowsHitTesting(false)
                 }
             }
+            .contentShape(shape)
+            .animation(.easeInOut(duration: 0.1), value: isHovered)
             .onHover { isHovered = $0 }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if !isPressed { isPressed = true }
+                    }
+                    .onEnded { _ in
+                        if isPressed { isPressed = false }
+                    }
+            )
             .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-/// All colours originate in the generated token sheet. Mixtures use sRGB
-/// components, matching Row-Mac.dc.html's color-mix(in srgb, ...) spec (L-19, L-42, L-54).
+/// Meeting card surface colours for rest, hover, pressed, selected (active & inactive) (D-1199 item 32).
 struct MeetingCardPaint {
     let fill: NSColor
     let border: NSColor
     let ink: NSColor
     let shadow: NSColor
 
-    init(dark: Bool, selected: Bool) {
+    init(
+        dark: Bool,
+        selected: Bool,
+        hovered: Bool = false,
+        pressed: Bool = false,
+        windowActive: Bool = true
+    ) {
         ink = CassiniTokens.inkEntry.resolvedNSColor(dark: dark)
-        let surface = CassiniTokens.surfaceEntry.resolvedNSColor(dark: dark)
-        let raised = CassiniTokens.raisedEntry.resolvedNSColor(dark: dark)
-        if selected {
-            fill = dark ? Self.mix(ink, fraction: 0.07, into: raised) : surface
-            border = Self.mix(ink, fraction: dark ? 0.50 : 0.55, into: surface)
+        let selectionAccent = Self.resolvedSelectionColor(dark: dark)
+        let inactiveRing = Self.resolvedUnemphasizedSelectionColor(dark: dark)
+
+        let restFill: NSColor = dark
+            ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.045)
+            : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1.0)
+        let restBorder: NSColor = dark
+            ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.07)
+            : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.08)
+
+        if pressed {
+            fill = selectionAccent.withAlphaComponent(dark ? 0.28 : 0.18)
+            border = selectionAccent
+            shadow = .clear
+        } else if selected {
+            if windowActive {
+                fill = selectionAccent.withAlphaComponent(dark ? 0.20 : 0.11)
+                border = selectionAccent
+                shadow = .clear
+            } else {
+                fill = restFill
+                border = inactiveRing
+                shadow = dark ? .clear : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.06)
+            }
+        } else if hovered {
+            fill = dark
+                ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.085)
+                : NSColor(srgbRed: 0xF7 / 255.0, green: 0xF8 / 255.0, blue: 0xFA / 255.0, alpha: 1.0)
+            border = dark
+                ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.11)
+                : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.11)
+            shadow = dark ? .clear : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.06)
         } else {
-            fill = CassiniTokens.cardRestEntry.resolvedNSColor(dark: dark)
-            border = CassiniTokens.lineEntry.resolvedNSColor(dark: dark)
+            fill = restFill
+            border = restBorder
+            shadow = dark ? .clear : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.06)
         }
-        shadow = CassiniTokens.inkEntry.resolvedNSColor(dark: false)
-            .withAlphaComponent(selected && !dark ? 0.12 : 0)
+    }
+
+    private static func resolvedSelectionColor(dark: Bool) -> NSColor {
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        var resolved: NSColor = NSColor.selectedContentBackgroundColor
+        appearance?.performAsCurrentDrawingAppearance {
+            resolved = NSColor.selectedContentBackgroundColor.usingColorSpace(.sRGB) ?? NSColor.selectedContentBackgroundColor
+        }
+        return resolved
+    }
+
+    private static func resolvedUnemphasizedSelectionColor(dark: Bool) -> NSColor {
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        var resolved: NSColor = NSColor.unemphasizedSelectedContentBackgroundColor
+        appearance?.performAsCurrentDrawingAppearance {
+            resolved = NSColor.unemphasizedSelectedContentBackgroundColor.usingColorSpace(.sRGB)
+                ?? NSColor.unemphasizedSelectedContentBackgroundColor
+        }
+        return resolved
     }
 
     #if DEBUG
-    /// Pins the resting fill to card-rest in both modes (L-19, HARMONY §10.9) and checks
-    /// that the selected fill stays lighter than the resting fill in dark mode.
+    /// Validates D-1199 item 32 card state colours (rest, hover, active/inactive selection, pressed).
     static func nativeSelfTest() -> [String: Bool] {
-        func hex(_ color: NSColor) -> String? {
-            guard let srgb = color.usingColorSpace(.sRGB) else { return nil }
-            return String(format: "#%02X%02X%02X", Int((srgb.redComponent * 255).rounded()),
-                          Int((srgb.greenComponent * 255).rounded()), Int((srgb.blueComponent * 255).rounded()))
-        }
-        func luma(_ color: NSColor) -> CGFloat {
-            guard let c = color.usingColorSpace(.sRGB) else { return 0 }
-            return 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
-        }
         let restLight = MeetingCardPaint(dark: false, selected: false).fill
         let restDark = MeetingCardPaint(dark: true, selected: false).fill
-        let selectedDark = MeetingCardPaint(dark: true, selected: true).fill
+        let hoverDark = MeetingCardPaint(dark: true, selected: false, hovered: true).fill
+        let selectedDarkActive = MeetingCardPaint(dark: true, selected: true, windowActive: true).fill
+        let selectedDarkInactive = MeetingCardPaint(dark: true, selected: true, windowActive: false).fill
+        let pressedDark = MeetingCardPaint(dark: true, selected: true, pressed: true, windowActive: true).fill
         return [
-            "meetingCardRestLightIsCardRest": hex(restLight) == CassiniTokens.cardRestEntry.light.uppercased()
-                && hex(restLight) == "#FAFAFB",
-            "meetingCardRestDarkIsCardRest": hex(restDark) == CassiniTokens.cardRestEntry.dark.uppercased()
-                && hex(restDark) == "#171A20",
-            "meetingCardSelectedDarkLiftsAboveRest": luma(selectedDark) > luma(restDark) + 0.03,
+            "meetingCardRestLightIsWhite": abs(restLight.redComponent - 1) < 0.01 && abs(restLight.alphaComponent - 1) < 0.01,
+            "meetingCardRestDarkIsGlass": abs(restDark.alphaComponent - 0.045) < 0.01,
+            "meetingCardHoverDarkLifts": hoverDark.alphaComponent > restDark.alphaComponent,
+            "meetingCardSelectedActiveUsesAccentTint": abs(selectedDarkActive.alphaComponent - 0.20) < 0.01,
+            "meetingCardSelectedInactiveKeepsRestFill": abs(selectedDarkInactive.alphaComponent - restDark.alphaComponent) < 0.005,
+            "meetingCardPressedDeepensAccentTint": pressedDark.alphaComponent > selectedDarkActive.alphaComponent,
         ]
     }
     #endif
-
-    private static func mix(_ first: NSColor, fraction: CGFloat, into second: NSColor) -> NSColor {
-        NSColor(srgbRed: first.redComponent * fraction + second.redComponent * (1 - fraction),
-                green: first.greenComponent * fraction + second.greenComponent * (1 - fraction),
-                blue: first.blueComponent * fraction + second.blueComponent * (1 - fraction), alpha: 1)
-    }
 }

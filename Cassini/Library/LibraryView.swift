@@ -2,6 +2,12 @@
 import SwiftUI
 import CassiniLibrary
 
+@MainActor @Observable
+final class LibrarySidebarState {
+    static let shared = LibrarySidebarState()
+    var isVisible: Bool = true
+}
+
 struct LibraryView: View {
     @State private var search = LibrarySearchModel.shared
     @State private var trash = MeetingTrashCoordinator.shared
@@ -31,6 +37,9 @@ struct LibraryView: View {
     @State private var sidebarWidth: CGFloat = 390
     private var isNarrowWindow: Bool { toolbarWidth < Self.narrowSidebarThreshold }
     private var isFloatingSidebarVisible: Bool { isNarrowWindow && floatingSidebarOpen }
+    private var isSidebarVisible: Bool { isNarrowWindow ? floatingSidebarOpen : (columnVisibility != .detailOnly) }
+    private var sidebarToggleLabel: String { UXText.mac(isSidebarVisible ? "sidebar.hide" : "sidebar.show") }
+    private static let sidebarSlideAnimation: Animation = .easeInOut(duration: 0.45)
     private var showsEmbeddedSidebarSearch: Bool { true }
     @State private var recordCoordinator = RecordCoordinator.shared
     @State private var recorder = RecordingController.shared
@@ -93,12 +102,18 @@ struct LibraryView: View {
             if isNarrowWindow {
                 if newValue != .detailOnly {
                     columnVisibility = .detailOnly
-                    floatingSidebarOpen.toggle()
+                    withAnimation(Self.sidebarSlideAnimation) {
+                        floatingSidebarOpen.toggle()
+                    }
                 }
             } else {
                 autoCollapsedSidebar = false
                 userHidSidebar = (newValue == .detailOnly)
             }
+            LibrarySidebarState.shared.isVisible = isSidebarVisible
+        }
+        .onChange(of: floatingSidebarOpen) { _, _ in
+            LibrarySidebarState.shared.isVisible = isSidebarVisible
         }
         .onChange(of: search.query) { _, query in
             if !query.isEmpty {
@@ -163,31 +178,13 @@ struct LibraryView: View {
 
     var body: some View {
         chromeWrappedSurface
-        .toolbar {
-            if isFloatingSidebarVisible {
-                #if compiler(>=6.2)
-                if #available(macOS 26.0, *) {
-                    ToolbarItem(placement: .navigation) {
-                        sidebarToolbarActions
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .navigation) {
-                        sidebarToolbarActions
-                    }
-                }
-                #else
-                ToolbarItem(placement: .navigation) {
-                    sidebarToolbarActions
-                }
-                #endif
-            }
-        }
         .overlay(alignment: .leading) {
             if isNarrowWindow && floatingSidebarOpen {
                 floatingSidebarOverlay
+                    .zIndex(1)
             }
         }
+        .animation(Self.sidebarSlideAnimation, value: isFloatingSidebarVisible)
         .overlay {
             if rename.presentation == .speakers {
                 ZStack {
@@ -243,12 +240,7 @@ struct LibraryView: View {
             openSelection(userInitiated: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: .cassiniToggleSidebar)) { _ in
-            guard !showsFirstRun else { return }
-            if isNarrowWindow {
-                floatingSidebarOpen.toggle()
-            } else {
-                columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
-            }
+            toggleSidebar()
         }
         .onChange(of: store.selectedKeys) { _, _ in
             sessionPlayback.stop()
@@ -302,11 +294,16 @@ struct LibraryView: View {
         }
         .onOpenURL { LegacyOpening.openDocument($0) }
         .overlay {
+            let activeSidebarDropWidth: CGFloat? = {
+                if showsFirstRun { return nil }
+                if isFloatingSidebarVisible { return min(390, max(280, toolbarWidth - 60)) }
+                if columnVisibility == .detailOnly { return nil }
+                return sidebarWidth
+            }()
             LibraryWindowDropDestination(
                 state: $dropState,
-                sidebarDropWidth: showsFirstRun || columnVisibility == .detailOnly ? nil : sidebarWidth,
-                showsVisualStates: (navigation.detail == nil || navigation.detail?.meeting.state.lifecycle == .saved) &&
-                    !navigation.loading && !search.visible,
+                sidebarDropWidth: activeSidebarDropWidth,
+                showsVisualStates: !navigation.loading,
                 onDropFiles: { LegacyOpening.openDocuments($0) }
             )
             .accessibilityHidden(true)
@@ -353,16 +350,18 @@ struct LibraryView: View {
                 .navigationSplitViewColumnWidth(min: 260, ideal: 390, max: 420)
         } detail: {
             let detailNoticeBackground = (navigation.savedDetail != nil || recordingSelected)
-                ? CassiniTheme.surface
+                ? CassiniTheme.meetingPageBackground
                 : CassiniTheme.paneGround
-            VStack(spacing: 0) {
-                detailColumn
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ParakeetRecommendationView(afterFirst: true, horizontalPadding: 44, background: detailNoticeBackground)
-                            ParakeetDefaultNotice(horizontalPadding: 44, background: detailNoticeBackground)
+            let showsDetailDropOverlay = !isSidebarVisible && dropState != .idle
+            ZStack {
+                VStack(spacing: 0) {
+                    detailColumn
+                        .safeAreaInset(edge: .top, spacing: 0) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ParakeetRecommendationView(afterFirst: true, horizontalPadding: 44, background: detailNoticeBackground)
+                                ParakeetDefaultNotice(horizontalPadding: 44, background: detailNoticeBackground)
+                            }
                         }
-                    }
                 #if DEBUG
                 if RecordingFinalizationFixture.shared.waiting {
                     HStack {
@@ -374,11 +373,17 @@ struct LibraryView: View {
                 }
                 #endif
             }
+                .opacity(showsDetailDropOverlay && dropState.dimsListContent ? 0.30 : 1.0)
+                if showsDetailDropOverlay {
+                    LibraryDropListOverlay(state: dropState, inset: 8)
+                }
+            }
             .frame(minWidth: 520)
             .toolbar {
                 detailToolbar
             }
         }
+        .toolbar(removing: .sidebarToggle)
         .modifier(ConditionalNativeSidebarSearch(
             enabled: Self.usesNativeSidebarSearch,
             query: $search.query,
@@ -428,11 +433,35 @@ struct LibraryView: View {
                 columnVisibility = .all
             }
         }
+        LibrarySidebarState.shared.isVisible = isSidebarVisible
+    }
+
+    private func toggleSidebar() {
+        guard !showsFirstRun else { return }
+        withAnimation(Self.sidebarSlideAnimation) {
+            if isNarrowWindow {
+                floatingSidebarOpen.toggle()
+            } else {
+                columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+            }
+        }
     }
 
     private var floatingSidebarOverlay: some View {
         let overlayWidth = min(390, max(280, toolbarWidth - 60))
-        return HStack(spacing: 0) {
+        return ZStack(alignment: .leading) {
+            Color.black.opacity(0.001)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(Self.sidebarSlideAnimation) {
+                        floatingSidebarOpen = false
+                    }
+                }
+                .accessibilityHidden(true)
+                .transition(.opacity)
+
             VStack(spacing: 0) {
                 sidebarColumn(isFloating: true)
                     .padding(.top, 44)
@@ -443,16 +472,14 @@ struct LibraryView: View {
             .shadow(color: CassiniTheme.shadow, radius: 18, x: 0, y: 6)
             .padding(8)
             .ignoresSafeArea(edges: .top)
-            .onExitCommand { floatingSidebarOpen = false }
+            .onExitCommand {
+                withAnimation(Self.sidebarSlideAnimation) {
+                    floatingSidebarOpen = false
+                }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("floating-sidebar")
-
-            Color.black.opacity(0.001)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { floatingSidebarOpen = false }
-                .accessibilityHidden(true)
+            .transition(.move(edge: .leading))
         }
         .disabled(rename.presentation == .speakers)
         .accessibilityHidden(rename.presentation == .speakers)
@@ -463,16 +490,20 @@ struct LibraryView: View {
             || store.meetings.contains(where: { $0.state.lifecycle == .recording })
     }
 
-    private var sidebarToolbarActions: some View {
-        HStack(spacing: 8) {
-            sidebarImportButton
-            if showsLiveToolbarPill {
-                liveRecordingToolbarControl(height: 24)
-            } else {
-                sidebarRecordButton(height: 24)
-            }
+    private var standardToolbarPillHeight: CGFloat {
+        if #available(macOS 26.0, *) { return 34 }
+        return 28
+    }
+
+    private var sidebarToggleToolbarButton: some View {
+        Button {
+            toggleSidebar()
+        } label: {
+            Image(systemName: "sidebar.left")
         }
-        .fixedSize()
+        .help("\(sidebarToggleLabel) (⌃⌘S)")
+        .accessibilityLabel(sidebarToggleLabel)
+        .accessibilityIdentifier("toolbar-sidebar-toggle")
     }
 
     private var sidebarImportButton: some View {
@@ -480,36 +511,82 @@ struct LibraryView: View {
         return Button {
             LegacyOpening.chooseDocuments()
         } label: {
-            ImportTrayIcon(size: 13, strokeWidth: 1.8)
-                .foregroundStyle(enabled ? CassiniTheme.ink : CassiniTheme.ink3)
-                .frame(width: 24, height: 24)
-                .modifier(SidebarGlassCircleModifier())
-                .contentShape(Circle())
+            ImportTrayIcon(size: 15, strokeWidth: 1.8)
         }
-        .buttonStyle(.plain)
         .disabled(!enabled)
         .help(UXText.text("import.action"))
         .accessibilityLabel(UXText.text("import.action"))
         .accessibilityIdentifier("toolbar-import")
     }
 
+    private var sidebarRecordToolbarButton: some View {
+        let enabled = RecordingOverview.canStart
+        let title = UXText.text("common.record")
+        return Button {
+            sessionPlayback.stop()
+            RecordCoordinator.shared.request(parent: store.context.root)
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
+                    .frame(width: 7, height: 7)
+                Text(title)
+                    .fontWeight(.semibold)
+            }
+            .padding(.horizontal, 4)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(CassiniTheme.record)
+        .disabled(!enabled)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("toolbar-record")
+    }
+
+    /// Option C (D-1199 items 20–22): one sidebar toggle next to window buttons,
+    /// one standard Import button and one standard prominent Record button (or live pill)
+    /// in every state. When the sidebar closes, macOS carries Import and Record into the
+    /// window toolbar after the sidebar button without size or visibility jumps.
     @ToolbarContentBuilder
     private var sidebarToolbar: some ToolbarContent {
-        if columnVisibility != .detailOnly {
+        ToolbarItem(placement: .navigation) {
+            sidebarToggleToolbarButton
+        }
+        ToolbarItem(placement: .primaryAction) {
+            sidebarImportButton
+        }
+        if showsLiveToolbarPill {
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 ToolbarItem(placement: .primaryAction) {
-                    sidebarToolbarActions
+                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
                 }
                 .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItem(placement: .primaryAction) {
-                    sidebarToolbarActions
+                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
                 }
             }
             #else
             ToolbarItem(placement: .primaryAction) {
-                sidebarToolbarActions
+                liveRecordingToolbarControl(height: standardToolbarPillHeight)
+            }
+            #endif
+        } else {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .primaryAction) {
+                    sidebarRecordToolbarButton
+                }
+                .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    sidebarRecordToolbarButton
+                }
+            }
+            #else
+            ToolbarItem(placement: .primaryAction) {
+                sidebarRecordToolbarButton
             }
             #endif
         }
@@ -561,34 +638,6 @@ struct LibraryView: View {
         }
     }
 
-    private func sidebarRecordButton(height: CGFloat) -> some View {
-        let compact = height <= 24
-        let enabled = RecordingOverview.canStart
-        let title = UXText.text("common.record")
-        return Button {
-            sessionPlayback.stop()
-            RecordCoordinator.shared.request(parent: store.context.root)
-        } label: {
-            HStack(spacing: compact ? 6 : 7) {
-                Circle()
-                    .fill(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
-                    .frame(width: compact ? 7 : 8, height: compact ? 7 : 8)
-                Text(title)
-                    .font(.system(size: compact ? 12.5 : 13, weight: .semibold))
-                    .foregroundStyle(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
-            }
-            .padding(.horizontal, compact ? 10 : 12)
-            .frame(minWidth: 80, minHeight: height, maxHeight: height)
-            .background(enabled ? CassiniTheme.record : CassiniTheme.chipFill, in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .help(title)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier("toolbar-record")
-    }
-
     private var displayedSearchPreviewMeeting: LibraryMeeting? {
         guard search.visible, let hit = search.selected else { return nil }
         return search.meeting(hit)
@@ -611,7 +660,6 @@ struct LibraryView: View {
             store.toggleStar(meeting)
         } label: {
             Image(systemName: starred ? "star.fill" : "star")
-                .foregroundStyle(starred ? CassiniTheme.accentInk : CassiniTheme.ink)
         }
         .help(UXText.text(starred ? "meeting.unstar" : "meeting.star"))
         .accessibilityLabel(UXText.text(starred ? "meeting.unstar" : "meeting.star"))
@@ -643,53 +691,16 @@ struct LibraryView: View {
 
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
-        if !isFloatingSidebarVisible {
-            let target = detailToolbarTarget
-            detailSidebarCollapsedToolbarItem
-            detailCompactHeaderToolbarItem(for: target)
-            detailToolbarSpacer
-            detailFindToolbarItem(for: target)
-            detailActionToolbarItem(for: target)
-        }
-    }
-
-    private var collapsedSidebarRecordControl: some View {
-        HStack(spacing: 0) {
-            if showsLiveToolbarPill {
-                liveRecordingToolbarControl(height: 32)
-            } else {
-                sidebarRecordButton(height: 32)
-            }
-            Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    @ToolbarContentBuilder
-    private var detailSidebarCollapsedToolbarItem: some ToolbarContent {
-        if columnVisibility == .detailOnly {
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .navigation) {
-                    collapsedSidebarRecordControl
-                }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItem(placement: .navigation) {
-                    collapsedSidebarRecordControl
-                }
-            }
-            #else
-            ToolbarItem(placement: .navigation) {
-                collapsedSidebarRecordControl
-            }
-            #endif
-        }
+        let target = detailToolbarTarget
+        detailCompactHeaderToolbarItem(for: target)
+        detailToolbarSpacer
+        detailFindToolbarItem(for: target)
+        detailActionToolbarItem(for: target)
     }
 
     @ToolbarContentBuilder
     private func detailCompactHeaderToolbarItem(for target: LibraryDetailToolbarTarget) -> some ToolbarContent {
-        if target.showsCompactHeader, let detail = navigation.savedDetail, detail.compactHeader {
+        if target.showsCompactHeader, let detail = navigation.savedDetail {
             let title = detail.meeting.title ?? UXText.text("library.untitled")
             let subtitle = store.format.previewSubtitle(
                 detail.meeting.meetingTime,
@@ -698,42 +709,40 @@ struct LibraryView: View {
                 transcribedOnAnotherDevice: detail.meeting.transcribedOnAnotherDevice
             )
             let titleMaxWidth: CGFloat = toolbarWidth < 860 ? 180 : 320
-            let leadingInset: CGFloat = columnVisibility == .detailOnly ? 0 : 22
+            // Item 25: 44 pt from sidebar edge when docked (32 pt + ~12 pt detail toolbar margin),
+            // 12 pt after Record when closed (4 pt + ~8 pt toolbar spacing). Animated with sidebar slide.
+            let leadingInset: CGFloat = columnVisibility == .detailOnly ? 4 : 32
+            // Item 24 (approved fallback) & Item 25: fade out while floating; scroll-driven opacity + 6 pt rise.
+            let progress: CGFloat = isFloatingSidebarVisible ? 0 : detail.compactHeaderProgress
+            let titleView = MeetingWindowTitleView(
+                title: title,
+                subtitle: subtitle,
+                canRename: rename.canRename(detail.meeting),
+                maxWidth: titleMaxWidth,
+                onCommit: { newTitle in rename.renameInline(detail.meeting, to: newTitle) }
+            )
+            .padding(.leading, leadingInset)
+            .animation(Self.sidebarSlideAnimation, value: columnVisibility)
+            .opacity(progress)
+            .offset(y: (1 - progress) * 6)
+            .animation(Self.sidebarSlideAnimation, value: isFloatingSidebarVisible)
+            .allowsHitTesting(progress > 0.01)
+            .accessibilityHidden(progress <= 0.01)
+
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 ToolbarItem(placement: .navigation) {
-                    MeetingWindowTitleView(
-                        title: title,
-                        subtitle: subtitle,
-                        canRename: rename.canRename(detail.meeting),
-                        maxWidth: titleMaxWidth,
-                        onCommit: { newTitle in rename.renameInline(detail.meeting, to: newTitle) }
-                    )
-                    .padding(.leading, leadingInset)
+                    titleView
                 }
                 .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItem(placement: .navigation) {
-                    MeetingWindowTitleView(
-                        title: title,
-                        subtitle: subtitle,
-                        canRename: rename.canRename(detail.meeting),
-                        maxWidth: titleMaxWidth,
-                        onCommit: { newTitle in rename.renameInline(detail.meeting, to: newTitle) }
-                    )
-                    .padding(.leading, leadingInset)
+                    titleView
                 }
             }
             #else
             ToolbarItem(placement: .navigation) {
-                MeetingWindowTitleView(
-                    title: title,
-                    subtitle: subtitle,
-                    canRename: rename.canRename(detail.meeting),
-                    maxWidth: titleMaxWidth,
-                    onCommit: { newTitle in rename.renameInline(detail.meeting, to: newTitle) }
-                )
-                .padding(.leading, leadingInset)
+                titleView
             }
             #endif
         }
@@ -761,7 +770,6 @@ struct LibraryView: View {
                     else { detail.focusFind() }
                 } label: {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(detail.find.visible ? CassiniTheme.accent : CassiniTheme.ink)
                 }
                 .help("\(UXText.text("meeting.find.placeholder")) (⌘F)")
                 .accessibilityLabel(UXText.text("meeting.find.placeholder"))
@@ -831,9 +839,10 @@ struct LibraryView: View {
         }
     }
 
-    private func sidebarColumn(isFloating: Bool) -> some View {
+    @ViewBuilder
+    private func sidebarTopHeader(isFloating: Bool) -> some View {
         let activeFloating = isNarrowWindow && floatingSidebarOpen
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             if showsEmbeddedSidebarSearch {
                 LibrarySearchField(
                     text: $search.query,
@@ -853,37 +862,68 @@ struct LibraryView: View {
                         let hadQueryOrSearch = !search.query.isEmpty || search.visible
                         search.close()
                         if isFloating && !hadQueryOrSearch {
-                            floatingSidebarOpen = false
+                            withAnimation(Self.sidebarSlideAnimation) {
+                                floatingSidebarOpen = false
+                            }
                         }
                     }
                 )
-                .frame(height: 26)
+                .frame(height: 28)
                 .padding(.horizontal, 10)
                 .padding(.top, 6)
                 .padding(.bottom, 6)
             }
-            if search.visible {
-                LibrarySearchSidebarContent(
-                    format: store.format,
-                    showEmbeddedField: false,
-                    onPickResult: {
-                        var presentation = LibrarySidebarSearchPresentation(
-                            floatingSidebarOpen: floatingSidebarOpen,
-                            userHidSidebar: userHidSidebar,
-                            showsSplitSidebar: columnVisibility != .detailOnly,
-                            sidebarSearchPresented: sidebarSearchPresented
-                        )
-                        presentation.didPickSearchResult()
-                        floatingSidebarOpen = presentation.floatingSidebarOpen
-                    }
-                )
-            } else {
-                libraryListSidebarColumn
+            if !search.visible {
+                HStack {
+                    LibraryFilterSegmentedControl(selection: $store.preferences.filter)
+                        .fixedSize()
+                        .onChange(of: store.preferences.filter) { _, _ in
+                            store.selectedKeys.formIntersection(Set(store.visibleMeetings.map(\.libraryKey)))
+                        }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 2)
+                .padding(.bottom, 6)
             }
         }
     }
 
-    private func dayHeaderRow(title: String, identifier: String) -> some View {
+    private func sidebarColumn(isFloating: Bool) -> some View {
+        ZStack {
+            Group {
+                if search.visible {
+                    LibrarySearchSidebarContent(
+                        format: store.format,
+                        showEmbeddedField: false,
+                        onPickResult: {
+                            var presentation = LibrarySidebarSearchPresentation(
+                                floatingSidebarOpen: floatingSidebarOpen,
+                                userHidSidebar: userHidSidebar,
+                                showsSplitSidebar: columnVisibility != .detailOnly,
+                                sidebarSearchPresented: sidebarSearchPresented
+                            )
+                            presentation.didPickSearchResult()
+                            withAnimation(Self.sidebarSlideAnimation) {
+                                floatingSidebarOpen = presentation.floatingSidebarOpen
+                            }
+                        }
+                    )
+                } else {
+                    libraryListSidebarColumn
+                }
+            }
+            .modifier(SidebarTopControlsModifier {
+                sidebarTopHeader(isFloating: isFloating)
+            })
+            .opacity(dropState.dimsListContent ? 0.30 : 1.0)
+
+            LibraryDropListOverlay(state: dropState, inset: 4)
+        }
+    }
+
+    private func dayHeaderRow(title: String, identifier: String, isFirst: Bool) -> some View {
+        // Item 30: first date stays ~20 pt below All/Starred; subsequent dates 24 pt above, 9 pt below.
         Text(title)
             .font(.system(size: 11.5, weight: .bold))
             .foregroundStyle(CassiniTheme.ink2)
@@ -892,8 +932,8 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 10)
             .padding(.trailing, 10)
-            .padding(.top, 10)
-            .padding(.bottom, 6)
+            .padding(.top, isFirst ? 10 : 18)
+            .padding(.bottom, 2)
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
@@ -903,133 +943,134 @@ struct LibraryView: View {
     private var libraryListSidebarColumn: some View {
         let todayTitle = UXText.text("format.today")
         let firstGroupIsToday = store.groups.first?.title == todayTitle
-        return VStack(spacing: 0) {
-            HStack {
-                LibraryFilterSegmentedControl(selection: $store.preferences.filter)
-                    .fixedSize()
-                    .onChange(of: store.preferences.filter) { _, _ in
-                        store.selectedKeys.formIntersection(Set(store.visibleMeetings.map(\.libraryKey)))
+        let hasLeadingImportSection = store.preferences.filter == .all && !importer.transientItems.isEmpty && !firstGroupIsToday
+        let showsStarredEmpty = store.preferences.filter == .starred && store.visibleMeetings.isEmpty
+        return ScrollViewReader { proxy in
+            ZStack {
+                List(selection: Binding(get: { store.selectedKeys }, set: {
+                    let changed = $0 != store.selectedKeys
+                    store.selectedKeys = $0
+                    if changed, let window = NSApp.keyWindow,
+                       LibraryKeyboardMenu.hasListFocus(in: window) {
+                        openSelection(userInitiated: true)
                     }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 2)
-            .padding(.bottom, 6)
-
-            ScrollViewReader { proxy in
-                ZStack {
-                    List(selection: Binding(get: { store.selectedKeys }, set: {
-                        let changed = $0 != store.selectedKeys
-                        store.selectedKeys = $0
-                        if changed, let window = NSApp.keyWindow,
-                           LibraryKeyboardMenu.hasListFocus(in: window) {
-                            openSelection(userInitiated: true)
+                })) {
+                    if hasLeadingImportSection {
+                        dayHeaderRow(title: todayTitle, identifier: "library-day-header-importing", isFirst: true)
+                        ForEach(importer.transientItems) { item in
+                            transientImportRow(item)
                         }
-                    })) {
-                        if store.preferences.filter == .all && !importer.transientItems.isEmpty && !firstGroupIsToday {
-                            dayHeaderRow(title: todayTitle, identifier: "library-day-header-importing")
+                    }
+                    ForEach(Array(store.groups.enumerated()), id: \.element.id) { groupIndex, group in
+                        dayHeaderRow(
+                            title: group.title,
+                            identifier: "library-day-header-" + (group.meetings.first?.libraryKey ?? "empty"),
+                            isFirst: groupIndex == 0 && !hasLeadingImportSection
+                        )
+                        if store.preferences.filter == .all && groupIndex == 0 && firstGroupIsToday {
                             ForEach(importer.transientItems) { item in
                                 transientImportRow(item)
                             }
                         }
-                        if store.preferences.filter == .starred && store.visibleMeetings.isEmpty {
-                            Text(UXText.text("library.starred.empty"))
-                                .foregroundStyle(CassiniTheme.ink2)
-                                .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                                .selectionDisabled(true)
-                                .accessibilityIdentifier("library-starred-empty")
-                        }
-                        ForEach(Array(store.groups.enumerated()), id: \.element.id) { groupIndex, group in
-                            dayHeaderRow(
-                                title: group.title,
-                                identifier: "library-day-header-" + (group.meetings.first?.libraryKey ?? "empty")
-                            )
-                            if store.preferences.filter == .all && groupIndex == 0 && firstGroupIsToday {
-                                ForEach(importer.transientItems) { item in
-                                    transientImportRow(item)
-                                }
-                            }
-                            ForEach(group.meetings, id: \.libraryKey) { meeting in
-                                row(meeting)
-                                    .accessibilityIdentifier("meeting-" + meeting.libraryKey)
-                                    .tag(meeting.libraryKey).id(meeting.libraryKey)
-                                    .background {
-                                        LibraryRowOpenAnchor(
-                                            rowKey: meeting.libraryKey,
-                                            open: {
-                                                guard !LibraryMoveCoordinator.shared.busy else { return }
-                                                readTranscript(meeting)
-                                            },
-                                            isEnabled: rename.presentation != .speakers,
-                                            menuAccessibilityLabel: UXText.text("meeting.moreActions"),
-                                            menuAccessibilityIdentifier: "meeting-menu-" + meeting.libraryKey,
-                                            buildContextMenu: {
-                                                LibraryKeyboardMenu.buildContextMenu(
-                                                    for: meeting,
-                                                    trash: trash,
-                                                    undo: undoManager,
-                                                    forKeyboard: false
-                                                )
-                                            },
-                                            onContextMenuOpenChanged: { open in
-                                                if open {
-                                                    contextMenuMeetingKey = meeting.libraryKey
-                                                } else if contextMenuMeetingKey == meeting.libraryKey {
-                                                    contextMenuMeetingKey = nil
-                                                }
+                        ForEach(group.meetings, id: \.libraryKey) { meeting in
+                            row(meeting)
+                                .accessibilityIdentifier("meeting-" + meeting.libraryKey)
+                                .tag(meeting.libraryKey).id(meeting.libraryKey)
+                                .background {
+                                    LibraryRowOpenAnchor(
+                                        rowKey: meeting.libraryKey,
+                                        open: {
+                                            guard !LibraryMoveCoordinator.shared.busy else { return }
+                                            readTranscript(meeting)
+                                        },
+                                        isEnabled: rename.presentation != .speakers,
+                                        menuAccessibilityLabel: UXText.text("meeting.moreActions"),
+                                        menuAccessibilityIdentifier: "meeting-menu-" + meeting.libraryKey,
+                                        buildContextMenu: {
+                                            LibraryKeyboardMenu.buildContextMenu(
+                                                for: meeting,
+                                                trash: trash,
+                                                undo: undoManager,
+                                                forKeyboard: false
+                                            )
+                                        },
+                                        onContextMenuOpenChanged: { open in
+                                            if open {
+                                                contextMenuMeetingKey = meeting.libraryKey
+                                            } else if contextMenuMeetingKey == meeting.libraryKey {
+                                                contextMenuMeetingKey = nil
                                             }
-                                        )
-                                        .accessibilityIdentifier("meeting-menu-" + meeting.libraryKey)
-                                        if store.primarySelectedKey == meeting.libraryKey { LibraryMenuAnchor() }
-                                    }
-                                    .accessibilityAction(named: UXText.text("meeting.moreActions")) {
-                                        LibraryRowOpenAnchor.performShowMenu(forKey: meeting.libraryKey)
-                                    }
-                                    .simultaneousGesture(TapGesture().onEnded {
-                                        if NSEvent.modifierFlags.intersection([.command, .shift]).isEmpty {
-                                            store.selectedKey = meeting.libraryKey
-                                            openSelection(userInitiated: true)
-                                            if floatingSidebarOpen { floatingSidebarOpen = false }
-                                            LibraryKeyboardMenu.focusList()
-                                            DispatchQueue.main.async { LibraryKeyboardMenu.focusList() }
                                         }
-                                    })
-                                    .listRowSeparator(.hidden)
-                                    .listRowBackground(Color.clear)
-                                    .listRowInsets(EdgeInsets(top: 3, leading: 4, bottom: 3, trailing: 4))
-                            }
-                        }
-                        if !store.meetings.isEmpty, store.meetings.allSatisfy({ $0.state.origin == .received }) {
-                            Text(UXText.text("received.libraryHint")).font(.system(size: 11.5)).foregroundStyle(CassiniTheme.ink2)
-                                .padding(.horizontal, 10)
-                                .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                                .selectionDisabled(true)
+                                    )
+                                    .accessibilityIdentifier("meeting-menu-" + meeting.libraryKey)
+                                    if store.primarySelectedKey == meeting.libraryKey { LibraryMenuAnchor() }
+                                }
+                                .accessibilityAction(named: UXText.text("meeting.moreActions")) {
+                                    LibraryRowOpenAnchor.performShowMenu(forKey: meeting.libraryKey)
+                                }
+                                .simultaneousGesture(TapGesture().onEnded {
+                                    if NSEvent.modifierFlags.intersection([.command, .shift]).isEmpty {
+                                        store.selectedKey = meeting.libraryKey
+                                        openSelection(userInitiated: true)
+                                        if floatingSidebarOpen {
+                                            withAnimation(Self.sidebarSlideAnimation) {
+                                                floatingSidebarOpen = false
+                                            }
+                                        }
+                                        LibraryKeyboardMenu.focusList()
+                                        DispatchQueue.main.async { LibraryKeyboardMenu.focusList() }
+                                    }
+                                })
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets(top: 3.5, leading: 4, bottom: 3.5, trailing: 4))
                         }
                     }
-                    .listStyle(.plain)
-                    .contentMargins(.horizontal, 0, for: .scrollContent)
-                    .scrollContentBackground(.hidden)
-                    .onScrollGeometryChange(for: Bool.self) { geometry in
-                        geometry.contentSize.height - geometry.visibleRect.maxY > 1
-                    } action: { _, hasBelow in
-                        if sidebarHasContentBelow != hasBelow {
-                            sidebarHasContentBelow = hasBelow
-                        }
+                    if !store.meetings.isEmpty, store.meetings.allSatisfy({ $0.state.origin == .received }) {
+                        Text(UXText.text("received.libraryHint")).font(.system(size: 11.5)).foregroundStyle(CassiniTheme.ink2)
+                            .padding(.horizontal, 10)
+                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                            .selectionDisabled(true)
                     }
-                    .modifier(SidebarBottomScrollEdgeModifier(hasContentBelow: sidebarHasContentBelow))
-                    .accessibilityLabel(UXText.text("library.listPane.a11y"))
-                    .modifier(SidebarDropFooterModifier {
-                        LibraryDropHintFooter(entered: dropState.showsWindowOutline)
-                    })
-                    .opacity(dropState.dimsListContent ? 0.30 : 1.0)
-
-                    LibraryDropListOverlay(state: dropState)
                 }
-                .onChange(of: importScrollTarget, initial: true) { _, target in
-                    if let target {
-                        proxy.scrollTo(target, anchor: .center)
-                        store.consumeImportedSelection(target)
+                .listStyle(.plain)
+                .contentMargins(.horizontal, 0, for: .scrollContent)
+                .scrollContentBackground(.hidden)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentSize.height - geometry.visibleRect.maxY > 1
+                } action: { _, hasBelow in
+                    if sidebarHasContentBelow != hasBelow {
+                        sidebarHasContentBelow = hasBelow
                     }
+                }
+                .modifier(SidebarBottomScrollEdgeModifier(hasContentBelow: sidebarHasContentBelow))
+                .accessibilityLabel(UXText.text("library.listPane.a11y"))
+                .modifier(SidebarDropFooterModifier {
+                    LibraryDropHintFooter(entered: dropState.showsWindowOutline)
+                })
+
+                // Item 29: centred Starred empty state (28 pt star outline in ink-3, 15 pt semibold text).
+                if showsStarredEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "star")
+                            .font(.system(size: 28, weight: .regular))
+                            .foregroundStyle(CassiniTheme.ink3)
+                            .accessibilityHidden(true)
+                        Text(UXText.mac("library.starred.empty"))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(CassiniTheme.ink)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(false)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("library-starred-empty")
+                }
+            }
+            .onChange(of: importScrollTarget, initial: true) { _, target in
+                if let target {
+                    proxy.scrollTo(target, anchor: .center)
+                    store.consumeImportedSelection(target)
                 }
             }
         }
@@ -1078,9 +1119,24 @@ struct LibraryView: View {
                         .padding(.horizontal, 44)
                         .padding(.top, 12)
                 }
-                Text(UXText.text("meeting.emptySelection")).foregroundStyle(CassiniTheme.ink2)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("meeting-empty-selection")
+                VStack(spacing: 12) {
+                    Text(UXText.text("meeting.emptySelection"))
+                        .foregroundStyle(CassiniTheme.ink2)
+                        .accessibilityIdentifier("meeting-empty-selection")
+                    if !isSidebarVisible {
+                        Button {
+                            toggleSidebar()
+                        } label: {
+                            Label(UXText.mac("meeting.showMeetings"), systemImage: "sidebar.left")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .clipShape(Capsule())
+                        .help("\(UXText.mac("meeting.showMeetings")) (⌃⌘S)")
+                        .accessibilityIdentifier("meeting-show-meetings")
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(CassiniTheme.paneGround)
