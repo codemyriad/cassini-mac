@@ -378,8 +378,8 @@ struct LibraryView: View {
                 .toolbar {
                     sidebarToolbar
                 }
-                .frame(minWidth: 260, idealWidth: 390, maxWidth: 420)
-                .navigationSplitViewColumnWidth(min: 260, ideal: 390, max: 420)
+                .frame(minWidth: 390, idealWidth: 390, maxWidth: 420)
+                .navigationSplitViewColumnWidth(min: 390, ideal: 390, max: 420)
         } detail: {
             let detailNoticeBackground = (navigation.savedDetail != nil || recordingSelected)
                 ? CassiniTheme.meetingPageBackground
@@ -496,6 +496,11 @@ struct LibraryView: View {
                 floatingSidebarOpen = false
             }
         }
+        .background(FloatingSidebarEscapeMonitor(isActive: isFloatingSidebarVisible && !search.visible && search.query.isEmpty) {
+            withAnimation(Self.sidebarSlideAnimation) {
+                floatingSidebarOpen = false
+            }
+        })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("floating-sidebar")
     }
@@ -804,9 +809,7 @@ struct LibraryView: View {
                 maxWidth: titleMaxWidth,
                 onCommit: { newTitle in rename.renameInline(detail.meeting, to: newTitle) }
             )
-            .padding(.leading, progress > 0.001 ? leadingInset : 0)
-            .frame(maxWidth: progress > 0.001 ? titleMaxWidth + leadingInset : 0, alignment: .leading)
-            .clipped()
+            .padding(.leading, leadingInset)
             .animation(Self.sidebarSlideAnimation, value: columnVisibility)
             .opacity(progress)
             .offset(y: (1 - progress) * 6)
@@ -1304,5 +1307,51 @@ struct LibraryView: View {
 
     private func readTranscript(_ meeting: LibraryMeeting) {
         sessionPlayback.stop(); navigation.open(meeting)
+    }
+}
+
+/// Passive local key monitor so pressing Esc closes the floating sidebar even if
+/// no control inside the overlay currently holds first responder.
+private struct FloatingSidebarEscapeMonitor: NSViewRepresentable {
+    let isActive: Bool
+    let onEscape: () -> Void
+
+    final class Coordinator {
+        var isActive = false
+        var onEscape: (() -> Void)?
+        var monitor: Any?
+
+        func install() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, self.isActive, event.keyCode == 53,
+                      event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else {
+                    return event
+                }
+                self.onEscape?()
+                return nil
+            }
+        }
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        let c = Coordinator()
+        c.install()
+        return c
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        context.coordinator.isActive = isActive
+        context.coordinator.onEscape = onEscape
+        return NSView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.isActive = isActive
+        context.coordinator.onEscape = onEscape
     }
 }

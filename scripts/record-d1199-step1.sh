@@ -50,61 +50,58 @@ record_case() {
   "$APP_BIN" "${args[@]}" >/dev/null 2>&1 &
   local app_pid=$!
 
-  # Wait for the Cassini window to appear and get its frame via System Events.
+  # Wait for window bounds using System Events matched by unix id (process name is "Cassini talk").
   local bounds=""
-  for _ in $(seq 1 30); do
-    bounds=$(osascript -e '
-      tell application "System Events"
-        if exists process "Cassini" then
-          tell process "Cassini"
-            set frontmost to true
-            if (count of windows) > 0 then
-              set p to position of window 1
-              set s to size of window 1
-              return (item 1 of p as text) & "," & (item 2 of p as text) & "," & (item 1 of s as text) & "," & (item 2 of s as text)
-            end if
-          end tell
+  for _ in $(seq 1 20); do
+    bounds=$(osascript -e "
+      tell application \"System Events\"
+        set procs to (every process whose unix id is ${app_pid})
+        if (count of procs) > 0 then
+          set p to item 1 of procs
+          set frontmost of p to true
+          if (count of windows of p) > 0 then
+            set pos to position of window 1 of p
+            set sz to size of window 1 of p
+            return (item 1 of pos as text) & \",\" & (item 2 of pos as text) & \",\" & (item 1 of sz as text) & \",\" & (item 2 of sz as text)
+          end if
         end if
       end tell
-    ' 2>/dev/null || true)
+    " 2>/dev/null || true)
     if [[ -n "$bounds" ]]; then
       break
     fi
     sleep 0.3
   done
 
-  if [[ -z "$bounds" ]]; then
-    echo "WARN: no window bounds for $name" >&2
-    kill "$app_pid" 2>/dev/null || true
-    wait "$app_pid" 2>/dev/null || true
-    return 0
-  fi
-
   if [[ "$mode" == "rec" ]]; then
-    # Start recording via Cmd+R and dismiss first-run sheet if present
-    osascript -e 'tell application "System Events" to tell process "Cassini" to keystroke "r" using {command down}' 2>/dev/null || true
+    osascript -e "tell application \"System Events\" to tell (first process whose unix id is ${app_pid}) to keystroke \"r\" using {command down}" 2>/dev/null || true
     sleep 1.0
-    osascript -e 'tell application "System Events" to tell process "Cassini" to key code 36' 2>/dev/null || true
+    osascript -e "tell application \"System Events\" to tell (first process whose unix id is ${app_pid}) to key code 36" 2>/dev/null || true
     sleep 1.0
   else
     sleep 0.5
   fi
 
+  local cap_args=(-v -x -V 3.5)
+  if [[ -n "$bounds" ]]; then
+    cap_args=(-v -x -R "$bounds" -V 3.5)
+  fi
+
   # Start screencapture BEFORE toggling the sidebar so the entire slide is captured.
-  /usr/sbin/screencapture -v -x -R "$bounds" -V 3.5 "$out_mov" >/dev/null 2>&1 &
+  /usr/sbin/screencapture "${cap_args[@]}" "$out_mov" 2>&1 &
   local cap_pid=$!
   sleep 0.45
-  osascript -e 'tell application "System Events" to tell process "Cassini" to keystroke "s" using {command down, control down}' 2>/dev/null || true
+  osascript -e "tell application \"System Events\" to tell (first process whose unix id is ${app_pid}) to keystroke \"s\" using {command down, control down}" 2>/dev/null || true
   sleep 1.35
-  osascript -e 'tell application "System Events" to tell process "Cassini" to keystroke "s" using {command down, control down}' 2>/dev/null || true
+  osascript -e "tell application \"System Events\" to tell (first process whose unix id is ${app_pid}) to keystroke \"s\" using {command down, control down}" 2>/dev/null || true
   wait "$cap_pid" || true
 
   kill "$app_pid" 2>/dev/null || true
   wait "$app_pid" 2>/dev/null || true
   if [[ -s "$out_mov" ]]; then
-    echo "Recorded $out_mov ($(stat -f%z "$out_mov") bytes, bounds=$bounds)"
+    echo "Recorded $out_mov ($(stat -f%z "$out_mov") bytes, bounds=${bounds:-fullscreen})"
   else
-    echo "WARN: $out_mov missing or empty (bounds=$bounds)" >&2
+    echo "WARN: $out_mov missing or empty (bounds=${bounds:-fullscreen})" >&2
   fi
 }
 
