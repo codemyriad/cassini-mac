@@ -1,26 +1,26 @@
-tree f217b319484bacd7e3918f7af25114ae6e0c0271
-parent 2e4bc42f94d67d01145d32e3b98808431a48f83b
-parent 06a2cde5fa6a575a48c776dde2ea5ce90c65de5a
-author Silvio Tomatis <silviot@gmail.com> 1795566209 +0100
-committer GitHub <noreply@github.com> 1795566209 +0100
+tree 65e434899804bf116dd5674be6864b45c35f2cff
+parent 1265769bdb755cf4dcf51f00df7b3a61d7185818
+parent b23b73673b47d73f5f0d3a21f0ca85b35ba64aac
+author Silvio Tomatis <silviot@gmail.com> 1796058610 +0100
+committer GitHub <noreply@github.com> 1796058610 +0100
 gpgsig -----BEGIN PGP SIGNATURE-----
  
- wsFcBAABCAAQBQJrBiqBCRC1aQ7uu5UhlAAAB+4QADnBjBZQDnhh+Nqs8jT4OVfd
- ThBSZwNol0UVp4ingwWIrGPv4Q7f5VZtQlU63hEbfcfN1osTyd2qJBckcgPlr70M
- hgaH9XGkfLHnMEgVn7+Do0P/FyYN8EKLV14nZ7VJXL031TUc39fts01MG0+e+uYq
- J5nr7izYVadCBrXzm3CLA5RumGSc0G/RQS9/PZDYKsdTr0pc1U0twNlv9TK2ObOE
- RvrgO3iukSQFM2aSTyWZV+RjpZrFbjUEHL/dygTJddW1tDfmyxue2trPSnihXM/t
- Xuvjsue4hw35xrhrOw58ZAzlJnb1QanR2cCDZcv81lQK1QMEqSQCIVq32Wx6OTxx
- /eYc4lm3ItzwNnqp1+rlnZBYo7q9GSVlmd6V8+/RKYV1c+wKeBxGwcdBFJgo1Y1L
- M3ojzBWuNHBNfX4YaFpusEGbV+8D46yNme7hhlhVXLr3ZJyvkoXAKtD2wcXEF7OB
- kp9pDo4nVZRnhwxoeYTPCKkayD9hmt+oYiDDDUAm3eODHQo0O3HY/zz2Out2LMvq
- EcHPNIqUwwTLsATJ5dSeRqumjO3gYPnb2lvaCUbiTPtwpvnAlGwZ7Q4AQckVtKw2
- WCjeiTltfxkbMTvHybWA4VAphiN7gMYuRhEsCNwI1CNPNq7fNvMJez/OyHFOCms2
- cFXDVFghXuzFnpWcRf5G
- =2a0y
+ wsFcBAABCAAQBQJrDa3yCRC1aQ7uu5UhlAAAXHcQAKdjRQgLnCPsXxxF7ZZhbW1X
+ 5m2JnCjXv7VIQ/4h3MfJpkiQzlSNa1HpOl58+gcZOghDHDpPpTZjzEIOQMtWJ3K1
+ YFwFg0G5GT70GoPeIuHy6ACPlN7Lisixq/MNJby6FdfoSei/8AxdcTlgxCJdIKun
+ Cq3KorsQt53DXcdQXv6DEg6xbsCZ0Jw7ZH4CBAnAmk1ECagkv6E/SatcdIcEv/gV
+ 32uIRpAab/rxhlGt5DM4ZVU8Fo6UD9W+sL+JrQARZq5M6ur1e+rNAf8LnyRRgy7r
+ xFrd1ipyFgh0zmeqTSlNuCyfxiDlNQDbwRyyoV1e3itXQsyskoVDx+X95T4B9fhf
+ Y0SMZxbULye3kuodHBbDVguFeIGiICUKSL/YD60UcpYY5/FT+RyeV9wxGwfB7hqX
+ uRknU2r2dUwVj/HYLkN5TEslPIGD3UWRxHTk0cK6ARy63fsqIe/I0KmVKvG2SUiv
+ +lO9A8eY6o3VreKoq/aUNNrV0mUYYGfzArQ3gtcKazWkwnyXF10oSr0Dlk8DyaF9
+ 327rvQ+uRLYwUinsR+3YFvseAHsUFM/ilAHIlEVyJ0Z2ElFCPXKQiOe/0OReFkty
+ Xw0iUZmuGiMHRGteMIIlXKOm8LJZW9h+/gZGjtXzF2mUS76ksgTuyDBSbCV9rAK+
+ HN9GbR2WqyM+KaEocCHw
+ =JP73
  -----END PGP SIGNATURE-----
  
 
-Merge pull request #114 from codemyriad/test/remove-popup-test-sleeps-e1
+Merge pull request #116 from codemyriad/participate/d-1217
 
-Remove fixed sleeps and wall-clock assertion in popup unit tests (E1/D88)
+Keep extension hooks out of security-challenge frames (0.2.40)
