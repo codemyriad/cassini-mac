@@ -87,8 +87,28 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             out, error = process.communicate(timeout=10)
             self.assertNotEqual(process.returncode, 0)
             self.assertNotIn('must not start', out)
+            self.assertIn('(held by: iOS owner)', out)
             self.assertIn('Timed out waiting for host heavy lock', error)
+            self.assertIn('after 1s (held by: iOS owner)', error)
             self.assertEqual(self.lock.read_text(), 'iOS owner\n')
+
+    def test_default_lock_wait_and_holder_note_identify_job_run_and_pid(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('ci_heavy', ROOT/'scripts/ci-heavy.py')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual(mod.DEFAULT_LOCK_SECONDS, 2700)
+        process = self.start(
+            'import sys; print("HELD"); sys.stdin.readline()',
+            GITHUB_JOB='build', GITHUB_RUN_ID='12345',
+        )
+        self.assertIn('Waiting for shared', process.stdout.readline())
+        self.assertEqual(process.stdout.readline().strip(), 'HELD')
+        note = self.lock.read_text().strip()
+        self.assertIn('cassini-mac CI build run 12345 (pid ', note)
+        process.stdin.write('done\n'); process.stdin.flush()
+        self.assertEqual(process.wait(timeout=10), 0)
+        self.assertEqual(self.lock.read_text(), '')
 
     def test_cancellation_stops_owned_shell_before_unlock(self):
         process = self.start('import os,sys; print(os.getpid()); sys.stdin.readline()')

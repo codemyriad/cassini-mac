@@ -24,7 +24,7 @@ jobs:
         - runner: macos-15-intel
           arch: x86_64
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 66
     env:
       CASSINI_CI_ARCH: ${{ matrix.arch }}
     # On a rented Apple Silicon Mac the Intel row runs its x86_64 products through Rosetta 2;
