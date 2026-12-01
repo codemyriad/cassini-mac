@@ -178,6 +178,26 @@ public enum MeetingTranscriber {
             usedSlots.insert(candidate)
             return candidate
         }
+        func plannedSpeaker(for id: String) -> TranscriptSpeaker? {
+            tracks.first(where: { $0.id == id && $0.name != nil }) ?? tracks.first(where: { $0.id == id })
+        }
+        func applyPlannedName(_ entry: inout [String: Any], planned: TranscriptSpeaker) {
+            guard let plannedName = planned.name else { return }
+            let previousProvenance = entry["provenance"] as? String
+            let previousName = entry["name"] as? String
+            let nameCleared = entry["nameCleared"] as? Bool == true
+            // D-1220: a call name fills a participant speaker (not me/others) that is still
+            // unnamed with no name and no nameCleared, or updates an existing `source` name.
+            // User-typed, recognised, and explicitly cleared names are always preserved.
+            let mayUpgradeUnnamed = planned.id != "me" && planned.id != "others"
+                && previousProvenance == "unnamed"
+                && previousName == nil
+                && !nameCleared
+            if previousProvenance == "source" || mayUpgradeUnnamed {
+                entry["name"] = plannedName
+                entry["provenance"] = "source"
+            }
+        }
         // D47/D50 + L-41: producing words writes their labels in the writer's language,
         // recomputing unnamed label numbers as partials gain earlier turns, while
         // preserving established colourIndex slots across publishes, resume and retry.
@@ -191,8 +211,11 @@ public enum MeetingTranscriber {
                 } else {
                     speakers[index]["colourIndex"] = nextFreeSlot()
                 }
+                if let trackSpeaker = plannedSpeaker(for: id) {
+                    applyPlannedName(&speakers[index], planned: trackSpeaker)
+                }
                 speakers[index]["label"] = (speakers[index]["name"] as? String) ?? defaultLabel
-            } else if let trackSpeaker = tracks.first(where: { $0.id == id }) {
+            } else if let trackSpeaker = plannedSpeaker(for: id) {
                 speakers.append([
                     "id": id,
                     "name": trackSpeaker.name as Any? ?? NSNull(),
@@ -203,13 +226,22 @@ public enum MeetingTranscriber {
             }
         }
         if status == "done" {
-            for trackSpeaker in tracks where !speakers.contains(where: { ($0["id"] as? String) == trackSpeaker.id }) {
-                speakers.append([
-                    "id": trackSpeaker.id,
-                    "name": trackSpeaker.name as Any? ?? NSNull(),
-                    "provenance": trackSpeaker.name == nil ? "unnamed" : "source",
-                    "colourIndex": nextFreeSlot(),
-                ])
+            var seenTrackIDs = Set<String>()
+            for rawTrack in tracks where seenTrackIDs.insert(rawTrack.id).inserted {
+                guard let trackSpeaker = plannedSpeaker(for: rawTrack.id) else { continue }
+                if let index = speakers.firstIndex(where: { ($0["id"] as? String) == trackSpeaker.id }) {
+                    applyPlannedName(&speakers[index], planned: trackSpeaker)
+                    if let updatedName = speakers[index]["name"] as? String, speakers[index]["label"] != nil {
+                        speakers[index]["label"] = updatedName
+                    }
+                } else {
+                    speakers.append([
+                        "id": trackSpeaker.id,
+                        "name": trackSpeaker.name as Any? ?? NSNull(),
+                        "provenance": trackSpeaker.name == nil ? "unnamed" : "source",
+                        "colourIndex": nextFreeSlot(),
+                    ])
+                }
             }
         }
         return speakers
@@ -274,8 +306,8 @@ public enum MeetingTranscriber {
                 var silent = false
             }
             var tracks: [Track] = []
-            let sources: [(URL, String, String, Double?, String?, Double?, [TrackPresence.Gap]?)]
-            if received { sources = [(meeting.audioFiles[0], "original", "original", 0, nil, nil, nil)] }
+            let sources: [(URL, String, String, Double?, String?, Double?, [TrackPresence.Gap]?, String?)]
+            if received { sources = [(meeting.audioFiles[0], "original", "original", 0, nil, nil, nil, nil)] }
             else {
                 // The Library scanner already isolates damaged tracks and
                 // safely salvages unsupported/missing manifests. Reuse those
@@ -283,7 +315,7 @@ public enum MeetingTranscriber {
                 sources = meeting.audioTracks.compactMap { track in
                     guard track.frameCount != 0 else { return nil }
                     let filenameID = String(track.url.deletingPathExtension().lastPathComponent.dropFirst("track-".count))
-                    return (track.url,track.sourceID ?? filenameID,track.sourceKind ?? "media",track.startOffsetMs,track.sourceTrackID,track.endOffsetMs,presenceGaps(track))
+                    return (track.url,track.sourceID ?? filenameID,track.sourceKind ?? "media",track.startOffsetMs,track.sourceTrackID,track.endOffsetMs,presenceGaps(track),track.participantName)
                 }
             }
             // D52 M1: one source becomes one speaker only while its spans are disjoint. Readers
@@ -300,12 +332,12 @@ public enum MeetingTranscriber {
             // D55 (M9): an unknown offset is placed at 0 and flagged on this attempt. D57: a silent
             // track is never placed, so it never sets the flag.
             var assumedZero = false
-            for (url, id, kind, recorded, sourceTrackID, _, gaps) in sources {
+            for (url, id, kind, recorded, sourceTrackID, _, gaps, participantName) in sources {
                 if recorded == nil { fputs("Cassini transcription: unknownStartOffset; using 0 for word times\n", stderr) }
                 // The one placement at 16 kHz; presence and ownership edges are measured from it.
                 let startSample = Self.placedStart(offsetMs:recorded)
                 let offset = recorded.map { _ in Double(startSample) / 16 }
-                let speaker = speakerOf[url] ?? TranscriptSpeaker.fromTrack(id: id, kind: kind, sourceTrackID:sourceTrackID, received: received, me: me, others: others)
+                let speaker = speakerOf[url] ?? TranscriptSpeaker.fromTrack(id: id, kind: kind, sourceTrackID:sourceTrackID, received: received, me: me, others: others, participantName: participantName)
                 // D56/D57 (GNOME R76): each session.json track entry is judged on its own native
                 // samples. A silent one is left out of recognition and its fallback; it stays in
                 // the meeting and the mixdown, and captureOutcome is unchanged.
