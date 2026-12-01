@@ -104,9 +104,32 @@ public struct LibraryAudioTrack: Sendable, Equatable {
     public let sampleRate: Int?
     /// D52.2 stored gap ranges; nil means unknown (an older or foreign writer).
     public let gaps: [TrackPresence.Gap]?
-    public init(url: URL, startOffsetMs: Double?, frameCount: UInt64? = nil, sourceID: String? = nil, sourceKind: String? = nil, sourceTrackID: String? = nil, sampleRate: Int? = nil, gaps: [TrackPresence.Gap]? = nil) {
+    /// D-1220: the call's display name for a browser participant track, from a
+    /// session.json `labelSource: "dom"` label (untrusted page text, cleaned).
+    public let participantName: String?
+    public init(url: URL, startOffsetMs: Double?, frameCount: UInt64? = nil, sourceID: String? = nil, sourceKind: String? = nil, sourceTrackID: String? = nil, sampleRate: Int? = nil, gaps: [TrackPresence.Gap]? = nil, participantName: String? = nil) {
         self.url = url; self.startOffsetMs = startOffsetMs; self.frameCount = frameCount
         self.sourceID = sourceID; self.sourceKind = sourceKind; self.sourceTrackID = sourceTrackID; self.sampleRate = sampleRate; self.gaps = gaps
+        self.participantName = participantName
+    }
+    /// D-1220: a browser track's `dom` label (the participant name the call showed), or nil.
+    ///
+    /// Only `labelSource: "dom"` labels name a person; `browser` labels are track ids
+    /// and `device` labels are the recorder's own Me / The others.
+    public static func participantName(label: String?, labelSource: String?, kind: String?) -> String? {
+        guard labelSource == "dom",
+              let label,
+              !(kind.map { ["microphone", "local", "system"].contains($0) } ?? false) else { return nil }
+        let bounded = String(String.UnicodeScalarView(label.unicodeScalars.prefix(4096)))
+        let collapsedFirst = bounded.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let stripped = String(String.UnicodeScalarView(collapsedFirst.unicodeScalars.filter {
+            let category = $0.properties.generalCategory
+            return category != .control && category != .format
+        }))
+        let cleaned = stripped.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let result = String(String.UnicodeScalarView(cleaned.unicodeScalars.prefix(200)))
+            .trimmingCharacters(in: .whitespaces)
+        return result.isEmpty ? nil : result
     }
     /// Exact physical end on the session timeline, when offset and length are known.
     public var endOffsetMs: Double? {

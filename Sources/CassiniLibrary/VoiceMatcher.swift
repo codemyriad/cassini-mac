@@ -23,6 +23,16 @@ public enum VoiceMatcher {
             return $0.0.name.localizedStandardCompare($1.0.name) == .orderedAscending
         }
     }
+    /// D-1220 / D112: whether a saved-voice match may automatically name or link
+    /// this meeting.json speaker entry. Never overwrites a name the person typed
+    /// or cleared, a background voice, or a call-named participant (`source` on
+    /// any id other than `me`/`others`).
+    public static func mayRecognise(id: String, provenance: NameProvenance?, nameCleared: Bool = false, background: Bool = false) -> Bool {
+        provenance != .user
+            && !(provenance == .source && id != "me" && id != "others")
+            && !nameCleared
+            && !background
+    }
     /// Stable greedy assignment; a rival can be a voice for this speaker or
     /// another speaker for this voice. User names are filtered by the caller.
     public static func assign(_ prints:[Print],voices:[SavedVoice],rejected:Set<String> = []) -> [Match] {

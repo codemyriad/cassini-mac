@@ -9,7 +9,7 @@ public struct TranscriptSpeaker: Sendable {
     public let id: String
     public let name: String?
     public init(id: String, name: String?) { self.id = id; self.name = name }
-    public static func fromTrack(id: String, kind: String, sourceTrackID: String? = nil, received: Bool = false, me: String = "Me", others: String = "The others") -> Self {
+    public static func fromTrack(id: String, kind: String, sourceTrackID: String? = nil, received: Bool = false, me: String = "Me", others: String = "The others", participantName: String? = nil) -> Self {
         if received { return .init(id: "track-original", name: nil) }
         if ["microphone", "local"].contains(kind) { return .init(id: "me", name: me) }
         if kind == "system" { return .init(id: "others", name: others) }
@@ -18,7 +18,7 @@ public struct TranscriptSpeaker: Sendable {
             (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45,95].contains($0)
         }
         let suffix = safe ? identity : "opaque-" + SHA256.hash(data:Data(identity.utf8)).map { String(format:"%02x",$0) }.joined()
-        return .init(id: "track-" + suffix, name: nil)
+        return .init(id: "track-" + suffix, name: participantName)
     }
     /// A track's id as the write-down names it: its source id, else its file name.
     public static func trackID(_ track: LibraryAudioTrack) -> String {
@@ -36,11 +36,22 @@ public struct TranscriptSpeaker: Sendable {
             let offset = track.startOffsetMs
             return .init(id:id,base:base,startMs:offset,endMs:offset == nil ? nil : track.endOffsetMs,frames:track.frameCount,sampleRate:track.sampleRate)
         })
-        return counted.map { track in
+        let assigned: [(track: LibraryAudioTrack, speaker: TranscriptSpeaker)] = counted.map { track in
             let id = trackID(track)
-            var speaker = fromTrack(id:id,kind:track.sourceKind ?? "media",sourceTrackID:track.sourceTrackID,received:received,me:me,others:others)
+            var speaker = fromTrack(id:id,kind:track.sourceKind ?? "media",sourceTrackID:track.sourceTrackID,received:received,me:me,others:others,participantName:track.participantName)
             if let lane = lanes[id] { speaker = .init(id:lane,name:speaker.name) }
             return (track,speaker)
+        }
+        // D-1220: for a source with several spans, the first span that has a call name supplies it.
+        var speakerName: [String: String] = [:]
+        for item in assigned where speakerName[item.speaker.id] == nil {
+            if let name = item.speaker.name { speakerName[item.speaker.id] = name }
+        }
+        return assigned.map { item in
+            if item.speaker.name == nil, let name = speakerName[item.speaker.id] {
+                return (item.track, TranscriptSpeaker(id: item.speaker.id, name: name))
+            }
+            return item
         }
     }
 }
