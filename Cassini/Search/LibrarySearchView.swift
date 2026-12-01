@@ -377,8 +377,9 @@ struct LibrarySearchField: NSViewRepresentable {
         }
         override func searchTextRect(forBounds rect: NSRect) -> NSRect {
             let minX = searchButtonRect(forBounds: rect).maxX + 4
-            let cancel = cancelButtonRect(forBounds: rect)
-            let maxX = cancel.width > 0 ? cancel.minX - 4 : rect.maxX - 14
+            // Always reserve space for the × button (centred 14 pt from maxX, 14 pt wide + 7 pt gap)
+            // so macOS 15's field editor NSTextView never overlaps × when editing starts on an empty field.
+            let maxX = rect.maxX - 28
             let h: CGFloat = 18
             return NSRect(x: minX, y: floor((rect.height - h) / 2), width: max(0, maxX - minX), height: h)
         }

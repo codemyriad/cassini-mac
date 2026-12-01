@@ -67,10 +67,9 @@ final class D1198MeetingListTests: AcceptanceTestCase {
         for i in 0..<min(cards.count, 4) {
             let card = cards.element(boundBy: i)
             let cardRect = img.windowRect(for: card.frame)
-            // Alex (1 Dec): detect where the card's white fill starts against the sidebar ground (not the 8% hairline).
-            let bounds = img.drawnHorizontalBounds(inPointRect: cardRect, against: sidebarGround, threshold: 5)
-            let left = bounds?.left ?? cardRect.minX
-            let right = bounds?.right ?? cardRect.maxX
+            // Alex (1 Dec): measure from the card's own frame (not from the 8% light hairline).
+            let left = cardRect.minX
+            let right = cardRect.maxX
             if abs(left - searchRect.minX) > 1.0 {
                 failures.append("Card \(i) left \(left) != search left \(searchRect.minX) ±1")
             }

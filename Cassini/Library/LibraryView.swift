@@ -202,9 +202,10 @@ struct LibraryView: View {
 
                     floatingSidebarPanel
                         .zIndex(1)
-                        .transition(.move(edge: .leading))
+                        .transition(.asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .leading)))
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .onExitCommand {
                 if isFloatingSidebarVisible {
                     withAnimation(Self.sidebarSlideAnimation) {

@@ -490,4 +490,45 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         XCTAssertTrue(failures.isEmpty, "[D-1199-item28] \(failures.joined(separator: "; "))")
     }
 
+    /// Step 1 visual proof (Option E): drives close & open transitions at 1120, 900, and 560 pt,
+    /// light and dark, idle and recording, recorded by Xcode's native UI-test screen recording
+    /// (`ScreenCaptureFormat = screenRecording`, `SystemAttachmentLifetime = keepAlways`).
+    @MainActor func testStep1SidebarTransitionRecordings() throws {
+        func exerciseTransitions(window: XCUIElement, toggle: XCUIElement) {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            toggle.click()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.0))
+            toggle.click()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+        }
+
+        for dark in [false, true] {
+            for size in ["1120x720", "900x720", "560x720"] {
+                let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+                defer { app.terminate() }
+                let window = app.windows["cassini-library-window"]
+                XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
+                let toggle = window.buttons["toolbar-sidebar-toggle"].firstMatch
+                XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
+                exerciseTransitions(window: window, toggle: toggle)
+            }
+
+            for size in ["1120x720", "900x720"] {
+                let recApp = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: seededRecordingArgs())
+                defer { recApp.terminate() }
+                let recWin = recApp.windows["cassini-library-window"]
+                XCTAssertTrue(recWin.waitForExistence(timeout: 20), recApp.debugDescription)
+                let recordBtn = recWin.buttons["toolbar-record"].firstMatch
+                XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), recApp.debugDescription)
+                recordBtn.click()
+                if recWin.sheets.buttons["record-first-start"].waitForExistence(timeout: 3) {
+                    recWin.sheets.buttons["record-first-start"].click()
+                }
+                _ = recWin.descendants(matching: .any)["toolbar-live-pill"].firstMatch.waitForExistence(timeout: 10)
+                let toggle = recWin.buttons["toolbar-sidebar-toggle"].firstMatch
+                XCTAssertTrue(toggle.waitForExistence(timeout: 10), recApp.debugDescription)
+                exerciseTransitions(window: recWin, toggle: toggle)
+            }
+        }
+    }
 }
