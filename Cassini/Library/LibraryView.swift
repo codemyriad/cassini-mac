@@ -205,7 +205,13 @@ struct LibraryView: View {
                         .transition(.move(edge: .leading))
                 }
             }
-            .clipped()
+            .onExitCommand {
+                if isFloatingSidebarVisible {
+                    withAnimation(Self.sidebarSlideAnimation) {
+                        floatingSidebarOpen = false
+                    }
+                }
+            }
             .disabled(rename.presentation == .speakers)
             .accessibilityHidden(rename.presentation == .speakers)
             .animation(Self.sidebarSlideAnimation, value: isFloatingSidebarVisible)
@@ -604,6 +610,7 @@ struct LibraryView: View {
                 if #available(macOS 26.0, *) {
                     ToolbarItem(placement: .primaryAction) {
                         liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                            .padding(.leading, 3)
                     }
                     .sharedBackgroundVisibility(.hidden)
                 } else {
@@ -749,6 +756,7 @@ struct LibraryView: View {
                 if #available(macOS 26.0, *) {
                     ToolbarItem(placement: .navigation) {
                         liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                            .padding(.leading, 3)
                     }
                     .sharedBackgroundVisibility(.hidden)
                 } else {
@@ -796,7 +804,9 @@ struct LibraryView: View {
                 maxWidth: titleMaxWidth,
                 onCommit: { newTitle in rename.renameInline(detail.meeting, to: newTitle) }
             )
-            .padding(.leading, leadingInset)
+            .padding(.leading, progress > 0.001 ? leadingInset : 0)
+            .frame(maxWidth: progress > 0.001 ? titleMaxWidth + leadingInset : 0, alignment: .leading)
+            .clipped()
             .animation(Self.sidebarSlideAnimation, value: columnVisibility)
             .opacity(progress)
             .offset(y: (1 - progress) * 6)
