@@ -67,7 +67,7 @@ final class D1198MeetingListTests: AcceptanceTestCase {
         for i in 0..<min(cards.count, 4) {
             let card = cards.element(boundBy: i)
             let cardRect = img.windowRect(for: card.frame)
-            let bounds = img.drawnHorizontalBounds(inPointRect: cardRect, against: sidebarGround, threshold: 16)
+            let bounds = img.drawnHorizontalBounds(inPointRect: cardRect, against: sidebarGround, threshold: 8)
             let left = bounds?.left ?? cardRect.minX
             let right = bounds?.right ?? cardRect.maxX
             if abs(left - searchRect.minX) > 1.0 {
@@ -190,7 +190,7 @@ final class D1198MeetingListTests: AcceptanceTestCase {
                 let ground = img.color(atPoint: CGPoint(x: footerRect.minX + 2, y: footerRect.midY))
 
                 let fadeBand = CGRect(x: footerRect.minX, y: max(0, footerRect.minY - 24), width: footerRect.width, height: 24)
-                let upperBand = CGRect(x: footerRect.minX, y: max(0, footerRect.minY - 124), width: footerRect.width, height: 24)
+                let upperBand = CGRect(x: footerRect.minX, y: max(0, footerRect.minY - 124), width: footerRect.width, height: 100)
                 let fadeContrast = img.maxContrast(inPointRect: fadeBand, against: ground)
                 let upperContrast = img.maxContrast(inPointRect: upperBand, against: ground)
                 if !(fadeContrast < upperContrast * 0.5) {

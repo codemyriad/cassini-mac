@@ -143,26 +143,43 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         XCTAssertTrue(failures.isEmpty, "[D-1199-item7] \(failures.joined(separator: "; "))")
     }
 
-    /// Item 13: Gap from Import circle right edge to Record (or live pill) left edge is 8 pt ±1.
+    /// Item 22 (Alex, 1 Dec): Option E keeps Sidebar, Import, and Record as separate standard
+    /// toolbar buttons at macOS's own spacing; Import-to-Record drawn gap matches Sidebar-to-Import ±1 pt.
     @MainActor func testImportRecordGap() throws {
         let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
         defer { app.terminate() }
         let window = app.windows["cassini-library-window"]
+        let toggleBtn = window.buttons["toolbar-sidebar-toggle"].firstMatch
         let importBtn = window.buttons["toolbar-import"].firstMatch
         let recordBtn = window.buttons["toolbar-record"].firstMatch
-        XCTAssertTrue(importBtn.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(toggleBtn.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(importBtn.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), app.debugDescription)
 
         let shot = attachWindowScreenshot(window, name: "b19-item13-idle-light")
         let img = try PixelImage(screenshot: shot, windowFrame: window.frame)
+        let toggleRect = img.windowRect(for: toggleBtn.frame)
         let impRect = img.windowRect(for: importBtn.frame)
         let recRect = img.windowRect(for: recordBtn.frame)
-        let ground = img.color(atPoint: CGPoint(x: impRect.maxX + 4, y: impRect.midY))
+        let ground = img.color(atPoint: CGPoint(x: recRect.maxX + 12, y: impRect.midY))
+        let toggleBounds = img.drawnHorizontalBounds(inPointRect: toggleRect, against: ground, threshold: 8)
         let impBounds = img.drawnHorizontalBounds(inPointRect: impRect, against: ground, threshold: 8)
+        let recBounds = img.drawnHorizontalBounds(inPointRect: recRect, against: ground, threshold: 8)
+        let toggleRight = toggleBounds?.right ?? toggleRect.maxX
+        let impLeft = impBounds?.left ?? impRect.minX
         let impRight = impBounds?.right ?? impRect.maxX
-        let gap = recRect.minX - impRight
+        let recLeft = recBounds?.left ?? recRect.minX
 
-        XCTAssertEqual(gap, 8.0, accuracy: 1.0, "[D-1199-item13] Import-to-Record gap must be 8 pt ±1 (measured \(gap))")
+        let sidebarToImportGap = impLeft - toggleRight
+        let importToRecordGap = recLeft - impRight
+        XCTAssertGreaterThanOrEqual(sidebarToImportGap, 0.0, "[D-1199-item22] Sidebar toggle and Import overlapped (\(sidebarToImportGap))")
+        XCTAssertGreaterThanOrEqual(importToRecordGap, 0.0, "[D-1199-item22] Import and Record overlapped (\(importToRecordGap))")
+        XCTAssertEqual(
+            importToRecordGap,
+            sidebarToImportGap,
+            accuracy: 1.0,
+            "[D-1199-item22] Import-to-Record drawn gap (\(importToRecordGap)) must match Sidebar-to-Import (\(sidebarToImportGap)) ±1 pt"
+        )
     }
 
     /// Item 14: Sidebar glass stays translucent when inactive (mean colour diff <= 4, variance not near zero).
@@ -325,18 +342,15 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 if pill.frame.width < 40.0 {
                     failures.append("toolbar-live-pill width \(pill.frame.width) < 40 (\(scenario) iter \(iteration) \(size))")
                 }
-                let gap = pill.frame.minX - importBtn.frame.maxX
-                if abs(gap - 8.0) > 1.0 {
-                    failures.append("Live pill gap \(gap) != 8 ±1 after Import (\(scenario) iter \(iteration) \(size))")
+                // Option E (Alex, 1 Dec): Sidebar toggle, Import, and Record/live pill stay leading
+                // next to the window buttons in every state. Import never moves; the live pill sits
+                // immediately after Import at macOS's toolbar spacing.
+                if pill.frame.minX < importBtn.frame.maxX - 1.0 {
+                    failures.append("Live pill overlapped Import (pill minX=\(pill.frame.minX), import maxX=\(importBtn.frame.maxX)) (\(scenario) iter \(iteration) \(size))")
                 }
-                // On macOS 15 the sidebar toolbar group stays leading-aligned (Import minX stays fixed).
-                // On macOS 26/27 (Liquid Glass) the sidebar toolbar group sits at the trailing edge next
-                // to the sidebar toggle (matching the approved mock), so the wider live pill shifts Import
-                // left by the pill's extra width while keeping the trailing edge anchored to idleRecordFrame.maxX.
-                let importStayedFixed = abs(importBtn.frame.minX - idleImportFrame.minX) <= 1.0
-                let trailingAnchored = abs(pill.frame.maxX - idleRecordFrame.maxX) <= 2.0
-                    && importBtn.frame.minX >= window.frame.minX + 76.0
-                if !importBtn.isHittable || abs(importBtn.frame.minY - idleImportFrame.minY) > 1.0 || (!importStayedFixed && !trailingAnchored) {
+                if !importBtn.isHittable
+                    || abs(importBtn.frame.minX - idleImportFrame.minX) > 1.0
+                    || abs(importBtn.frame.minY - idleImportFrame.minY) > 1.0 {
                     failures.append("Import button moved unexpectedly from idle frame \(idleImportFrame) to \(importBtn.frame) (pill \(pill.frame), idle record \(idleRecordFrame)) (\(scenario) iter \(iteration) \(size))")
                 }
                 if let expectedSidebar = idleSidebarFrame, sidebarToggle.exists {
@@ -353,7 +367,23 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                     dismissRecordFirstSheetIfNeeded()
                     checkLivePill(scenario: "start-stop-\(sub)", iteration: iteration)
                     if iteration == 1 && sub == 1 {
-                        _ = attachWindowScreenshot(window, name: "b19-item11-live-pill-\(size)-light")
+                        let pillShot = attachWindowScreenshot(window, name: "b19-item11-live-pill-\(size)-light")
+                        if let img = try? PixelImage(screenshot: pillShot, windowFrame: window.frame),
+                           sidebarToggle.exists {
+                            let pill = window.descendants(matching: .any)["toolbar-live-pill"].firstMatch
+                            let tRect = img.windowRect(for: sidebarToggle.frame)
+                            let iRect = img.windowRect(for: importBtn.frame)
+                            let pRect = img.windowRect(for: pill.frame)
+                            let ground = img.color(atPoint: CGPoint(x: pRect.maxX + 12, y: iRect.midY))
+                            let tRight = img.drawnHorizontalBounds(inPointRect: tRect, against: ground, threshold: 8)?.right ?? tRect.maxX
+                            let iBounds = img.drawnHorizontalBounds(inPointRect: iRect, against: ground, threshold: 8)
+                            let pLeft = img.drawnHorizontalBounds(inPointRect: pRect, against: ground, threshold: 8)?.left ?? pRect.minX
+                            let sidebarToImport = (iBounds?.left ?? iRect.minX) - tRight
+                            let importToPill = pLeft - (iBounds?.right ?? iRect.maxX)
+                            if abs(importToPill - sidebarToImport) > 1.0 {
+                                failures.append("Live pill drawn gap (\(importToPill)) != Sidebar-to-Import (\(sidebarToImport)) ±1 pt (\(size))")
+                            }
+                        }
                     }
                     stopRecording()
                 }
@@ -460,15 +490,41 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         XCTAssertTrue(failures.isEmpty, "[D-1199-item28] \(failures.joined(separator: "; "))")
     }
 
-    /// Step 1 visual capture: sequential transition frames during sidebar open and close
-    /// at 1120, 900, and 560 pt, light and dark, idle and recording.
-    @MainActor func testStep1SidebarTransitionFrames() throws {
-        func captureStrip(window: XCUIElement, prefix: String, toggle: () -> Void) {
-            _ = attachWindowScreenshot(window, name: "\(prefix)-f0-before")
+    /// Step 1 visual proof (Option E): real `.mov` screen recordings via `screencapture -v`,
+    /// started before the click and covering the full close & open slides at 1120, 900, and 560 pt,
+    /// light and dark, idle and recording.
+    @MainActor func testStep1SidebarTransitionRecordings() throws {
+        func recordTransition(window: XCUIElement, name: String, toggle: () -> Void) throws {
+            let frame = window.frame
+            let rx = Int(frame.minX.rounded())
+            let ry = Int(frame.minY.rounded())
+            let rw = Int(frame.width.rounded())
+            let rh = Int(frame.height.rounded())
+            let movURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(name)-\(UUID().uuidString).mov")
+            defer { try? FileManager.default.removeItem(at: movURL) }
+
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            proc.arguments = ["-v", "-x", "-R", "\(rx),\(ry),\(rw),\(rh)", "-V", "3.5", movURL.path]
+            try proc.run()
+
+            // Wait for screencapture to begin capturing before the first click, then record both transitions.
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.45))
             toggle()
-            for frame in 1...6 {
-                _ = attachWindowScreenshot(window, name: "\(prefix)-f\(frame)")
-            }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.35))
+            toggle()
+            proc.waitUntilExit()
+
+            let attrs = try? FileManager.default.attributesOfItem(atPath: movURL.path)
+            let fileSize = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+            XCTAssertEqual(proc.terminationStatus, 0, "screencapture exited with \(proc.terminationStatus) for \(name)")
+            XCTAssertGreaterThan(fileSize, 1024, "Step 1 recording \(name).mov is missing or empty (\(fileSize) bytes)")
+
+            let attachment = XCTAttachment(contentsOfFile: movURL)
+            attachment.name = "\(name).mov"
+            attachment.lifetime = .keepAlways
+            add(attachment)
         }
 
         for dark in [false, true] {
@@ -481,16 +537,11 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 let toggle = window.buttons["toolbar-sidebar-toggle"].firstMatch
                 XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
 
-                if size == "1120x720" {
-                    captureStrip(window: window, prefix: "d1199-step1-idle-close-\(size)-\(scheme)") { toggle.click() }
-                    captureStrip(window: window, prefix: "d1199-step1-idle-open-\(size)-\(scheme)") { toggle.click() }
-                } else {
-                    captureStrip(window: window, prefix: "d1199-step1-idle-open-\(size)-\(scheme)") { toggle.click() }
-                    captureStrip(window: window, prefix: "d1199-step1-idle-close-\(size)-\(scheme)") { toggle.click() }
+                try recordTransition(window: window, name: "d1199-step1-option-e-idle-\(size)-\(scheme)") {
+                    toggle.click()
                 }
             }
 
-            // Recording state at 1120 and 900
             for size in ["1120x720", "900x720"] {
                 let recApp = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: seededRecordingArgs())
                 defer { recApp.terminate() }
@@ -506,12 +557,8 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 let toggle = recWin.buttons["toolbar-sidebar-toggle"].firstMatch
                 XCTAssertTrue(toggle.waitForExistence(timeout: 10), recApp.debugDescription)
 
-                if size == "1120x720" {
-                    captureStrip(window: recWin, prefix: "d1199-step1-rec-close-\(size)-\(scheme)") { toggle.click() }
-                    captureStrip(window: recWin, prefix: "d1199-step1-rec-open-\(size)-\(scheme)") { toggle.click() }
-                } else {
-                    captureStrip(window: recWin, prefix: "d1199-step1-rec-open-\(size)-\(scheme)") { toggle.click() }
-                    captureStrip(window: recWin, prefix: "d1199-step1-rec-close-\(size)-\(scheme)") { toggle.click() }
+                try recordTransition(window: recWin, name: "d1199-step1-option-e-rec-\(size)-\(scheme)") {
+                    toggle.click()
                 }
             }
         }

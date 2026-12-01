@@ -186,12 +186,30 @@ struct LibraryView: View {
     var body: some View {
         chromeWrappedSurface
         .overlay(alignment: .leading) {
-            if isNarrowWindow && floatingSidebarOpen {
-                floatingSidebarOverlay
-                    .zIndex(1)
+            ZStack(alignment: .leading) {
+                if isFloatingSidebarVisible {
+                    Color.black.opacity(0.001)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(Self.sidebarSlideAnimation) {
+                                floatingSidebarOpen = false
+                            }
+                        }
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+
+                    floatingSidebarPanel
+                        .zIndex(1)
+                        .transition(.move(edge: .leading))
+                }
             }
+            .clipped()
+            .disabled(rename.presentation == .speakers)
+            .accessibilityHidden(rename.presentation == .speakers)
+            .animation(Self.sidebarSlideAnimation, value: isFloatingSidebarVisible)
         }
-        .animation(Self.sidebarSlideAnimation, value: isFloatingSidebarVisible)
         .overlay {
             if rename.presentation == .speakers {
                 ZStack {
@@ -455,42 +473,25 @@ struct LibraryView: View {
         }
     }
 
-    private var floatingSidebarOverlay: some View {
+    private var floatingSidebarPanel: some View {
         let overlayWidth = min(390, max(280, toolbarWidth - 60))
-        return ZStack(alignment: .leading) {
-            Color.black.opacity(0.001)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(Self.sidebarSlideAnimation) {
-                        floatingSidebarOpen = false
-                    }
-                }
-                .accessibilityHidden(true)
-                .transition(.opacity)
-
-            VStack(spacing: 0) {
-                sidebarColumn(isFloating: true)
-                    .padding(.top, 44)
-            }
-            .frame(width: overlayWidth)
-            .frame(maxHeight: .infinity)
-            .modifier(FloatingSidebarGlassModifier(cornerRadius: 16))
-            .shadow(color: CassiniTheme.shadow, radius: 18, x: 0, y: 6)
-            .padding(8)
-            .ignoresSafeArea(edges: .top)
-            .onExitCommand {
-                withAnimation(Self.sidebarSlideAnimation) {
-                    floatingSidebarOpen = false
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("floating-sidebar")
-            .transition(.move(edge: .leading))
+        return VStack(spacing: 0) {
+            sidebarColumn(isFloating: true)
+                .padding(.top, 44)
         }
-        .disabled(rename.presentation == .speakers)
-        .accessibilityHidden(rename.presentation == .speakers)
+        .frame(width: overlayWidth)
+        .frame(maxHeight: .infinity)
+        .modifier(FloatingSidebarGlassModifier(cornerRadius: 16))
+        .shadow(color: CassiniTheme.shadow, radius: 18, x: 0, y: 6)
+        .padding(8)
+        .ignoresSafeArea(edges: .top)
+        .onExitCommand {
+            withAnimation(Self.sidebarSlideAnimation) {
+                floatingSidebarOpen = false
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("floating-sidebar")
     }
 
     private var showsLiveToolbarPill: Bool {
@@ -515,6 +516,8 @@ struct LibraryView: View {
             HStack(spacing: 0) {
                 content()
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("")
         }
     }
 
@@ -572,40 +575,27 @@ struct LibraryView: View {
         if #available(macOS 26.0, *) {
             button.buttonStyle(.glassProminent)
         } else {
-            HStack(spacing: 0) {
+            toolbarButtonContainer {
                 button.buttonStyle(.borderedProminent)
             }
         }
         #else
-        HStack(spacing: 0) {
+        toolbarButtonContainer {
             button.buttonStyle(.borderedProminent)
         }
         #endif
     }
 
-    /// Option C (D-1199 items 20–22): standard toolbar buttons as separate ToolbarItems
-    /// (no app-drawn circles or fixed heights). Sidebar toggle next to window buttons;
-    /// Import and Record (or live pill) at the sidebar's right-hand edge while open,
-    /// and after the sidebar button while collapsed.
+    /// Option E (Alex, 1 Dec; D-1199 items 20–22): nothing in the toolbar moves.
+    /// Sidebar toggle, Import, and Record (or live pill) sit next to the window buttons
+    /// in every state — above the sidebar while open (followed by a flexible spacer),
+    /// and at the start of the window toolbar while closed or floating.
     @ToolbarContentBuilder
     private var sidebarToolbar: some ToolbarContent {
         if columnVisibility != .detailOnly {
             ToolbarItem(placement: .primaryAction) {
                 sidebarToggleToolbarButton
             }
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                ToolbarSpacer(.flexible, placement: .primaryAction)
-            } else {
-                ToolbarItem(placement: .primaryAction) {
-                    Spacer()
-                }
-            }
-            #else
-            ToolbarItem(placement: .primaryAction) {
-                Spacer()
-            }
-            #endif
             ToolbarItem(placement: .primaryAction) {
                 sidebarImportButton
             }
@@ -631,6 +621,19 @@ struct LibraryView: View {
                     sidebarRecordToolbarButton
                 }
             }
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.flexible, placement: .primaryAction)
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    Spacer()
+                }
+            }
+            #else
+            ToolbarItem(placement: .primaryAction) {
+                Spacer()
+            }
+            #endif
         }
     }
 

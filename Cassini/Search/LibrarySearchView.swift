@@ -282,7 +282,7 @@ struct LibrarySearchField: NSViewRepresentable {
         field.textColor = CassiniTheme.nsInk
         field.onClick = onClick
         field.onCancelClick = { [weak coordinator = context.coordinator] in
-            coordinator?.cancel()
+            coordinator?.cancel(nil)
         }
         field.placeholderAttributedString = NSAttributedString(
             string: UXText.text("search.field.placeholder"),
@@ -300,7 +300,7 @@ struct LibrarySearchField: NSViewRepresentable {
         context.coordinator.field = view
         view.onClick = onClick
         view.onCancelClick = { [weak coordinator = context.coordinator] in
-            coordinator?.cancel()
+            coordinator?.cancel(nil)
         }
         bindCancelButton(of: view, to: context.coordinator)
         if view.stringValue != text {
@@ -318,17 +318,28 @@ struct LibrarySearchField: NSViewRepresentable {
     private func bindCancelButton(of field: NSSearchField, to coordinator: Coordinator) {
         if let cell = field.cell as? BrandedSearchFieldCell {
             cell.onCancel = { [weak coordinator] in
-                coordinator?.cancel()
+                coordinator?.cancel(nil)
             }
+            cell.cancelTarget = coordinator
+            cell.cancelAction = #selector(Coordinator.cancel(_:))
             cell.cancelButtonCell?.target = coordinator
-            cell.cancelButtonCell?.action = #selector(Coordinator.cancel)
+            cell.cancelButtonCell?.action = #selector(Coordinator.cancel(_:))
         } else if let cell = field.cell as? NSSearchFieldCell {
             cell.cancelButtonCell?.target = coordinator
-            cell.cancelButtonCell?.action = #selector(Coordinator.cancel)
+            cell.cancelButtonCell?.action = #selector(Coordinator.cancel(_:))
         }
     }
     final class BrandedSearchFieldCell: NSSearchFieldCell {
         var onCancel: (() -> Void)?
+        weak var cancelTarget: AnyObject?
+        var cancelAction: Selector?
+        override func resetCancelButtonCell() {
+            super.resetCancelButtonCell()
+            if let cancelTarget, let cancelAction {
+                cancelButtonCell?.target = cancelTarget
+                cancelButtonCell?.action = cancelAction
+            }
+        }
         private var hasText: Bool {
             if !stringValue.isEmpty { return true }
             if let editor = (controlView as? NSControl)?.currentEditor(), !editor.string.isEmpty {
@@ -409,6 +420,9 @@ struct LibrarySearchField: NSViewRepresentable {
         }
         var onClick: (() -> Void)?
         var onCancelClick: (() -> Void)?
+        override func cancelOperation(_ sender: Any?) {
+            onCancelClick?()
+        }
         override func viewDidChangeEffectiveAppearance() {
             super.viewDidChangeEffectiveAppearance()
             needsDisplay = true
@@ -477,7 +491,7 @@ struct LibrarySearchField: NSViewRepresentable {
             if let searchField = notification.object as? NSSearchField,
                let cell = searchField.cell as? NSSearchFieldCell {
                 cell.cancelButtonCell?.target = self
-                cell.cancelButtonCell?.action = #selector(cancel)
+                cell.cancelButtonCell?.action = #selector(cancel(_:))
             }
             (notification.object as? NSView)?.needsDisplay = true
             parent.onBegin()
@@ -489,21 +503,21 @@ struct LibrarySearchField: NSViewRepresentable {
             guard let field = notification.object as? NSSearchField else { return }
             if let cell = field.cell as? NSSearchFieldCell {
                 cell.cancelButtonCell?.target = self
-                cell.cancelButtonCell?.action = #selector(cancel)
+                cell.cancelButtonCell?.action = #selector(cancel(_:))
             }
             parent.text = field.stringValue
             parent.onChange()
         }
         func searchFieldDidEndSearching(_ sender: NSSearchField) {
             if sender.stringValue.isEmpty {
-                cancel()
+                cancel(nil)
             }
         }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)) { cancel(); return true }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) { cancel(nil); return true }
             return false
         }
-        @objc func cancel() {
+        @objc func cancel(_ sender: Any? = nil) {
             if let field {
                 if let editor = field.currentEditor() as? NSTextView {
                     editor.string = ""
