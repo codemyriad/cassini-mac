@@ -86,9 +86,9 @@ jobs:
   kit:
     name: CassiniKit tests and conformance
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || 'macos-15' }}
-    # About 2.5x its historical p95 (9.2 min); a
+    # About 2.5x its historical p95 (9.2 min) plus 45m host lock + 1m cleanup; a
     # hang can't hold a shared macOS slot for 6 hours (D66 mac-P0-5, #130 review).
-    timeout-minutes: 41
+    timeout-minutes: 76
     defaults:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" /bin/bash --noprofile --norc -eo pipefail {0}
@@ -178,14 +178,14 @@ jobs:
         npm ci --prefix BrowserExtension/tests
         BrowserExtension/tests/node_modules/.bin/playwright install chromium
     - name: Extension native-messaging diagnostics survive their worker (D66 mac-P0-1)
-      # Includes ten minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 14
+      # Includes 45 minutes for the host lock and one minute for cancellation.
+      timeout-minutes: 49
       run: |
         node --test scripts/test-native-log-events.mjs
         node scripts/test-extension-native-log.mjs
     - name: Browser capture scenarios
-      # Includes ten minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 19
+      # Includes 45 minutes for the host lock and one minute for cancellation.
+      timeout-minutes: 54
       run: |
         set -o pipefail
         mkdir -p BrowserExtension/tests/artifacts
@@ -211,8 +211,8 @@ jobs:
         grep -q " 0 fail" metadata.txt
     # Library and Search remain part of the complete headless suite.
     - name: Golden vectors and read-only Library tests (UTC, C locale)
-      # Includes ten minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 16
+      # Includes 45 minutes for the host lock and one minute for cancellation.
+      timeout-minutes: 51
       env:
         TZ: UTC
         LANG: C
@@ -243,7 +243,7 @@ jobs:
     needs: [changes, build]
     if: ${{ always() && !cancelled() && needs.build.result == 'success' && needs.changes.outputs.full_ci != 'true' && (needs.changes.outputs.whistle != 'false' || needs.changes.outputs.parakeet != 'false' || needs.changes.outputs.browser_setup != 'false' || needs.changes.outputs.boards != 'false') }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || 'macos-15' }}
-    timeout-minutes: 30
+    timeout-minutes: 76
     defaults:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" arch -arm64 /bin/bash --noprofile --norc -eo pipefail {0}
@@ -690,7 +690,7 @@ jobs:
     # Rosetta 2; fork pull requests and an unset CM_MAC_RUNNER keep the hosted Intel runner,
     # where `arch -x86_64` changes nothing.
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || 'macos-15-intel' }}
-    timeout-minutes: 36
+    timeout-minutes: 71
     defaults:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" arch -x86_64 /bin/bash --noprofile --norc -eo pipefail {0}
@@ -709,8 +709,8 @@ jobs:
     # interpreter made the suite take 15x longer).
     - name: Model downloader, local HTTP fault fixtures only
       if: env.MODEL_DOWNLOAD == 'true'
-      # Includes ten minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 19
+      # Includes 45 minutes for the host lock and one minute for cancellation.
+      timeout-minutes: 54
       env:
         CASSINI_FIXTURE_DIAGNOSTICS: ${{ github.workspace }}/build/model-bootstrap
         # Bound cold interpreter startup only; ready servers/tests remain concurrent.
@@ -736,8 +736,8 @@ jobs:
     - name: Portable exports, golden text, policy, packet preservation, safe save and audio round trips
       id: exports
       if: ${{ !cancelled() && steps.products.outcome == 'success' && env.EXPORTS == 'true' }}
-      # Includes ten minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 23
+      # Includes 45 minutes for the host lock and one minute for cancellation.
+      timeout-minutes: 58
       env:
         CASSINI_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
         CASSINI_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases

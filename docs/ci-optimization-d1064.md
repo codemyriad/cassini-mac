@@ -11,7 +11,9 @@ restore compiled Swift objects from a different source fingerprint.
 - All self-hosted-capable jobs, including GUI and Intel rows, run their shell
   steps under `scripts/ci-heavy.py`. Product extraction/rebuild uses it too.
   It takes the **same blocking flock** as iOS `scripts/test-events.py`, with a
-  ten-minute acquisition deadline. On the fleet the shared root is `/Users/m1`
+  45-minute (`2700`s) acquisition deadline (paired with phase-boundary lock
+  yields in `cassini-ios/scripts/test.sh`) and holder/wait diagnostics. On the
+  fleet the shared root is `/Users/m1`
   (including the separate GUI account); elsewhere it is the current home.
   `CASSINI_HEAVY_LOCK` or `CASSINI_HEAVY_LOCK_ROOT` can override this. The GUI
   account may lock the owner's existing 0644 file read-only. Provision that file
@@ -23,9 +25,9 @@ restore compiled Swift objects from a different source fingerprint.
   even if the shell exits first, escalating to SIGKILL for survivors.
   Hosted runners pass through. Locking is per shell step, so artifact transfers
   and cache actions do not hold CPU capacity. Explicit step deadlines in
-  lock-wrapped jobs include an additional ten-minute
+  lock-wrapped jobs include an additional 45-minute
   acquisition allowance and one-minute cancellation margin; their job deadlines
-  also receive eleven minutes. The wrapper reports its own lock timeout before
+  also receive 46 minutes. The wrapper reports its own lock timeout before
   these short step deadlines. Overall job deadlines remain a final bound: repeated
   lock contention across many steps can still exhaust the job budget. Local
   heavy commands retain

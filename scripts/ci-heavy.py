@@ -13,6 +13,18 @@ import subprocess
 import sys
 import time
 
+# 45 minutes: covers a single cassini-ios simulator leg (after phase-boundary lock
+# yields in cassini-ios/scripts/test.sh) with margin, instead of failing spuriously
+# at 10 minutes on shared scw32 hosts.
+DEFAULT_LOCK_SECONDS = 2700
+
+
+def read_holder(lock):
+    try:
+        return lock.read_text(errors='replace').strip()
+    except OSError:
+        return ''
+
 
 def process_table():
     rows = subprocess.check_output(['ps', '-axo', 'pid=,ppid=,stat='], text=True)
@@ -60,11 +72,17 @@ def run(command):
     lock = Path(os.environ.get('CASSINI_HEAVY_LOCK', str(root/'.cassini-heavy.lock')))
     process = None
 
+    timeout_seconds = int(os.environ.get('CASSINI_CI_LOCK_SECONDS', str(DEFAULT_LOCK_SECONDS)))
+
     def interrupted(signum, _frame):
         raise SystemExit(128 + signum)
 
     def timed_out(_signum, _frame):
-        raise TimeoutError('Timed out waiting for host heavy lock: ' + str(lock))
+        holder = read_holder(lock)
+        detail = f' (held by: {holder})' if holder else ''
+        raise TimeoutError(
+            f'Timed out waiting for host heavy lock: {lock} after {timeout_seconds}s{detail}'
+        )
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, interrupted)
@@ -76,16 +94,29 @@ def run(command):
         handle = lock.open('r')
     with handle:
         signal.signal(signal.SIGALRM, timed_out)
-        print('Waiting for shared iOS/Mac host lock: ' + str(lock), flush=True)
-        signal.alarm(int(os.environ.get('CASSINI_CI_LOCK_SECONDS', '600')))
+        holder = read_holder(lock)
+        detail = f' (held by: {holder})' if holder else ''
+        print(f'Waiting for shared iOS/Mac host lock: {lock}{detail}', flush=True)
+        wait_started = time.monotonic()
+        signal.alarm(timeout_seconds)
         try:
             fcntl.flock(handle, fcntl.LOCK_EX)
         finally:
             signal.alarm(0)
+        waited = int(time.monotonic() - wait_started)
+        if waited >= 2:
+            print(
+                f'Acquired shared iOS/Mac host lock after {waited // 60} min {waited % 60} s: {lock}',
+                file=sys.stderr,
+                flush=True,
+            )
         try:
             if handle.writable():
                 handle.seek(0); handle.truncate()
-                handle.write('cassini-mac CI ' + os.environ.get('GITHUB_RUN_ID', 'local') + '\n'); handle.flush()
+                job = os.environ.get('GITHUB_JOB', 'job')
+                run_id = os.environ.get('GITHUB_RUN_ID', 'local')
+                handle.write(f'cassini-mac CI {job} run {run_id} (pid {os.getpid()})\n')
+                handle.flush()
             process = subprocess.Popen(command, start_new_session=True,
                                        env=dict(os.environ, CASSINI_HEAVY_LOCK_HELD='1'))
             status = process.wait()
