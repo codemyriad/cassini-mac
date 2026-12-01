@@ -1,8 +1,8 @@
 {
   "notice": {
     "url": "https://dist.gocassini.com/NOTICE.txt",
-    "retrieved": "2026-10-28",
-    "sha256": "8a153125fcc23e60ee52ec06a1af64436d568eaef0c8eeffc83c0f365f4621b8"
+    "retrieved": "2026-12-01",
+    "sha256": "f3c79518fef43f93aab9c7e93dc4913b08555f6a4045b1d85b7c0c8f68c0ce7e"
   },
   "zstandard": {
     "version": "1.5.7",

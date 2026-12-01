@@ -313,7 +313,7 @@ final class TranscriptionMeetingTests: XCTestCase {
         let meeting = try XCTUnwrap(LibraryScanner(root:root).scan().meetings.first)
         XCTAssertEqual(meeting.state.transcript,.done)
         XCTAssertFalse(meeting.transcriptItems.contains { $0.text == "Retained old partial" })
-        XCTAssertEqual(meeting.transcriptItems.count,68)
+        XCTAssertEqual(meeting.transcriptItems.count,66)
     }
     func testRetryDiscardsFailedWordsWithoutChangingNotesOrSpeakers() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

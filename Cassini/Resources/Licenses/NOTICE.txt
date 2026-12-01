@@ -18,9 +18,12 @@ The ONNX exports and int8 quantized variants are distributed for sherpa-onnx:
 https://github.com/k2-fsa/sherpa-onnx
 https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models
 
-Cassini obtains the two int8 models from the sherpa-onnx release. The fp32
-model is Cassini's own ONNX export of NVIDIA's original checkpoint; the files
-published here are its only distribution.
+Cassini obtains parakeet-tdt-ctc-110m-en-int8 and parakeet-tdt-0.6b-v3-int8
+from the sherpa-onnx release, and quantizes parakeet-tdt-ctc-110m-en-int8-v2
+from the sherpa-onnx fp32 export with onnxruntime dynamic quantization (keeping
+depthwise and subsampling convolutions in fp32). The fp32 v3 model is Cassini's
+own ONNX export of NVIDIA's original checkpoint; the files published here are
+its only distribution.
 For this distribution, Cassini compresses each model file independently using
 seekable Zstandard. Decompressed file contents are
 unchanged. ONNX conversion and int8 quantization are changes from NVIDIA's
@@ -52,6 +55,32 @@ Changes from the original model:
 - Each model file is compressed independently using seekable Zstandard;
   decompressed contents are the exported files.
 No endorsement by Moondream, NVIDIA or sherpa-onnx is implied.
+
+Fluid Speech Pro 0.6B
+=====================
+Fluid Speech Pro by FluidVoice. Built on NVIDIA Parakeet TDT 0.6B v3 and
+Moondream Parakeet Ultra.
+Copyright (c) 2026 FluidVoice, licensed under Creative Commons Attribution 4.0
+International (CC BY 4.0):
+https://huggingface.co/FluidVoice-Labs/fluid-speech-pro
+ONNX export by FluidVoice: https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx
+(revision fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581)
+https://creativecommons.org/licenses/by/4.0/
+https://creativecommons.org/licenses/by/4.0/legalcode.en
+
+It is built on NVIDIA's Parakeet TDT 0.6B v3
+(https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3, CC BY 4.0, NVIDIA
+Corporation) and Moondream Parakeet Ultra
+(https://huggingface.co/moondream/parakeet-ultra, CC BY 4.0, Moondream).
+
+Changes from the original model:
+- int8 variant by Cassini: FluidVoice's fp32 ONNX encoder, decoder and joiner
+  quantized with onnxruntime's dynamic quantization (uint8 encoder weights,
+  int8 decoder and joiner weights), keeping the encoder's depthwise and
+  subsampling convolutions in fp32.
+- Each model file is compressed independently using seekable Zstandard;
+  decompressed contents are the quantized files.
+No endorsement by FluidVoice, Moondream, NVIDIA or sherpa-onnx is implied.
 
 Nemotron 3 Diarization
 ======================
@@ -93,10 +122,16 @@ https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b
 nvidia/nemotron-3.5-asr-streaming-0.6b by NVIDIA Corporation, exported to ONNX
 by the k2-fsa/sherpa-onnx project. Licensed under OpenMDW-1.1.
 
-Both int8 ONNX exports (560 ms chunks) are distributed for sherpa-onnx:
+Both initial int8 ONNX exports (560 ms chunks, nemotron-speech-streaming-en-0.6b-int8
+and nemotron-3.5-asr-streaming-0.6b-int8) are distributed for sherpa-onnx:
 https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models
-Cassini obtains them from that release. Each model file is compressed
-independently using seekable Zstandard; decompressed contents are unchanged.
+Cassini obtains those from that release, and for nemotron-speech-streaming-en-0.6b-int8-v2
+and nemotron-3.5-asr-streaming-0.6b-int8-v2 exports the 560 ms encoders from NVIDIA's
+.nemo checkpoints and quantizes them with onnxruntime dynamic quantization (keeping
+depthwise and subsampling convolutions in fp32), sharing the decoder, joiner and tokens
+files of the sherpa-onnx exports. Each model file is compressed independently using
+seekable Zstandard; decompressed contents are the exported files. ONNX conversion and
+int8 quantization are changes from NVIDIA's original model format.
 No endorsement by NVIDIA or sherpa-onnx is implied.
 
 EmbeddingGemma 2 (text)
@@ -136,8 +171,9 @@ No endorsement by 3D-Speaker, Alibaba or sherpa-onnx is implied.
 Silero VAD
 ==========
 Original project: https://github.com/snakers4/silero-vad
-Source file, distributed with lossless seekable Zstandard compression:
+Source files, distributed with lossless seekable Zstandard compression:
 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+https://github.com/snakers4/silero-vad/releases/tag/v6.3
 
 MIT License
 
@@ -161,8 +197,18 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Apache License, Version 2.0 (EmbeddingGemma 2, CAM++)
-=====================================================
+Whistle and Needle 3.3.0
+========================
+Whistle speech recognition weights and Needle runtime wheels by Cactus Compute,
+licensed under the Apache License, Version 2.0 (full text below).
+https://huggingface.co/Cactus-Compute/whistle
+https://huggingface.co/Cactus-Compute/needle3
+
+Cassini distributes the original files with lossless seekable Zstandard
+compression. Cassini Live selects the Linux runtime wheel for its architecture.
+
+Apache License, Version 2.0
+===========================
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/

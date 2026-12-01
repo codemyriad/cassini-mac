@@ -20,7 +20,8 @@ final class DCSpeechPipelineTests: XCTestCase {
         return try VADAssets.pinned(directory:URL(fileURLWithPath:folder))
     }
     private var expected: [SpeechSegment] {
-        [(105984,189440),(347648,367616),(371200,413184),(416256,458240),(504320,544256),(547328,589312)].map { .init(startSample:$0.0,endSample:$0.1,reason:"silence") }
+        // Wave 0 D11.6 (Silero VAD v6.3) exact 8 segments on dc-quiet-jfk-v1 and control.
+        [(16384,57856),(61952,92160),(95744,198656),(240128,281600),(285696,315904),(319488,458240),(461824,492544),(495616,598528)].map { .init(startSample:$0.0,endSample:$0.1,reason:"silence") }
     }
     func testD26FilteredSpeechAndControlHaveExactSegments() throws {
         let detector = try SpeechDetector(assets:assets())
@@ -35,8 +36,8 @@ final class DCSpeechPipelineTests: XCTestCase {
             }
             segments += gate.flush(); XCTAssertEqual(segments,expected,name)
             if name == "dc-quiet-jfk-v1" {
-                XCTAssertEqual(frames,1181); XCTAssertLessThanOrEqual(abs(voiced-251),2)
-                XCTAssertEqual(maximum,0.718,accuracy:0.01)
+                XCTAssertEqual(frames,1181); XCTAssertLessThanOrEqual(abs(voiced-630),2)
+                XCTAssertEqual(maximum,0.999,accuracy:0.01)
                 print("D26 filtered: frames=\(frames) voiced=\(voiced) max=\(maximum)")
             }
             let audio = try SegmentedAudio(url:dc.appendingPathComponent(name + ".wav"),detector:detector)
@@ -79,7 +80,9 @@ final class DCSpeechPipelineTests: XCTestCase {
             guard cassini_vad_probability(raw,frame,&value,&error,error.count) == 1 else { throw TranscriptionFailure.runtime(String(cString:error)) }
             maximum = max(maximum,value); return value
         }
-        segments += gate.flush(); XCTAssertTrue(segments.isEmpty); XCTAssertLessThan(maximum,0.1)
+        // Without the D26.1 HPF, Silero v6.3 still misses most speech on the DC-offset fixture
+        // (2 segments unfiltered vs 8 segments filtered).
+        segments += gate.flush(); XCTAssertLessThan(segments.count, expected.count); XCTAssertLessThanOrEqual(segments.count, 2)
         print("D26 unfiltered: max=\(maximum), segments=\(segments.count)")
         let detector = try SpeechDetector(assets:files), frame = Array(pcm.prefix(512))
         let first = try detector.probability(frame)

@@ -30,6 +30,6 @@ public struct VADAssets {
     }
     private static func validateModel(_ model: URL) throws {
         guard model.resolvingSymlinksInPath().path == model.path,
-              WhistleAssets.sha(try WhistleIO.readRegular(model,maximum:3_000_000)) == "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3" else { throw WhistleFailure.model("VAD checksum/path mismatch") }
+              WhistleAssets.sha(try WhistleIO.readRegular(model,maximum:3_000_000)) == "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31" else { throw WhistleFailure.model("VAD checksum/path mismatch") }
     }
 }
