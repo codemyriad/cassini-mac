@@ -42,8 +42,8 @@ unnamed `track-original`, displayed as Speaker 1. No speaker recognition is clai
 Build-time pins:
 
 - Whistle/Needle pins remain in Whistle/pins.json (Apache-2.0).
-- Silero model: snakers4/silero-vad 7e30209a3e901f9842f81b225f3e93d8199902b1,
-  SHA256 1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3 (MIT).
+- Silero model: snakers4/silero-vad 63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01 (v6.3),
+  SHA256 f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31 (MIT).
 - ONNX Runtime CPU universal2 1.23.2 official release archive,
   SHA256 49ae8e3a66ccb18d98ad3fe7f5906b6d7887df8a5edd40f49eb2b14e20885809 (MIT).
   The original runtime dylib SHA256 is 6fee21a0dbcaa98fe082cb4f7ed07ec5def439df36198f47b61dc205e7d2a1fa.

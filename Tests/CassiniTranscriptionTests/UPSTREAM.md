@@ -1,10 +1,9 @@
-Shared D11/D26.1 goldens and SHA256SUMS are copied verbatim from
-cassini-coordination/ux-draft/whistle at coordination commit 7e7000f. The approved
-Silero-only high-pass changes the first pipeline segment start 14336 to 13824;
-raw WAVs, the FIR output and recogniser input remain unchanged. Segments, text,
-word counts and segment input SHA256 remain exact; D11.3 permits 80 ms word-time
-movement only after input hashes match. JFK audio is public-domain US federal
-government material.
+Shared D11.6/D26.1 goldens and SHA256SUMS are copied verbatim from
+codemyriad/cassini-ux vectors/whistle at commit ea365e2 (Wave 0 D-1222,
+59c194f, Silero VAD v6.3). Raw WAVs, the FIR output and recogniser input
+remain unchanged. Segments, text, word counts and segment input SHA256
+remain exact; D11.3 permits 80 ms word-time movement only after input
+hashes match. JFK audio is public-domain US federal government material.
 
 whistle-text-exceptions.json SHA256
 448aeaeaae178621e3296bc9cdc0463172bbdc35525aed74becdef31541c0b56
