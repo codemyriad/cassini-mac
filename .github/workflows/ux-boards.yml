@@ -119,41 +119,6 @@ jobs:
         path: |
           build/b19-acceptance-attachments
           build/b19-acceptance.log
-    - name: Filter and export control regressions
-      timeout-minutes: 3
-      env:
-        TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
-        TEST_RUNNER_CASSINI_LIBRARY_BOARDS: '1'
-      run: |
-        set -o pipefail
-        xcodebuild test-without-building -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" \
-          -destination 'platform=macOS' -parallel-testing-enabled NO \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testStarsPersistAndSearchCarriesLibraryChoiceThenResetsOtherFilters \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testExportBoardAndKeyboardChoices \
-          -resultBundlePath build/UXFilters.xcresult \
-          2>&1 | tee build/ux-filters.log
-    - name: Speaker and meeting regressions
-      timeout-minutes: 7
-      env:
-        TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
-        TEST_RUNNER_CASSINI_LIBRARY_BOARDS: '1'
-      run: |
-        set -o pipefail
-        xcodebuild test-without-building -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" \
-          -destination 'platform=macOS' -parallel-testing-enabled NO \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testSpeakerNamesClearMergeUndoAndReopen \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testSpeakerDialogActionsAtMinimumWindowHeight \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testRecordingTitleAndHiddenControls \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testMeetingSummaryIsFirstAndFindOpensTranscript \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testSummaryTimestampRevealsOffscreenTranscriptWhilePaused \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testRecordingBoard \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testRecordingEditedTitleSurvivesSavedSelection \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testKeyboardSelectionOfRecordingRetiresSavedCommands \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testLibraryWindowReopensSelectedMeetingWithBulkExport \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testActiveTranscribingStatusDetailsAndStopKeepsProgress \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testFrenchLibraryPhrasesWithAmericanRegionalSettings \
-          -resultBundlePath build/UXSpeakers.xcresult \
-          2>&1 | tee build/ux-speakers.log
     - name: Render Library boards
       # D66: run43118098593 reached41 passing tests/18.46 min, then the old19 min
       # guard killed a progressing suite. These are outer hang guards,
@@ -172,10 +137,11 @@ jobs:
           -resultBundlePath build/UXBoards.xcresult \
           2>&1 | tee build/ux-boards.log
     - name: Render dark Library boards
-      # Run43623183819 passed the Starred search regression at9 min, then
-      # the guard killed the next progressing test. Leave headroom for the
-      # full dark subset and result-bundle finalization on hosted runners.
-      timeout-minutes: 12
+      # D-1245: runs 46798381148 and 46827164879 timed out at 12 min while
+      # progressing (37/38 dark tests passed; normal wall time is ~10-11 min).
+      # Keep only board-capturing tests here (non-rendering UI tests already
+      # run in Render Library boards) and give an outer 20 min hang guard.
+      timeout-minutes: 20
       env:
         TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
         TEST_RUNNER_CASSINI_LIBRARY_BOARDS: '1'
@@ -194,7 +160,6 @@ jobs:
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testWhatIsRecordedBoard \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testRenameFromFileAndWindowTitle \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testSpeakerNamesClearMergeUndoAndReopen \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testSpeakerDialogActionsAtMinimumWindowHeight \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testListeningBarOffersPlayAgainAfterItsLastTurn \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testTranscriptTimePlaysAndSpeakerNameStartsListening \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testPhase2VoicesQuestionAndRememberPreference \
@@ -207,8 +172,6 @@ jobs:
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testStarsPersistAndSearchCarriesLibraryChoiceThenResetsOtherFilters \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testLibrary \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testFirstRun \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testFirstRunChangeFolderUsesLibraryChooserAndCancels \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testFirstRunHeroFitsMinimumWindow \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testSearchBoardFiltersAndOpeningTheHit \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testReceivedBoard \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testOpenAndFinderRoutingWithLibraryClosed \
@@ -220,7 +183,6 @@ jobs:
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testActiveTranscribingStatusDetailsAndStopKeepsProgress \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testMeetingBoard \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testMeetingSummaryIsFirstAndFindOpensTranscript \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testSummaryTimestampRevealsOffscreenTranscriptWhilePaused \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testMeetingFindIsLocalAndKeepsTransportAndSidebar \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testMeetingScrolledHeaderKeepsFindAndFloatingPlayerReachable \
           -resultBundlePath build/UXBoardsDark.xcresult \
@@ -315,8 +277,6 @@ jobs:
         retention-days: 14
         name: ux-boards-diagnostics
         path: |
-          build/UXSpeakers.xcresult
-          build/ux-speakers.log
           build/UXBoards.xcresult
           build/UXBoardsDark.xcresult
           build/ux-boards.log
