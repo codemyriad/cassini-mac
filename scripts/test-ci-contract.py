@@ -87,9 +87,12 @@ class RunnerHygiene(unittest.TestCase):
         for workflow in (ROOT/'.github/workflows').glob('*.yml'):
             body = workflow.read_text()
             self.assertIn('\npermissions:\n  contents: read\n', body, workflow.name)
-            for job in re.findall(r'^  [\w-]+:\n.*?(?=^  [\w-]+:|^\S|\Z)', body.split('\njobs:\n')[1], re.M|re.S):
+            for name, job in re.findall(r'^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|^\S|\Z)', body.split('\njobs:\n')[1], re.M|re.S):
                 if '    runs-on:' in job:
-                    self.assertRegex(job, r'(?m)^    timeout-minutes: \d+$', workflow.name)
+                    if workflow.name == 'screenshot-refresh.yml' and name == 'refresh':
+                        self.assertIn('    timeout-minutes: ${{ fromJSON(needs.gate.outputs.timeout_minutes) }}', job)
+                    else:
+                        self.assertRegex(job, r'(?m)^    timeout-minutes: \d+$', workflow.name)
 
     def test_locked_short_steps_allow_queue_and_cleanup_budgets(self):
         # Original command budgets plus 2700s (45m) acquisition and 60s cleanup.
@@ -1177,7 +1180,13 @@ class ReleaseOffTheCriticalPath(unittest.TestCase):
                 text = workflow.read_text()
                 self.assertNotIn('tags:', text)
                 self.assertNotRegex(text, r'gh\s+release|repos/[^\s]*/releases|softprops/action-gh-release|actions/create-release')
-                self.assertNotIn('contents: write', text)
+                if workflow.name == 'screenshot-refresh.yml':
+                    jobs = dict(re.findall(r'^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|^\S|\Z)', text.split('\njobs:\n', 1)[1], re.M|re.S))
+                    self.assertNotIn('contents: write', jobs['gate'])
+                    self.assertNotIn('contents: write', jobs['refresh'])
+                    self.assertIn('contents: write', jobs['publish'])
+                else:
+                    self.assertNotIn('contents: write', text)
 
 class Measurements(unittest.TestCase):
     def test_round_each_assigned_mac_job_and_exclude_queued_cancellations(self):

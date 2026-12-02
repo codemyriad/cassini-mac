@@ -1,0 +1,32 @@
+name: Screenshot refresh setup
+description: Prepare Xcode, build tools, pinned caches, and the hosted display for scripts/screenshot-refresh.sh on macos-15.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - id: xcode
+      shell: bash
+      run: bash scripts/ci-select-xcode.sh
+    - uses: actions/cache@v4
+      with:
+        path: |
+          build/whistle-downloads
+          build/vad-downloads
+          build/opus-downloads
+          build/parakeet-downloads
+          .build/Sparkle
+          ~/Library/Caches/Homebrew
+        key: screenshot-refresh-fetches-${{ steps.xcode.outputs.fingerprint }}-${{ hashFiles('Whistle/pins.json', 'Opus/pins.json', 'Parakeet/pins.json', 'Parakeet/UPSTREAM.json', 'scripts/fetch-*.py', 'project.yml') }}
+        restore-keys: screenshot-refresh-fetches-${{ steps.xcode.outputs.fingerprint }}-
+    - name: Install build and display tools
+      shell: bash
+      run: brew install cmake xcodegen displayplacer
+    - name: Preseed Sparkle SwiftPM cache
+      shell: bash
+      run: python3 scripts/fetch-sparkle.py --spm-cache "$HOME/Library/Caches/org.swift.swiftpm/artifacts"
+    - name: Prepare hosted display
+      if: runner.environment == 'github-hosted'
+      shell: bash
+      run: python3 scripts/hosted-display.py
