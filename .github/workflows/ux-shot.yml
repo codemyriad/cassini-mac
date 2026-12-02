@@ -63,7 +63,7 @@ jobs:
       if: ${{ !cancelled() && steps.hosted.outcome == 'success' }}
       shell: bash
       run: python3 scripts/check-window-screenshots.py build/window-screenshots
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always()
       with:
@@ -73,7 +73,7 @@ jobs:
           build/window-screenshots/*.png
           build/window-screenshots/manifest.json
           build/window-tests.log
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: failure()
       with:
@@ -118,7 +118,7 @@ jobs:
       if: ${{ !cancelled() && steps.hosted.outcome == 'success' }}
       shell: bash
       run: python3 scripts/check-window-screenshots.py build/board-screenshots 1120x720
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always()
       with:
@@ -129,7 +129,7 @@ jobs:
           build/board-screenshots/manifest.json
           build/board-tests.log
           build/display-*
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: failure()
       with:

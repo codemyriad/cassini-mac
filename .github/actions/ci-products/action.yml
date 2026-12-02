@@ -34,32 +34,32 @@ runs:
     # itself and logs it). A product that arrives incomplete (missing or truncated archive,
     # ci-products.py exit 75) is downloaded once more with a warning and verified again; any
     # other mismatch, or a second incomplete arrival, fails the job.
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       if: inputs.swiftpm == 'true'
       with:
         name: ci-swiftpm-${{ steps.arch.outputs.name }}
         path: build/ci-products
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       if: inputs.assets == 'true'
       with:
         name: ci-assets
         path: build/ci-products
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       if: inputs.parakeet == 'true'
       with:
         name: ci-parakeet
         path: build/ci-products
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       if: inputs.runtime == 'true'
       with:
         name: ci-runtime
         path: build/ci-products
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       if: inputs.debug == 'true'
       with:
         name: ci-debug
         path: build/ci-products
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       if: inputs.release == 'true'
       with:
         name: ci-release
@@ -85,32 +85,32 @@ runs:
           elif [ "$status" -ne 0 ]; then exit "$status"; fi
         done
         echo "retry=$retry" >> "$GITHUB_OUTPUT"
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       if: inputs.swiftpm == 'true' && contains(steps.verify.outputs.retry, ' swiftpm ')
       with:
         name: ci-swiftpm-${{ steps.arch.outputs.name }}
         path: build/ci-products
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       if: inputs.assets == 'true' && contains(steps.verify.outputs.retry, ' assets ')
       with:
         name: ci-assets
         path: build/ci-products
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       if: inputs.parakeet == 'true' && contains(steps.verify.outputs.retry, ' parakeet ')
       with:
         name: ci-parakeet
         path: build/ci-products
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       if: inputs.runtime == 'true' && contains(steps.verify.outputs.retry, ' runtime ')
       with:
         name: ci-runtime
         path: build/ci-products
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       if: inputs.debug == 'true' && contains(steps.verify.outputs.retry, ' debug ')
       with:
         name: ci-debug
         path: build/ci-products
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       if: inputs.release == 'true' && contains(steps.verify.outputs.retry, ' release ')
       with:
         name: ci-release
