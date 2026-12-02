@@ -39,7 +39,7 @@ jobs:
         swiftpm: 'true'
         assets: 'true'
     - run: test "$GITHUB_ACTIONS" = true && { test "$RUNNER_ENVIRONMENT" = github-hosted || test "$RUNNER_ENVIRONMENT" = self-hosted; }
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
         python-version: '3.12'
@@ -90,7 +90,7 @@ jobs:
         for report in (Path.home()/'Library/Logs/DiagnosticReports').glob('cassini-whistle-worker*'):
             if report.is_file(): shutil.copy2(report,output/report.name)
         PY
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always()
       with:
@@ -134,7 +134,7 @@ jobs:
         print(result.stdout);print(result.stderr)
         assert result.returncode==0,result.returncode
         PY
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always()
       with:

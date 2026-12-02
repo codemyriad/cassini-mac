@@ -51,7 +51,7 @@ jobs:
           swiftpm: 'true'
           assets: 'true'
           parakeet: 'true'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: runner.environment == 'github-hosted'
         with:
           python-version: '3.12'
@@ -73,7 +73,7 @@ jobs:
           python3 scripts/test-parakeet-worker.py --worker .build/debug/cassini-parakeet-worker \
             --runtime "$CASSINI_PARAKEET_RUNTIME" --model "$CASSINI_PARAKEET_MODEL" --vad "$CASSINI_PIPELINE_ASSETS" \
             --report build/parakeet-reports/worker.json
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         continue-on-error: true
         if: always()
         with:
@@ -106,7 +106,7 @@ jobs:
           parakeet: 'true'
           debug: 'true'
           release: 'true'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: test "$RUNNER_ENVIRONMENT" = github-hosted
@@ -119,7 +119,7 @@ jobs:
         run: python3 scripts/test-model-network-app.py build/Build/Products/Debug/Cassini.app --output build/parakeet-reports/network.json
       - name: Real signed queue, active Remove and invalid-model fallback
         run: python3 scripts/test-parakeet-app.py build/Build/Products/Debug/Cassini.app --model "$CASSINI_PARAKEET_MODEL" --report build/parakeet-reports/app.json
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         continue-on-error: true
         if: always()
         with:

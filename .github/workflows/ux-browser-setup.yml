@@ -39,7 +39,7 @@ jobs:
       - uses: ./.github/actions/ci-products
         with:
           swiftpm: 'true'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: runner.environment == 'github-hosted'
         with:
           python-version: '3.12'
@@ -81,14 +81,14 @@ jobs:
         with:
           swiftpm: 'true'
           debug: 'true'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Scoped XPC registration without touching browser profiles
         run: python3 scripts/test-browser-setup-spike.py --skip-build --output build/browser-setup-report.json
       - name: Production setup service with exact bundled host grants
         run: python3 scripts/test-browser-connect.py --skip-build --app build/Build/Products/Debug/Cassini.app --output build/browser-connect-report.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Install pinned Chromium for background registration check
@@ -118,7 +118,7 @@ jobs:
         if: ${{ !cancelled() && matrix.runner == 'macos-15' && steps.browser_background.outcome == 'success' }}
         timeout-minutes: 8
         run: node scripts/test-live-folder.mjs build/Build/Products/Debug/Cassini.app build/live-folder
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         continue-on-error: true
         if: always()
         with:

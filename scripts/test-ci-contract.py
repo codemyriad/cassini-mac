@@ -124,6 +124,37 @@ class RunnerHygiene(unittest.TestCase):
         self.assertLess(build.index('uses: ./.github/actions/ci-workspace'), build.index('uses: actions/cache'))
         self.assertIn('timeout-minutes: 10', ci_job('changes'))
 
+    def test_workflows_and_actions_avoid_node20_deprecated_github_actions(self):
+        # Minimum major versions that target Node 24 (or SHA-pinned references).
+        min_major = {
+            'actions/cache': 5,
+            'actions/checkout': 5,
+            'actions/download-artifact': 7,
+            'actions/setup-node': 5,
+            'actions/setup-python': 6,
+            'actions/upload-artifact': 6,
+        }
+        yaml_files = sorted((ROOT / '.github/workflows').glob('*.yml')) + sorted(
+            (ROOT / '.github/actions').rglob('action.yml')
+        )
+        self.assertTrue(yaml_files)
+        for path in yaml_files:
+            text = path.read_text()
+            for action, ref in re.findall(r'uses:\s*(actions/[\w-]+(?:/[\w-]+)?)@([^\s#]+)', text):
+                base_action = '/'.join(action.split('/')[:2])
+                if base_action not in min_major:
+                    continue
+                if re.fullmatch(r'[0-9a-f]{40}', ref):
+                    continue
+                match = re.fullmatch(r'v(\d+)(?:\.\d+(?:\.\d+)?)?', ref)
+                with self.subTest(file=path.relative_to(ROOT).as_posix(), action=action, ref=ref):
+                    self.assertIsNotNone(match, f'Unexpected action ref format: {action}@{ref}')
+                    self.assertGreaterEqual(
+                        int(match.group(1)),
+                        min_major[base_action],
+                        f'{action}@{ref} uses deprecated Node 20 runtime; require >= v{min_major[base_action]}',
+                    )
+
 
 class NativeSpectrogramScheduling(unittest.TestCase):
     """Boards and native measurements need independent, bounded jobs."""

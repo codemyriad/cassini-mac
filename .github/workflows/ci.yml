@@ -41,7 +41,7 @@ jobs:
     - uses: actions/checkout@v5
       with:
         fetch-depth: 0
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: '3.12'
     - id: paths
@@ -116,7 +116,7 @@ jobs:
         # Security-scoped bookmark creation requires the login session in native_sink.
         python3 scripts/run-swift-tests.py --output build/unit-tests/models -- swift test --skip-build --filter 'ModelDownloaderTests|ModelSupersessionTests'
         python3 scripts/run-swift-tests.py --output build/unit-tests/remaining -- swift test --skip-build --skip 'ModelDownloaderTests|ModelSupersessionTests|recordingAccessFollowsRenamedBookmarkAndFailsDuringMovePublication|Library|SearchTests|SharedPlacementTests'
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always()
       with:
@@ -141,7 +141,7 @@ jobs:
       run: python3 browser-protocol/verify.py --pinned BrowserExtension
     - name: Shared native-session fixture
       run: python3 browser-protocol/conformance/check-native-fixture.py
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
         python-version: '3.12'
@@ -153,7 +153,7 @@ jobs:
         persist-credentials: 'false'
     - name: Independent pure metadata and audio readers
       run: python3 scripts/check-export-reference.py build/format-reference build/export-cases
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always()
       with:
@@ -171,7 +171,7 @@ jobs:
         echo "$RUNNER_TEMP/conformance-python/bin" >> "$GITHUB_PATH"
     - name: Browser host conformance
       run: python3 browser-protocol/conformance/run.py .build/debug/cassini-browser-host
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@v7
       with:
         node-version: '22'
     - name: Install pinned browser tests
@@ -194,7 +194,7 @@ jobs:
         node BrowserExtension/tests/synthetic-capture.mjs 2>&1 | tee BrowserExtension/tests/artifacts/synthetic.log
         node BrowserExtension/tests/extension-capture.mjs 2>&1 | tee BrowserExtension/tests/artifacts/extension.log
         echo "Real tabCapture is a manual check (node BrowserExtension/tests/tab-capture.mjs): hosted macOS has no reliable output audio device." >> "$GITHUB_STEP_SUMMARY"
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: failure()
       with:
@@ -223,7 +223,7 @@ jobs:
       run: |
         set -o pipefail
         swift test --skip-build --filter 'Library|SearchTests' --skip recordingAccessFollowsRenamedBookmarkAndFailsDuringMovePublication 2>&1 | tee ux-library-tests.log
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       if: always()
       continue-on-error: true
       with:
@@ -268,7 +268,7 @@ jobs:
         assets: ${{ (needs.changes.outputs.whistle != 'false' || needs.changes.outputs.parakeet != 'false') && 'true' || 'false' }}
         parakeet: ${{ needs.changes.outputs.parakeet != 'false' && 'true' || 'false' }}
     - run: test "$GITHUB_ACTIONS" = true && { test "$RUNNER_ENVIRONMENT" = github-hosted || test "$RUNNER_ENVIRONMENT" = self-hosted; }
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
         python-version: '3.12'
@@ -317,7 +317,7 @@ jobs:
         for report in (Path.home()/'Library/Logs/DiagnosticReports').glob('cassini-whistle-worker*'):
             if report.is_file(): shutil.copy2(report, output/report.name)
         PY
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always() && env.WHISTLE == 'true'
       with:
@@ -339,7 +339,7 @@ jobs:
         python3 scripts/test-parakeet-worker.py --worker .build/debug/cassini-parakeet-worker \
           --runtime "$CASSINI_PARAKEET_RUNTIME" --model "$CASSINI_PARAKEET_MODEL" --vad "$CASSINI_PIPELINE_ASSETS" \
           --report build/parakeet-reports/worker.json
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always() && env.PARAKEET == 'true'
       with:
@@ -387,7 +387,7 @@ jobs:
         swiftpm: 'true'
         assets: ${{ (needs.changes.outputs.whistle != 'false' || needs.changes.outputs.parakeet != 'false') && 'true' || 'false' }}
         parakeet: ${{ needs.changes.outputs.parakeet != 'false' && 'true' || 'false' }}
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: '3.12'
     - run: test "$RUNNER_ENVIRONMENT" = github-hosted
@@ -395,7 +395,7 @@ jobs:
       run: ditto build/Build/Products/Debug/Cassini.app "$RUNNER_TEMP/clean-Debug-Cassini.app"
     - name: Recording status observation and immediate Saving feedback without devices
       run: python3 scripts/test-recording-saving.py build/Build/Products/Debug/Cassini.app --output build/recording-status/saving-clock.json
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       if: always()
       continue-on-error: true
       with:
@@ -405,7 +405,7 @@ jobs:
     - name: Real scoped bookmark follows a renamed Library root
       run: |
         python3 scripts/run-swift-tests.py --output build/unit-tests/scoped-bookmark -- swift test --skip-build --filter recordingAccessFollowsRenamedBookmarkAndFailsDuringMovePublication
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       if: always()
       continue-on-error: true
       with:
@@ -417,7 +417,7 @@ jobs:
       run: |
         python3 scripts/run-native-ci.py --mode sink-only --app build/Build/Products/Debug/Cassini.app \
           --artifacts "$RUNNER_TEMP/native-artifacts"
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always()
       with:
@@ -435,7 +435,7 @@ jobs:
         python3 scripts/test-meeting-preparation-app.py build/Build/Products/Debug/Cassini.app --output build/app-self-tests/meeting-preparation-app.json
         codesign --force --sign - --options 0 --timestamp=none --entitlements Cassini/Cassini.entitlements build/Build/Products/Debug/Cassini.app
         python3 scripts/test-settings-app.py build/Build/Products/Debug/Cassini.app --output build/app-self-tests/settings-app.json
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always() && env.APP_SELF_TESTS == 'true'
       with:
@@ -462,7 +462,7 @@ jobs:
         print(result.stdout); print(result.stderr)
         assert result.returncode == 0, result.returncode
         PY
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always() && env.WHISTLE == 'true'
       with:
@@ -481,7 +481,7 @@ jobs:
         python3 scripts/check-parakeet-bundle.py build/Build/Products/Debug/Cassini.app
         python3 scripts/test-model-network-app.py build/Build/Products/Debug/Cassini.app --output build/parakeet-app-reports/network.json
         python3 scripts/test-parakeet-app.py build/Build/Products/Debug/Cassini.app --model "$CASSINI_PARAKEET_MODEL" --report build/parakeet-app-reports/app.json
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always() && env.PARAKEET == 'true'
       with:
@@ -495,7 +495,7 @@ jobs:
         ditto "$RUNNER_TEMP/clean-Debug-Cassini.app" build/Build/Products/Debug/Cassini.app
         python3 scripts/test-browser-setup-spike.py --skip-build --output build/browser-setup-report.json
         python3 scripts/test-browser-connect.py --skip-build --app build/Build/Products/Debug/Cassini.app --output build/browser-connect-report.json
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@v7
       if: env.BROWSER_SETUP == 'true'
       with:
         node-version: '22'
@@ -523,7 +523,7 @@ jobs:
       if: ${{ !cancelled() && env.BROWSER_SETUP == 'true' && steps.browser_background.outcome == 'success' }}
       timeout-minutes: 8
       run: node scripts/test-live-folder.mjs build/Build/Products/Debug/Cassini.app build/live-folder
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always() && env.BROWSER_SETUP == 'true'
       with:
@@ -560,7 +560,7 @@ jobs:
     - name: Real scoped bookmark follows a renamed Library root
       run: |
         python3 scripts/run-swift-tests.py --output build/unit-tests/scoped-bookmark -- swift test --skip-build --filter recordingAccessFollowsRenamedBookmarkAndFailsDuringMovePublication
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       if: always()
       continue-on-error: true
       with:
@@ -572,7 +572,7 @@ jobs:
       run: |
         python3 scripts/run-native-ci.py --mode sink-only --app build/Build/Products/Debug/Cassini.app \
           --artifacts "$RUNNER_TEMP/native-artifacts"
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always()
       with:
@@ -613,11 +613,11 @@ jobs:
       actions: read
     steps:
     - uses: actions/checkout@v5
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@v8
       with:
         name: ux-boards
         path: build/ux-boards
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: '3.12'
     - name: Compare UI screenshots against main baseline
@@ -653,7 +653,7 @@ jobs:
           --tolerance 6 \
           --out build/pr-shots
         python3 -I scripts/report-pr-shots-baseline.py build/pr-shots/changes.json
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       with:
         retention-days: 14
         name: pr-shots
@@ -719,7 +719,7 @@ jobs:
       run: |
         set -o pipefail
         swift test --skip-build --filter ModelDownloaderTests 2>&1 | tee downloader.log
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always() && env.MODEL_DOWNLOAD == 'true'
       with:
@@ -730,7 +730,7 @@ jobs:
           build/model-bootstrap
     # The installer needs the hosted tool directory; a rented Mac runs the pure-Python reference
     # reader with its own python3.
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       if: ${{ !cancelled() && steps.products.outcome == 'success' && env.EXPORTS == 'true' && runner.environment == 'github-hosted' }}
       with:
         python-version: '3.12'
@@ -753,7 +753,7 @@ jobs:
     - name: Independent pure metadata and audio readers
       if: ${{ !cancelled() && steps.products.outcome == 'success' && env.EXPORTS == 'true' && steps.exports.outcome == 'success' }}
       run: python3 scripts/check-export-reference.py build/format-reference build/export-cases
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always() && env.EXPORTS == 'true'
       with:

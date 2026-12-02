@@ -41,7 +41,7 @@ jobs:
           python3 scripts/check-signing-identifiers.py build/Build/Products/Release/Cassini.app
           python3 scripts/check-parakeet-bundle.py build/Build/Products/Release/Cassini.app
           python3 scripts/ci-products.py pack release build/ci-upload/release
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: ci-release
           path: build/ci-upload/release
@@ -51,13 +51,13 @@ jobs:
         # Includes 45 minutes for the host lock and one minute for cancellation.
         timeout-minutes: 49
         run: python3 scripts/package-release.py build/Build/Products/Release/Cassini.app build/Cassini.zip
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: Cassini-${{ github.sha }}
           path: |
             build/Cassini.zip
             build/Cassini.zip.sha256
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: build-diagnostics-release

@@ -41,7 +41,7 @@ jobs:
       - id: swiftpm_key
         shell: bash
         run: echo "hash=${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/**', 'Tests/**', 'BrowserSetup/**', 'Spikes/**', 'Whistle/pins.json', 'Opus/pins.json', 'Parakeet/pins.json', 'Parakeet/UPSTREAM.json', 'scripts/fetch-vad.py', 'scripts/fetch-opus.py') }}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .build
           # Swift 6.1 can leave transitive clients with an obsolete nested-struct
@@ -55,13 +55,13 @@ jobs:
         if: matrix.arch == 'arm64'
         run: python3 scripts/test-ci-product-paths.py --evidence build/product-paths
       - run: python3 scripts/ci-products.py pack swiftpm build/ci-upload/swiftpm
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: ci-swiftpm-${{ matrix.arch }}
           path: build/ci-upload/swiftpm
           retention-days: 3
           compression-level: 0
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: matrix.arch == 'arm64'
         with:
           path: |
@@ -88,7 +88,7 @@ jobs:
           python3 scripts/fetch-parakeet-runtime.py --output build/Parakeet
           python3 scripts/ci-products.py pack assets build/ci-upload/assets
           python3 scripts/ci-products.py pack runtime build/ci-upload/runtime
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: matrix.arch == 'arm64'
         with:
           name: ci-assets
@@ -97,14 +97,14 @@ jobs:
           compression-level: 0
       # The Release app job (ci-build-release.yml, D66 mac-P2-2) stages this runtime; the
       # optional ci-parakeet product below carries it only when the model goldens run.
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: matrix.arch == 'arm64'
         with:
           name: ci-runtime
           path: build/ci-upload/runtime
           retention-days: 3
           compression-level: 0
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: matrix.arch == 'arm64' && inputs.parakeet_models
         with:
           path: build/ParakeetModel
@@ -114,7 +114,7 @@ jobs:
         run: |
           .build/debug/cassini-model-fetch --output build/ParakeetModel
           python3 scripts/ci-products.py pack parakeet build/ci-upload/parakeet
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: matrix.arch == 'arm64' && inputs.parakeet_models
         with:
           name: ci-parakeet
@@ -162,14 +162,14 @@ jobs:
           codesign --verify --deep --strict build/Build/Products/Debug/Cassini.app
           python3 scripts/check-signing-identifiers.py build/Build/Products/Debug/Cassini.app
           python3 scripts/ci-products.py pack debug build/ci-upload/debug
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: matrix.arch == 'arm64'
         with:
           name: ci-debug
           path: build/ci-upload/debug
           retention-days: 3
           compression-level: 0
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: build-diagnostics-${{ matrix.arch }}
