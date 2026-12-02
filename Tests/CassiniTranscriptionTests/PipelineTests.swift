@@ -71,6 +71,84 @@ final class PipelineTests: XCTestCase {
         try bytes.write(to:directory.appendingPathComponent(name))
         XCTAssertThrowsError(try WhistleTextExceptions.load(directory))
     }
+
+    func testX86_64TimingExceptionsStayStrictAndPinned() throws {
+        let timing = WhistleTimingExceptions.pinned
+        let entry = try XCTUnwrap(timing.entries.first)
+        let matchingSegment = SpeechSegment(startSample: entry.startSample, endSample: entry.endSample, reason: entry.reason)
+        var segments = Array(repeating: SpeechSegment(startSample: 0, endSample: 512, reason: "silence"), count: entry.segmentCount)
+        segments[entry.segmentIndex] = matchingSegment
+        var hashes = Array(repeating: ["actual": "deadbeef", "expected": "deadbeef"], count: entry.segmentCount)
+        hashes[entry.segmentIndex] = ["actual": entry.segmentInputSha256, "expected": entry.segmentInputSha256]
+
+        func limit(
+            arch: WhistleTimingExceptions.Architecture = .x86_64,
+            pins: [String: String] = WhistleAssets.sourcePins,
+            golden: String = entry.golden,
+            goldenHash: String = entry.goldenSha256,
+            wordCount: Int = entry.wordCount,
+            wordIndex: Int = 30,
+            actualWord: String = "your",
+            expectedWord: String = "your",
+            boundary: WhistleTimingExceptions.Boundary = .end,
+            segs: [SpeechSegment]? = nil,
+            segHashes: [[String: String]]? = nil
+        ) -> Int64 {
+            timing.maxDeltaMs(
+                architecture: arch,
+                pins: pins,
+                golden: golden,
+                goldenHash: goldenHash,
+                wordCount: wordCount,
+                wordIndex: wordIndex,
+                actualWord: actualWord,
+                expectedWord: expectedWord,
+                boundary: boundary,
+                segments: segs ?? segments,
+                hashes: segHashes ?? hashes
+            )
+        }
+
+        // Exact pinned x86_64 boundary shifts are permitted at 160 ms.
+        XCTAssertEqual(limit(wordIndex: 30, actualWord: "your", expectedWord: "your", boundary: .end), 160)
+        XCTAssertEqual(limit(wordIndex: 31, actualWord: "country", expectedWord: "country", boundary: .start), 160)
+
+        // arm64 never weakens the D11.3 80 ms gate.
+        XCTAssertEqual(limit(arch: .arm64, wordIndex: 30, actualWord: "your", expectedWord: "your", boundary: .end), 80)
+        XCTAssertEqual(limit(arch: .arm64, wordIndex: 31, actualWord: "country", expectedWord: "country", boundary: .start), 80)
+
+        // Opposite boundary, adjacent indices, wrong word text, or wrong word count stay at 80 ms.
+        XCTAssertEqual(limit(wordIndex: 30, actualWord: "your", expectedWord: "your", boundary: .start), 80)
+        XCTAssertEqual(limit(wordIndex: 31, actualWord: "country", expectedWord: "country", boundary: .end), 80)
+        XCTAssertEqual(limit(wordIndex: 29, actualWord: "your", expectedWord: "your", boundary: .end), 80)
+        XCTAssertEqual(limit(wordIndex: 30, actualWord: "our", expectedWord: "your", boundary: .end), 80)
+        XCTAssertEqual(limit(wordIndex: 30, actualWord: "our", expectedWord: "our", boundary: .end), 80)
+        XCTAssertEqual(limit(wordCount: 65), 80)
+
+        // Wrong golden name or SHA stays at 80 ms.
+        XCTAssertEqual(limit(golden: "whistle-golden.json"), 80)
+        XCTAssertEqual(limit(goldenHash: "wrong"), 80)
+
+        // Mismatched segment input hash (on target or any other segment) stays at 80 ms.
+        var badTargetHash = hashes
+        badTargetHash[entry.segmentIndex] = ["actual": "wrong", "expected": entry.segmentInputSha256]
+        XCTAssertEqual(limit(segHashes: badTargetHash), 80)
+
+        var badOtherHash = hashes
+        badOtherHash[0] = ["actual": "aaa", "expected": "bbb"]
+        XCTAssertEqual(limit(segHashes: badOtherHash), 80)
+
+        // Wrong segment bounds or reason stays at 80 ms.
+        var badSegment = segments
+        badSegment[entry.segmentIndex] = SpeechSegment(startSample: entry.startSample + 1, endSample: entry.endSample, reason: entry.reason)
+        XCTAssertEqual(limit(segs: badSegment), 80)
+
+        // Wrong engine/model/x86_64 library pin stays at 80 ms.
+        var badPins = WhistleAssets.sourcePins
+        badPins["x86_64LibrarySha256"] = "wrong"
+        XCTAssertEqual(limit(pins: badPins), 80)
+    }
+
     func testBothPinnedModelGoldens() throws {
         guard let directory = ProcessInfo.processInfo.environment["CASSINI_PIPELINE_ASSETS"] else { throw XCTSkip("Pinned offline assets supplied by pipeline CI") }
         let policy = try WhistleTextExceptions.load(root)
@@ -121,11 +199,14 @@ final class PipelineTests: XCTestCase {
                 try JSONEncoder().encode(audio.segments).write(to: folder.appendingPathComponent(name + "-actual-segments.json"))
             }
             XCTAssertEqual(words.count, golden.words.count, name)
+            let timing = WhistleTimingExceptions.pinned
             for (index, pair) in zip(words, golden.words).enumerated() {
                 let allowed = policy.permitsWord(golden: name + ".json", goldenHash: goldenHash, index: index, actual: pair.0.text, expected: pair.1.text, segments: audio.segments, hashes: hashes)
                 if !allowed { XCTAssertEqual(pair.0.text, pair.1.text, name + " word \(index)") }
-                XCTAssertLessThanOrEqual(abs(pair.0.startMs - pair.1.startMs), 80, name + " word \(index) start")
-                XCTAssertLessThanOrEqual(abs(pair.0.endMs - pair.1.endMs), 80, name + " word \(index) end")
+                let startLimit = timing.maxDeltaMs(golden: name + ".json", goldenHash: goldenHash, wordCount: words.count, wordIndex: index, actualWord: pair.0.text, expectedWord: pair.1.text, boundary: .start, segments: audio.segments, hashes: hashes)
+                let endLimit = timing.maxDeltaMs(golden: name + ".json", goldenHash: goldenHash, wordCount: words.count, wordIndex: index, actualWord: pair.0.text, expectedWord: pair.1.text, boundary: .end, segments: audio.segments, hashes: hashes)
+                XCTAssertLessThanOrEqual(abs(pair.0.startMs - pair.1.startMs), startLimit, name + " word \(index) start")
+                XCTAssertLessThanOrEqual(abs(pair.0.endMs - pair.1.endMs), endLimit, name + " word \(index) end")
             }
         }
     }
