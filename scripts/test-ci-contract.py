@@ -133,7 +133,12 @@ class NativeSpectrogramScheduling(unittest.TestCase):
         boards, native, diagnostics = jobs['boards'], jobs['spectrogram'], jobs['spectrogram_diagnostics']
         self.assertIn('timeout-minutes: 75',boards)
         self.assertIn('timeout-minutes: 35',boards)
+        self.assertIn('timeout-minutes: 20',boards)
         self.assertIn('timeout-minutes: 12',boards)
+        dark_step = boards.split('- name: Render dark Library boards\n', 1)[1].split('\n    - name: ', 1)[0]
+        self.assertIn('timeout-minutes: 20', dark_step)
+        self.assertNotIn('Filter and export control regressions', boards)
+        self.assertNotIn('Speaker and meeting regressions', boards)
         self.assertIn('needs: [build]\n',boards)
         self.assertIn('TEST_RUNNER_CASSINI_SCREENSHOT_SCHEME: dark',boards)
         self.assertIn('--dark build/ux-attachments-dark',boards)
