@@ -241,9 +241,16 @@ struct LibraryView: View {
                     setFloatingSidebarOpen(false)
                 }
             }
-            .background(FloatingSidebarEscapeMonitor(isActive: isFloatingSidebarVisible && !search.visible && search.query.isEmpty) {
-                setFloatingSidebarOpen(false)
-            })
+            .background(alignment: .topLeading) {
+                if isFloatingSidebarVisible && !search.visible && search.query.isEmpty {
+                    FloatingSidebarEscapeMonitor(isActive: true) {
+                        setFloatingSidebarOpen(false)
+                    }
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
             .disabled(rename.presentation == .speakers)
             .accessibilityHidden(rename.presentation == .speakers)
         }
@@ -1426,6 +1433,10 @@ private struct FloatingSidebarEscapeMonitor: NSViewRepresentable {
     let isActive: Bool
     let onEscape: () -> Void
 
+    final class PassiveMonitorView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
     final class Coordinator {
         var isActive = false
         var onEscape: (() -> Void)?
@@ -1443,8 +1454,15 @@ private struct FloatingSidebarEscapeMonitor: NSViewRepresentable {
             }
         }
 
+        func removeMonitor() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+
         deinit {
-            if let monitor { NSEvent.removeMonitor(monitor) }
+            removeMonitor()
         }
     }
 
@@ -1457,11 +1475,15 @@ private struct FloatingSidebarEscapeMonitor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         context.coordinator.isActive = isActive
         context.coordinator.onEscape = onEscape
-        return NSView()
+        return PassiveMonitorView(frame: .zero)
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.isActive = isActive
         context.coordinator.onEscape = onEscape
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.removeMonitor()
     }
 }

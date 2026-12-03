@@ -30,18 +30,15 @@ extension EnvironmentValues {
 }
 #endif
 
-#if compiler(>=6.2)
 private struct CassiniTopScrollEdgeState: Equatable {
     var scrollOffset: CGFloat = 0
     var topInset: CGFloat = 0
 }
-#endif
 
 private struct CassiniTopScrollEdgeModifier: ViewModifier {
     var pinnedHeaderActive = false
     var pinnedHeaderHeight: CGFloat = 44
     var headerApproaching = false
-    #if compiler(>=6.2)
     @State private var edgeState = CassiniTopScrollEdgeState()
     #if DEBUG
     @Environment(\.cassiniForceLegacyScrollEdge) private var forceLegacy
@@ -54,80 +51,90 @@ private struct CassiniTopScrollEdgeModifier: ViewModifier {
         false
         #endif
     }
-    #endif
 
-    func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *), !usesLegacyFallback {
-            content
-                .scrollEdgeEffectStyle(.soft, for: .top)
-                .scrollEdgeEffectHidden(pinnedHeaderActive || headerApproaching, for: .top)
-                .onScrollGeometryChange(for: CassiniTopScrollEdgeState.self) { geometry in
-                    CassiniTopScrollEdgeState(
-                        scrollOffset: max(0, geometry.contentOffset.y + geometry.contentInsets.top),
-                        topInset: max(0, geometry.contentInsets.top)
-                    )
-                } action: { _, updated in
-                    edgeState = updated
-                }
-                .mask {
-                    GeometryReader { proxy in
-                        let height = max(1, proxy.size.height)
-                        // D-1199 item 26: no fade at the top of the page; ramps in smoothly over the first 30 pt.
-                        let fadeStrength = min(1, max(0, edgeState.scrollOffset / 30.0))
-                        if fadeStrength > 0.001 {
-                            let headerEnd = min(height, edgeState.topInset + pinnedHeaderHeight)
-                            let clearEnd = pinnedHeaderActive ? headerEnd : max(0, edgeState.topInset - 8)
-                            let fadeSpan: CGFloat = pinnedHeaderActive ? 20 : 56
-                            let fadeEnd = min(height, clearEnd + fadeSpan)
-                            if pinnedHeaderActive {
-                                // The controls stay opaque; only the transcript beneath them fades.
-                                VStack(spacing: 0) {
-                                    Color.clear.frame(height: edgeState.topInset)
-                                    Rectangle().frame(height: max(0, headerEnd - edgeState.topInset))
-                                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                                        .frame(height: max(0, fadeEnd - headerEnd))
-                                    Rectangle()
-                                }
-                            } else if headerApproaching {
-                                // Keep the approaching controls opaque without exposing content in the toolbar.
-                                VStack(spacing: 0) {
-                                    Color.clear.frame(height: edgeState.topInset)
-                                    Rectangle()
-                                }
-                            } else {
-                                // Eased 56 pt fade (most of the change near the toolbar), blended by fadeStrength.
-                                let span = max(0.001, fadeEnd - clearEnd)
-                                let alpha: (CGFloat) -> CGFloat = { curve in
-                                    1 - fadeStrength * (1 - curve)
-                                }
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .black.opacity(alpha(0.00)), location: 0),
-                                        .init(color: .black.opacity(alpha(0.00)), location: clearEnd / height),
-                                        .init(color: .black.opacity(alpha(0.32)), location: (clearEnd + span * 0.15) / height),
-                                        .init(color: .black.opacity(alpha(0.64)), location: (clearEnd + span * 0.35) / height),
-                                        .init(color: .black.opacity(alpha(0.89)), location: (clearEnd + span * 0.60) / height),
-                                        .init(color: .black.opacity(alpha(0.98)), location: (clearEnd + span * 0.82) / height),
-                                        .init(color: .black, location: fadeEnd / height),
-                                        .init(color: .black, location: 1),
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
+    @ViewBuilder
+    private func scrollEdgeFadeContent<Inner: View>(_ inner: Inner) -> some View {
+        inner
+            .onScrollGeometryChange(for: CassiniTopScrollEdgeState.self) { geometry in
+                CassiniTopScrollEdgeState(
+                    scrollOffset: max(0, geometry.contentOffset.y + geometry.contentInsets.top),
+                    topInset: max(0, geometry.contentInsets.top)
+                )
+            } action: { _, updated in
+                edgeState = updated
+            }
+            .mask {
+                GeometryReader { proxy in
+                    let height = max(1, proxy.size.height)
+                    // D-1199 item 26: no fade at the top of the page; ramps in smoothly over the first 30 pt.
+                    let fadeStrength = min(1, max(0, edgeState.scrollOffset / 30.0))
+                    if fadeStrength > 0.001 {
+                        let headerEnd = min(height, edgeState.topInset + pinnedHeaderHeight)
+                        let clearEnd = pinnedHeaderActive ? headerEnd : max(0, edgeState.topInset - 8)
+                        let fadeSpan: CGFloat = pinnedHeaderActive ? 20 : 56
+                        let fadeEnd = min(height, clearEnd + fadeSpan)
+                        if pinnedHeaderActive {
+                            // The controls stay opaque; only the transcript beneath them fades.
+                            VStack(spacing: 0) {
+                                Color.clear.frame(height: edgeState.topInset)
+                                Rectangle().frame(height: max(0, headerEnd - edgeState.topInset))
+                                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: max(0, fadeEnd - headerEnd))
+                                Rectangle()
+                            }
+                        } else if headerApproaching {
+                            // Keep the approaching controls opaque without exposing content in the toolbar.
+                            VStack(spacing: 0) {
+                                Color.clear.frame(height: edgeState.topInset)
+                                Rectangle()
                             }
                         } else {
-                            Rectangle()
+                            // Eased 56 pt fade (most of the change near the toolbar), blended by fadeStrength.
+                            let span = max(0.001, fadeEnd - clearEnd)
+                            let alpha: (CGFloat) -> CGFloat = { curve in
+                                1 - fadeStrength * (1 - curve)
+                            }
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .black.opacity(alpha(0.00)), location: 0),
+                                    .init(color: .black.opacity(alpha(0.00)), location: clearEnd / height),
+                                    .init(color: .black.opacity(alpha(0.32)), location: (clearEnd + span * 0.15) / height),
+                                    .init(color: .black.opacity(alpha(0.64)), location: (clearEnd + span * 0.35) / height),
+                                    .init(color: .black.opacity(alpha(0.89)), location: (clearEnd + span * 0.60) / height),
+                                    .init(color: .black.opacity(alpha(0.98)), location: (clearEnd + span * 0.82) / height),
+                                    .init(color: .black, location: fadeEnd / height),
+                                    .init(color: .black, location: 1),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
                         }
+                    } else {
+                        Rectangle()
                     }
-                    .ignoresSafeArea(edges: .top)
                 }
-        } else {
+                .ignoresSafeArea(edges: .top)
+            }
+    }
+
+    func body(content: Content) -> some View {
+        if usesLegacyFallback {
             content
+        } else {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                scrollEdgeFadeContent(
+                    content
+                        .scrollEdgeEffectStyle(.soft, for: .top)
+                        .scrollEdgeEffectHidden(pinnedHeaderActive || headerApproaching, for: .top)
+                )
+            } else {
+                scrollEdgeFadeContent(content)
+            }
+            #else
+            scrollEdgeFadeContent(content)
+            #endif
         }
-        #else
-        content
-        #endif
     }
 }
 
@@ -276,7 +283,7 @@ private struct CassiniPinnedTopBarModifier<Bar: View>: ViewModifier {
 }
 
 extension View {
-    /// Applies the macOS 26 soft top scroll-edge effect when available; no-op on macOS <26.
+    /// Applies the soft top scroll-edge fade (plus native macOS 26 soft pocket effect when available).
     func cassiniTopScrollEdge(pinnedHeaderActive: Bool = false, pinnedHeaderHeight: CGFloat = 44, headerApproaching: Bool = false) -> some View {
         modifier(CassiniTopScrollEdgeModifier(pinnedHeaderActive: pinnedHeaderActive, pinnedHeaderHeight: pinnedHeaderHeight, headerApproaching: headerApproaching))
     }
