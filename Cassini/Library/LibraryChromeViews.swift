@@ -458,21 +458,20 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
     }
 }
 
-/// D-1199 item 24 / macOS 15 floating sidebar: hides the opaque Sequoia window toolbar
-/// backdrop while the floating sidebar panel is open so the panel runs full height behind
-/// the window buttons, sidebar button, Import, and Record (matching macOS 26+).
-struct LegacyFloatingToolbarTransparencyModifier: ViewModifier {
-    let isFloating: Bool
-
+/// D-1199 item 24 / macOS 15: hides the opaque Sequoia window toolbar backdrop in every
+/// state (docked, closed, and floating) so the detail page shows its own page background
+/// without a `#262626` dark toolbar band, while the docked sidebar keeps `NativeSidebarMaterial`
+/// and the floating panel runs full height behind the window buttons and toolbar.
+struct LegacyLibraryToolbarTransparencyModifier: ViewModifier {
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content
         } else {
-            content.toolbarBackgroundVisibility(isFloating ? .hidden : .automatic, for: .windowToolbar)
+            content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
         #else
-        content.toolbarBackgroundVisibility(isFloating ? .hidden : .automatic, for: .windowToolbar)
+        content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         #endif
     }
 }
