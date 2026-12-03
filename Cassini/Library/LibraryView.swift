@@ -33,7 +33,6 @@ struct LibraryView: View {
     @State private var autoCollapsedSidebar = false
     @State private var floatingSidebarOpen = false
     @State private var floatingSidebarMounted = false
-    @State private var floatingSidebarSlidIn = false
     @State private var contextMenuMeetingKey: String?
     @State private var sidebarHasContentBelow = false
     @State private var sidebarSearchPresented = false
@@ -199,30 +198,34 @@ struct LibraryView: View {
         chromeWrappedSurface
         .overlay(alignment: .leading) {
             ZStack(alignment: .leading) {
-                if isFloatingSidebarVisible {
-                    Color.black.opacity(0.001)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .ignoresSafeArea(edges: [.horizontal, .bottom])
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            setFloatingSidebarOpen(false)
-                        }
-                        .accessibilityHidden(true)
-                        .transition(.opacity)
+                Group {
+                    if isFloatingSidebarVisible {
+                        Color.black.opacity(0.001)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .ignoresSafeArea(edges: [.horizontal, .bottom])
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                setFloatingSidebarOpen(false)
+                            }
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+                    }
                 }
+                .animation(Self.sidebarSlideAnimation, value: isFloatingSidebarVisible)
 
-                if floatingSidebarMounted {
+                if isNarrowWindow {
                     let panelWidth = floatingOverlayWidth
                     let clipWidth = min(max(1, toolbarWidth - 1), panelWidth + 44)
                     ZStack(alignment: .leading) {
                         floatingSidebarPanel
-                            .offset(x: floatingSidebarSlidIn ? 0 : -(panelWidth + 32))
+                            .offset(x: floatingSidebarOpen ? 0 : -(panelWidth + 32))
                     }
                     .frame(width: clipWidth, alignment: .leading)
                     .frame(maxHeight: .infinity)
                     .clipped()
                     .ignoresSafeArea(edges: .top)
                     .zIndex(1)
+                    .disabled(!floatingSidebarMounted)
                     .allowsHitTesting(floatingSidebarOpen)
                     .accessibilityHidden(!floatingSidebarOpen)
                 }
@@ -235,7 +238,6 @@ struct LibraryView: View {
             }
             .disabled(rename.presentation == .speakers)
             .accessibilityHidden(rename.presentation == .speakers)
-            .animation(Self.sidebarSlideAnimation, value: isFloatingSidebarVisible)
         }
         .overlay {
             if rename.presentation == .speakers {
@@ -504,7 +506,6 @@ struct LibraryView: View {
             if floatingSidebarOpen || floatingSidebarMounted {
                 floatingSidebarOpen = false
                 floatingSidebarMounted = false
-                floatingSidebarSlidIn = false
                 userHidSidebar = false
                 autoCollapsedSidebar = false
                 toolbarInSidebar = true
@@ -521,23 +522,13 @@ struct LibraryView: View {
     private func setFloatingSidebarOpen(_ open: Bool) {
         if open {
             guard isNarrowWindow else { return }
-            floatingSidebarOpen = true
-            if !floatingSidebarMounted {
-                floatingSidebarSlidIn = false
-                floatingSidebarMounted = true
-            } else {
-                withAnimation(Self.sidebarSlideAnimation) {
-                    floatingSidebarSlidIn = true
-                }
+            floatingSidebarMounted = true
+            withAnimation(Self.sidebarSlideAnimation) {
+                floatingSidebarOpen = true
             }
         } else {
-            floatingSidebarOpen = false
-            guard floatingSidebarMounted else {
-                floatingSidebarSlidIn = false
-                return
-            }
             withAnimation(Self.sidebarSlideAnimation) {
-                floatingSidebarSlidIn = false
+                floatingSidebarOpen = false
             } completion: {
                 if !floatingSidebarOpen {
                     floatingSidebarMounted = false
@@ -577,20 +568,6 @@ struct LibraryView: View {
         .modifier(FloatingSidebarGlassModifier(cornerRadius: 16))
         .shadow(color: CassiniTheme.shadow, radius: 18, x: 0, y: 6)
         .padding(8)
-        .task(id: floatingSidebarMounted) {
-            guard floatingSidebarMounted, floatingSidebarOpen, !floatingSidebarSlidIn else { return }
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async {
-                    DispatchQueue.main.async {
-                        continuation.resume()
-                    }
-                }
-            }
-            guard !Task.isCancelled, floatingSidebarOpen, floatingSidebarMounted, !floatingSidebarSlidIn else { return }
-            withAnimation(Self.sidebarSlideAnimation) {
-                floatingSidebarSlidIn = true
-            }
-        }
         .onExitCommand {
             setFloatingSidebarOpen(false)
         }
@@ -598,7 +575,7 @@ struct LibraryView: View {
             setFloatingSidebarOpen(false)
         })
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("floating-sidebar")
+        .accessibilityIdentifier(floatingSidebarOpen ? "floating-sidebar" : "")
     }
 
     private var showsLiveToolbarPill: Bool {
