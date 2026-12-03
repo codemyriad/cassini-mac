@@ -28,6 +28,7 @@ struct LibraryView: View {
     private static let usesNativeSidebarSearch = false
     @State private var toolbarWidth: CGFloat = 1120
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var toolbarInSidebar = true
     @State private var userHidSidebar = false
     @State private var autoCollapsedSidebar = false
     @State private var floatingSidebarOpen = false
@@ -38,6 +39,7 @@ struct LibraryView: View {
     private var isNarrowWindow: Bool { toolbarWidth < Self.narrowSidebarThreshold }
     private var isFloatingSidebarVisible: Bool { isNarrowWindow && floatingSidebarOpen }
     private var isSidebarVisible: Bool { isNarrowWindow ? floatingSidebarOpen : (columnVisibility != .detailOnly) }
+    private var showsToolbarInSidebar: Bool { toolbarInSidebar || (!isNarrowWindow && columnVisibility != .detailOnly) }
     private static let sidebarSlideAnimation: Animation = .easeInOut(duration: 0.45)
     private var showsEmbeddedSidebarSearch: Bool { true }
     @State private var recordCoordinator = RecordCoordinator.shared
@@ -115,6 +117,9 @@ struct LibraryView: View {
             } else {
                 autoCollapsedSidebar = false
                 userHidSidebar = (newValue == .detailOnly)
+                if newValue != .detailOnly {
+                    toolbarInSidebar = true
+                }
             }
             LibrarySidebarState.shared.isVisible = isSidebarVisible
         }
@@ -383,6 +388,16 @@ struct LibraryView: View {
             sidebarColumn(isFloating: false)
                 .cassiniSidebarBackground()
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebarWidth = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("library-split")).maxX } action: { maxX in
+                    if columnVisibility == .detailOnly && toolbarInSidebar && maxX <= 1 {
+                        toolbarInSidebar = false
+                    }
+                }
+                .onDisappear {
+                    if columnVisibility == .detailOnly && toolbarInSidebar {
+                        toolbarInSidebar = false
+                    }
+                }
                 .toolbar {
                     sidebarToolbar
                 }
@@ -419,10 +434,22 @@ struct LibraryView: View {
                 }
             }
             .frame(minWidth: 520)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth in
+                if columnVisibility == .detailOnly && toolbarInSidebar && detailWidth >= toolbarWidth - 1 {
+                    #if compiler(>=6.2)
+                    if #available(macOS 26.0, *) {} else {
+                        toolbarInSidebar = false
+                    }
+                    #else
+                    toolbarInSidebar = false
+                    #endif
+                }
+            }
             .toolbar {
                 detailToolbar
             }
         }
+        .coordinateSpace(name: "library-split")
         .modifier(ConditionalNativeSidebarSearch(
             enabled: Self.usesNativeSidebarSearch,
             query: $search.query,
@@ -442,6 +469,7 @@ struct LibraryView: View {
         floatingSidebarOpen = presentation.floatingSidebarOpen
         userHidSidebar = presentation.userHidSidebar
         if presentation.showsSplitSidebar && !isNarrowWindow {
+            toolbarInSidebar = true
             columnVisibility = .all
         }
         sidebarSearchPresented = presentation.sidebarSearchPresented
@@ -461,14 +489,17 @@ struct LibraryView: View {
                 autoCollapsedSidebar = true
                 columnVisibility = .detailOnly
             }
+            toolbarInSidebar = false
         } else if wasNarrow {
             if floatingSidebarOpen {
                 floatingSidebarOpen = false
                 userHidSidebar = false
                 autoCollapsedSidebar = false
+                toolbarInSidebar = true
                 columnVisibility = .all
             } else if !userHidSidebar && autoCollapsedSidebar {
                 autoCollapsedSidebar = false
+                toolbarInSidebar = true
                 columnVisibility = .all
             }
         }
@@ -477,11 +508,22 @@ struct LibraryView: View {
 
     private func toggleSidebar() {
         guard !showsFirstRun else { return }
-        withAnimation(Self.sidebarSlideAnimation) {
-            if isNarrowWindow {
+        if isNarrowWindow {
+            withAnimation(Self.sidebarSlideAnimation) {
                 floatingSidebarOpen.toggle()
-            } else {
-                columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+            }
+        } else if columnVisibility == .detailOnly {
+            toolbarInSidebar = true
+            withAnimation(Self.sidebarSlideAnimation) {
+                columnVisibility = .all
+            }
+        } else {
+            withAnimation(Self.sidebarSlideAnimation) {
+                columnVisibility = .detailOnly
+            } completion: {
+                if columnVisibility == .detailOnly && toolbarInSidebar {
+                    toolbarInSidebar = false
+                }
             }
         }
     }
@@ -615,11 +657,12 @@ struct LibraryView: View {
     }
 
     /// Option E (Alex, 3 Dec; D-1199 items 20–22): keep macOS's own sidebar button.
-    /// While the sidebar is docked and open, Import and Record (or the live pill) sit in
-    /// the sidebar's part of the toolbar right after the system button (followed by a flexible spacer).
+    /// While the sidebar is docked and open (and while it finishes sliding closed), Import and Record
+    /// (or the live pill) sit in the sidebar's part of the toolbar right after the system button
+    /// (followed by a flexible spacer).
     @ToolbarContentBuilder
     private var sidebarToolbar: some ToolbarContent {
-        if columnVisibility != .detailOnly {
+        if showsToolbarInSidebar {
             ToolbarItem(placement: .primaryAction) {
                 sidebarImportButton
             }
@@ -662,8 +705,9 @@ struct LibraryView: View {
         }
     }
 
-    /// While the sidebar is closed or floating (`columnVisibility == .detailOnly`),
-    /// Import and Record (or the live pill) sit right after the system sidebar button in the main toolbar.
+    /// While the sidebar is closed or floating (`columnVisibility == .detailOnly`) after any close
+    /// slide completes, Import and Record (or the live pill) sit right after the system sidebar
+    /// button in the main toolbar.
     @ToolbarContentBuilder
     private var leadingLibraryToolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
@@ -797,7 +841,7 @@ struct LibraryView: View {
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
         let target = detailToolbarTarget
-        if columnVisibility == .detailOnly {
+        if !showsToolbarInSidebar {
             leadingLibraryToolbar
         }
         detailCompactHeaderToolbarItem(for: target)
