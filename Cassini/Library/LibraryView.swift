@@ -738,49 +738,54 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder
     private func liveRecordingToolbarControl(height: CGFloat) -> some View {
         let compact = height <= 24
         let innerHeight = max(18, height - 6)
-        if RecordingOverview.active {
-            LiveRecordingPill(
-                started: RecordingOverview.startedAt ?? Date(),
-                microphone: RecordingOverview.levels["microphone", default: 0],
-                output: RecordingOverview.levels["output", default: 0],
-                height: height
-            )
-        } else if RecordingOverview.saving {
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text(UXText.text("states.badge.saving"))
-                    .font(.system(size: compact ? 12 : 13, weight: .semibold))
-                    .foregroundStyle(CassiniTheme.ink2)
+        return Group {
+            if RecordingOverview.active {
+                LiveRecordingPill(
+                    started: RecordingOverview.startedAt ?? Date(),
+                    microphone: RecordingOverview.levels["microphone", default: 0],
+                    output: RecordingOverview.levels["output", default: 0],
+                    height: height
+                )
+            } else if RecordingOverview.saving {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(UXText.text("states.badge.saving"))
+                        .font(.system(size: compact ? 12 : 13, weight: .semibold))
+                        .foregroundStyle(CassiniTheme.ink2)
+                }
+                .padding(.horizontal, compact ? 10 : 14)
+                .frame(height: height)
+                .background(CassiniTheme.neutralPillFill, in: Capsule())
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("toolbar-saving")
+            } else if let live = store.meetings.first(where: { $0.state.lifecycle == .recording }) {
+                HStack(spacing: 6) {
+                    Circle().fill(CassiniTheme.recordInk).frame(width: compact ? 7 : 8, height: compact ? 7 : 8)
+                    Text(LibraryFormat.liveBadge(live.state.liveMs ?? 0))
+                        .font(.system(size: compact ? 12 : 13, weight: .semibold))
+                        .monospacedDigit().foregroundStyle(CassiniTheme.recordInk)
+                    Text(UXText.text("common.stop"))
+                        .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                        .foregroundStyle(CassiniTheme.onRecord)
+                        .padding(.horizontal, compact ? 8 : 12)
+                        .frame(height: innerHeight)
+                        .background(CassiniTheme.record, in: Capsule())
+                }
+                .fixedSize()
+                .padding(.leading, compact ? 8 : 12)
+                .padding(.trailing, 3)
+                .frame(height: height)
+                .background(CassiniTheme.recordTint, in: Capsule())
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("toolbar-live-pill")
             }
-            .padding(.horizontal, compact ? 10 : 14)
-            .frame(height: height)
-            .background(CassiniTheme.neutralPillFill, in: Capsule())
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("toolbar-saving")
-        } else if let live = store.meetings.first(where: { $0.state.lifecycle == .recording }) {
-            HStack(spacing: 6) {
-                Circle().fill(CassiniTheme.recordInk).frame(width: compact ? 7 : 8, height: compact ? 7 : 8)
-                Text(LibraryFormat.liveBadge(live.state.liveMs ?? 0))
-                    .font(.system(size: compact ? 12 : 13, weight: .semibold))
-                    .monospacedDigit().foregroundStyle(CassiniTheme.recordInk)
-                Text(UXText.text("common.stop"))
-                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
-                    .foregroundStyle(CassiniTheme.onRecord)
-                    .padding(.horizontal, compact ? 8 : 12)
-                    .frame(height: innerHeight)
-                    .background(CassiniTheme.record, in: Capsule())
-            }
-            .fixedSize()
-            .padding(.leading, compact ? 8 : 12)
-            .padding(.trailing, 3)
-            .frame(height: height)
-            .background(CassiniTheme.recordTint, in: Capsule())
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("toolbar-live-pill")
+        }
+        .transaction { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
         }
     }
 
@@ -852,7 +857,8 @@ struct LibraryView: View {
 
     @ToolbarContentBuilder
     private func detailCompactHeaderToolbarItem(for target: LibraryDetailToolbarTarget) -> some ToolbarContent {
-        if target.showsCompactHeader, let detail = navigation.savedDetail {
+        if target.showsCompactHeader, let detail = navigation.savedDetail,
+           !isFloatingSidebarVisible, detail.compactHeaderProgress > 0.001 {
             let title = detail.meeting.title ?? UXText.text("library.untitled")
             let subtitle = store.format.previewSubtitle(
                 detail.meeting.meetingTime,
@@ -860,12 +866,13 @@ struct LibraryView: View {
                 received: detail.meeting.state.origin == .received,
                 transcribedOnAnotherDevice: detail.meeting.transcribedOnAnotherDevice
             )
-            let titleMaxWidth: CGFloat = toolbarWidth < 960 ? 180 : 320
+            let titleMaxWidth: CGFloat = toolbarWidth < 660 ? 110 : toolbarWidth < 960 ? 180 : 320
             // Item 25: 44 pt from sidebar edge when docked (32 pt + ~12 pt detail toolbar margin),
             // 12 pt after Record when closed (4 pt + ~8 pt toolbar spacing). Animated with sidebar slide.
             let leadingInset: CGFloat = columnVisibility == .detailOnly ? 4 : 32
-            // Item 24 (approved fallback) & Item 25: fade out while floating; scroll-driven opacity + 6 pt rise.
-            let progress: CGFloat = isFloatingSidebarVisible ? 0 : detail.compactHeaderProgress
+            // Item 24 (approved fallback) & Item 25: scroll-driven opacity + 6 pt rise.
+            // Item isn't mounted when hidden (progress == 0 or floating sidebar open) so it takes no toolbar width.
+            let progress = detail.compactHeaderProgress
             let titleView = MeetingWindowTitleView(
                 title: title,
                 subtitle: subtitle,
@@ -877,7 +884,6 @@ struct LibraryView: View {
             .animation(Self.sidebarSlideAnimation, value: columnVisibility)
             .opacity(progress)
             .offset(y: (1 - progress) * 6)
-            .animation(Self.sidebarSlideAnimation, value: isFloatingSidebarVisible)
             .allowsHitTesting(progress > 0.01)
             .accessibilityHidden(progress <= 0.01)
 

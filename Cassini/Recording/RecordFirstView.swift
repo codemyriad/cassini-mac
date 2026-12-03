@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
+import QuartzCore
 import SwiftUI
 import Observation
 import CassiniLibrary
@@ -192,10 +194,10 @@ struct LiveRecordingPill: View {
     let output: Float
     var height: CGFloat = 32
     var frozenMs: Int64? = nil
-    @State private var elapsedMs: Int64 = 0
+    @State private var elapsedMs: Int64?
     @State private var previewSpectrogram: RecordingSpectrogram?
     @Environment(\.colorScheme) private var colorScheme
-    private var displayedMs: Int64 { frozenMs ?? elapsedMs }
+    private var displayedMs: Int64 { frozenMs ?? elapsedMs ?? RecordingOverview.elapsedMs }
     var body: some View {
         RecordingPillControls(time:LibraryFormat.liveBadge(displayedMs),
             label:UXText.text("recording.pill.open.a11y",["time":LibraryFormat.liveBig(displayedMs)]),
@@ -205,6 +207,10 @@ struct LiveRecordingPill: View {
             open:{ if frozenMs == nil { RecordCoordinator.shared.openCurrent() } },
             stop:{ if frozenMs == nil { RecordingOverview.stop() } })
             .fixedSize().frame(height:height)
+            .transaction { transaction in
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
             .task {
                 if let frozenMs {
                     #if DEBUG
@@ -231,8 +237,17 @@ private struct RecordingPillControls: NSViewRepresentable {
     let height: CGFloat
     let open: () -> Void, stop: () -> Void
     func makeNSView(context: Context) -> RecordingPillControlView {
-        let view = RecordingPillControlView()
+        let initialSize = RecordingPillControlView.preferredSize(time: time, height: height)
+        let view = RecordingPillControlView(frame: NSRect(origin: .zero, size: initialSize))
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.duration = 0
+        NSAnimationContext.current.allowsImplicitAnimation = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         view.update(self)
+        view.layoutSubtreeIfNeeded()
+        CATransaction.commit()
+        NSAnimationContext.endGrouping()
         return view
     }
     func updateNSView(_ view: RecordingPillControlView, context: Context) {
@@ -241,6 +256,10 @@ private struct RecordingPillControls: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: RecordingPillControlView, context: Context) -> CGSize? {
         RecordingPillControlView.preferredSize(time: time, height: height)
     }
+}
+private final class PillNoActionLayer: CALayer {
+    private static let noAction: CAAction = NSNull()
+    override func action(forKey event: String) -> CAAction? { Self.noAction }
 }
 private final class RecordingPillControlView: NSView {
     static func preferredSize(time: String, height: CGFloat) -> CGSize {
@@ -261,6 +280,7 @@ private final class RecordingPillControlView: NSView {
     private var trailingConstraint: NSLayoutConstraint!
     private var pillHeight: CGFloat = 32
     private var onOpen: (() -> Void)?, onStop: (() -> Void)?
+    override func makeBackingLayer() -> CALayer { PillNoActionLayer() }
     override init(frame: NSRect) {
         super.init(frame:frame)
         wantsLayer = true; layer?.cornerRadius = 16
@@ -283,6 +303,8 @@ private final class RecordingPillControlView: NSView {
         openWidth = openButton.widthAnchor.constraint(equalToConstant:84); openWidth.isActive = true
         stopWidth = stopButton.widthAnchor.constraint(equalToConstant:44); stopWidth.isActive = true
         stopButton.wantsLayer = true; stopButton.layer?.cornerRadius = 13
+        let noAction: CAAction = NSNull()
+        stopButton.layer?.actions = ["position": noAction, "bounds": noAction, "cornerRadius": noAction, "backgroundColor": noAction]
         let meters = NSView()
         meters.widthAnchor.constraint(equalToConstant:50).isActive = true
         meters.heightAnchor.constraint(equalToConstant:20).isActive = true
@@ -299,7 +321,16 @@ private final class RecordingPillControlView: NSView {
     }
     required init?(coder: NSCoder) { nil }
     override var intrinsicContentSize: NSSize { NSSize(width:openWidth.constant + stopWidth.constant + 50 + 12 + 11,height:pillHeight) }
+    override func layout() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        super.layout()
+        CATransaction.commit()
+    }
     func update(_ value: RecordingPillControls) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         onOpen = value.open; onStop = value.stop
         let previousHeight = pillHeight
         pillHeight = value.height
