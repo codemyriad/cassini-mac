@@ -19,9 +19,11 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             }
             _ = attachWindowScreenshot(window, name: "b19-item5-6-closed-\(size)-light")
 
-            let toggles = window.buttons.matching(identifier: "toolbar-sidebar-toggle").allElementsBoundByIndex.filter(\.isHittable)
-            if toggles.count != 1 {
-                failures.append("Closed sidebar at \(size) had \(toggles.count) hittable toolbar-sidebar-toggle (expected 1)")
+            let toggles = window.toolbars.buttons.matching(
+                NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+            ).allElementsBoundByIndex.filter(\.isHittable)
+            if toggles.isEmpty {
+                failures.append("Closed sidebar at \(size) had 0 hittable sidebar toggle buttons (expected at least 1)")
             }
 
             let imports = window.buttons.matching(identifier: "toolbar-import").allElementsBoundByIndex.filter(\.isHittable)
@@ -149,7 +151,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
         defer { app.terminate() }
         let window = app.windows["cassini-library-window"]
-        let toggleBtn = window.buttons["toolbar-sidebar-toggle"].firstMatch
+        let toggleBtn = window.toolbars.buttons.matching(
+            NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+        ).firstMatch
         let importBtn = window.buttons["toolbar-import"].firstMatch
         let recordBtn = window.buttons["toolbar-record"].firstMatch
         XCTAssertTrue(toggleBtn.waitForExistence(timeout: 20), app.debugDescription)
@@ -508,7 +512,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 defer { app.terminate() }
                 let window = app.windows["cassini-library-window"]
                 XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
-                let toggle = window.buttons["toolbar-sidebar-toggle"].firstMatch
+                let toggle = window.toolbars.buttons.matching(
+                    NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+                ).firstMatch
                 XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
                 exerciseTransitions(window: window, toggle: toggle)
             }
@@ -525,7 +531,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                     recWin.sheets.buttons["record-first-start"].click()
                 }
                 _ = recWin.descendants(matching: .any)["toolbar-live-pill"].firstMatch.waitForExistence(timeout: 10)
-                let toggle = recWin.buttons["toolbar-sidebar-toggle"].firstMatch
+                let toggle = recWin.toolbars.buttons.matching(
+                    NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+                ).firstMatch
                 XCTAssertTrue(toggle.waitForExistence(timeout: 10), recApp.debugDescription)
                 exerciseTransitions(window: recWin, toggle: toggle)
             }

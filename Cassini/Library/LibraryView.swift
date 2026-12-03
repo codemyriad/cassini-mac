@@ -542,37 +542,59 @@ struct LibraryView: View {
     private var sidebarRecordToolbarButton: some View {
         let enabled = RecordingOverview.canStart
         let title = UXText.text("common.record")
-        let button = Button {
+        let action = {
             sessionPlayback.stop()
             RecordCoordinator.shared.request(parent: store.context.root)
-        } label: {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
-                    .frame(width: 7, height: 7)
-                Text(title)
-                    .fontWeight(.semibold)
-            }
         }
-        .tint(CassiniTheme.record)
-        .disabled(!enabled)
-        .help(title)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier("toolbar-record")
 
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            button.buttonStyle(.glassProminent)
-        } else {
-            toolbarButtonContainer {
-                button.buttonStyle(.borderedProminent)
+            Button(action: action) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
+                        .frame(width: 7, height: 7)
+                    Text(title)
+                        .fontWeight(.semibold)
+                }
             }
+            .tint(CassiniTheme.record)
+            .buttonStyle(.glassProminent)
+            .disabled(!enabled)
+            .help(title)
+            .accessibilityLabel(title)
+            .accessibilityIdentifier("toolbar-record")
+        } else {
+            legacyMacRecordToolbarButton(enabled: enabled, title: title, action: action)
         }
         #else
-        toolbarButtonContainer {
-            button.buttonStyle(.borderedProminent)
-        }
+        legacyMacRecordToolbarButton(enabled: enabled, title: title, action: action)
         #endif
+    }
+
+    private func legacyMacRecordToolbarButton(enabled: Bool, title: String, action: @escaping () -> Void) -> some View {
+        toolbarButtonContainer {
+            Button(action: action) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
+                        .frame(width: 7, height: 7)
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
+                }
+                .fixedSize()
+                .padding(.horizontal, 12)
+                .frame(height: standardToolbarPillHeight)
+                .background(enabled ? CassiniTheme.record : CassiniTheme.neutralPillFill, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            .help(title)
+            .accessibilityLabel(title)
+            .accessibilityIdentifier("toolbar-record")
+        }
     }
 
     /// Option E (Alex, 2 Dec; D-1199 items 20–22): keep macOS's own sidebar button,
