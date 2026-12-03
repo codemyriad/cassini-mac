@@ -38,7 +38,6 @@ struct LibraryView: View {
     private var isNarrowWindow: Bool { toolbarWidth < Self.narrowSidebarThreshold }
     private var isFloatingSidebarVisible: Bool { isNarrowWindow && floatingSidebarOpen }
     private var isSidebarVisible: Bool { isNarrowWindow ? floatingSidebarOpen : (columnVisibility != .detailOnly) }
-    private var sidebarToggleLabel: String { UXText.mac(isSidebarVisible ? "sidebar.hide" : "sidebar.show") }
     private static let sidebarSlideAnimation: Animation = .easeInOut(duration: 0.45)
     private var showsEmbeddedSidebarSearch: Bool { true }
     @State private var recordCoordinator = RecordCoordinator.shared
@@ -156,13 +155,6 @@ struct LibraryView: View {
                 window.setAccessibilityIdentifier("cassini-library-window")
                 window.backgroundColor = showsFirstRun ? NSColor(CassiniTheme.surface) : .windowBackgroundColor
                 ScrollEdgeChrome.configureUnifiedWindow(window)
-                if let toolbar = window.toolbar {
-                    for index in toolbar.items.indices.reversed() {
-                        if toolbar.items[index].itemIdentifier == .toggleSidebar {
-                            toolbar.removeItem(at: index)
-                        }
-                    }
-                }
                 window.titleVisibility = .hidden
                 RecordingConfirmation.attach(to: window)
                 WindowClickAwayFocusController.attach(to: window) { endedControl in
@@ -375,10 +367,6 @@ struct LibraryView: View {
             sidebarColumn(isFloating: false)
                 .cassiniSidebarBackground()
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebarWidth = $0 }
-                .toolbar(removing: .sidebarToggle)
-                .toolbar {
-                    sidebarToolbar
-                }
                 .frame(minWidth: 390, idealWidth: 390, maxWidth: 420)
                 .navigationSplitViewColumnWidth(min: 390, ideal: 390, max: 420)
         } detail: {
@@ -416,7 +404,9 @@ struct LibraryView: View {
                 detailToolbar
             }
         }
-        .toolbar(removing: .sidebarToggle)
+        .toolbar {
+            leadingLibraryToolbar
+        }
         .modifier(ConditionalNativeSidebarSearch(
             enabled: Self.usesNativeSidebarSearch,
             query: $search.query,
@@ -533,19 +523,6 @@ struct LibraryView: View {
         }
     }
 
-    private var sidebarToggleToolbarButton: some View {
-        toolbarButtonContainer {
-            Button {
-                toggleSidebar()
-            } label: {
-                Image(systemName: "sidebar.left")
-            }
-            .help("\(sidebarToggleLabel) (⌃⌘S)")
-            .accessibilityLabel(sidebarToggleLabel)
-            .accessibilityIdentifier("toolbar-sidebar-toggle")
-        }
-    }
-
     private var sidebarImportButton: some View {
         let enabled = !LibraryMoveCoordinator.shared.busy && LibraryLocationModel.shared.available
         return toolbarButtonContainer {
@@ -598,55 +575,36 @@ struct LibraryView: View {
         #endif
     }
 
-    /// Option E (Alex, 1 Dec; D-1199 items 20–22): nothing in the toolbar moves.
-    /// Sidebar toggle, Import, and Record (or live pill) sit next to the window buttons
-    /// in every state — above the sidebar while open (followed by a flexible spacer),
-    /// and at the start of the window toolbar while closed or floating.
+    /// Option E (Alex, 2 Dec; D-1199 items 20–22): keep macOS's own sidebar button,
+    /// and keep Import and Record (or the live pill) in one fixed place right after it
+    /// that doesn't depend on sidebar visibility — never added or removed on open/close.
     @ToolbarContentBuilder
-    private var sidebarToolbar: some ToolbarContent {
-        if columnVisibility != .detailOnly {
-            ToolbarItem(placement: .primaryAction) {
-                sidebarToggleToolbarButton
-            }
-            ToolbarItem(placement: .primaryAction) {
-                sidebarImportButton
-            }
-            if showsLiveToolbarPill {
-                #if compiler(>=6.2)
-                if #available(macOS 26.0, *) {
-                    ToolbarItem(placement: .primaryAction) {
-                        liveRecordingToolbarControl(height: standardToolbarPillHeight)
-                            .padding(.leading, 3)
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .primaryAction) {
-                        liveRecordingToolbarControl(height: standardToolbarPillHeight)
-                    }
-                }
-                #else
-                ToolbarItem(placement: .primaryAction) {
-                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
-                }
-                #endif
-            } else {
-                ToolbarItem(placement: .primaryAction) {
-                    sidebarRecordToolbarButton
-                }
-            }
+    private var leadingLibraryToolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            sidebarImportButton
+        }
+        if showsLiveToolbarPill {
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
-                ToolbarSpacer(.flexible, placement: .primaryAction)
+                ToolbarItem(placement: .navigation) {
+                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                        .padding(.leading, 3)
+                }
+                .sharedBackgroundVisibility(.hidden)
             } else {
-                ToolbarItem(placement: .primaryAction) {
-                    Spacer()
+                ToolbarItem(placement: .navigation) {
+                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
                 }
             }
             #else
-            ToolbarItem(placement: .primaryAction) {
-                Spacer()
+            ToolbarItem(placement: .navigation) {
+                liveRecordingToolbarControl(height: standardToolbarPillHeight)
             }
             #endif
+        } else {
+            ToolbarItem(placement: .navigation) {
+                sidebarRecordToolbarButton
+            }
         }
     }
 
@@ -750,37 +708,6 @@ struct LibraryView: View {
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
         let target = detailToolbarTarget
-        if columnVisibility == .detailOnly {
-            ToolbarItem(placement: .navigation) {
-                sidebarToggleToolbarButton
-            }
-            ToolbarItem(placement: .navigation) {
-                sidebarImportButton
-            }
-            if showsLiveToolbarPill {
-                #if compiler(>=6.2)
-                if #available(macOS 26.0, *) {
-                    ToolbarItem(placement: .navigation) {
-                        liveRecordingToolbarControl(height: standardToolbarPillHeight)
-                            .padding(.leading, 3)
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .navigation) {
-                        liveRecordingToolbarControl(height: standardToolbarPillHeight)
-                    }
-                }
-                #else
-                ToolbarItem(placement: .navigation) {
-                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
-                }
-                #endif
-            } else {
-                ToolbarItem(placement: .navigation) {
-                    sidebarRecordToolbarButton
-                }
-            }
-        }
         detailCompactHeaderToolbarItem(for: target)
         detailToolbarSpacer
         detailFindToolbarItem(for: target)
