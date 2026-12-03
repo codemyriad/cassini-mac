@@ -295,6 +295,9 @@ struct LibrarySearchField: NSViewRepresentable {
         bindCancelButton(of: field, to: context.coordinator)
         return field
     }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: FocusableSearchField, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width, height: 28)
+    }
     func updateNSView(_ view: FocusableSearchField, context: Context) {
         context.coordinator.parent = self
         context.coordinator.field = view
@@ -346,6 +349,11 @@ struct LibrarySearchField: NSViewRepresentable {
                 return true
             }
             return false
+        }
+        override func cellSize(forBounds rect: NSRect) -> NSSize {
+            var size = super.cellSize(forBounds: rect)
+            size.height = max(size.height, 28)
+            return size
         }
         override func searchButtonRect(forBounds rect: NSRect) -> NSRect {
             let base = super.searchButtonRect(forBounds: rect)
@@ -418,6 +426,11 @@ struct LibrarySearchField: NSViewRepresentable {
         override class var cellClass: AnyClass? {
             get { BrandedSearchFieldCell.self }
             set {}
+        }
+        override var intrinsicContentSize: NSSize {
+            var size = super.intrinsicContentSize
+            size.height = 28
+            return size
         }
         var onClick: (() -> Void)?
         var onCancelClick: (() -> Void)?

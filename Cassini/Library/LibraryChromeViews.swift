@@ -437,7 +437,7 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
                 Rectangle()
             }
         }
-        .ignoresSafeArea(edges: .bottom)
+        .ignoresSafeArea(edges: [.top, .bottom])
     }
 
     func body(content: Content) -> some View {

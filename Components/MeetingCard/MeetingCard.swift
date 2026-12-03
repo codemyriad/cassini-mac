@@ -142,12 +142,11 @@ struct MeetingCardPaint {
 
     private static func resolvedUnemphasizedSelectionColor(dark: Bool) -> NSColor {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        var resolved: NSColor = NSColor.unemphasizedSelectedContentBackgroundColor
+        var resolved: NSColor = NSColor.systemGray
         appearance?.performAsCurrentDrawingAppearance {
-            resolved = NSColor.unemphasizedSelectedContentBackgroundColor.usingColorSpace(.sRGB)
-                ?? NSColor.unemphasizedSelectedContentBackgroundColor
+            resolved = NSColor.systemGray.usingColorSpace(.sRGB) ?? NSColor.systemGray
         }
-        return resolved
+        return resolved.withAlphaComponent(dark ? 0.78 : 0.68)
     }
 
     #if DEBUG

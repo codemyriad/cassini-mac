@@ -50,6 +50,13 @@ struct LibraryView: View {
     @State private var importer = LibraryImportCoordinator.shared
     @State private var dropState: LibraryDropState = .idle
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.appearsActive) private var appearsActive
+    private var legacyToolbarInactiveOpacity: Double {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) { return 1.0 }
+        #endif
+        return appearsActive ? 1.0 : 0.45
+    }
     private var showsFirstRun: Bool {
         store.loaded && store.meetings.isEmpty && importer.transientItems.isEmpty && !store.offline
     }
@@ -530,6 +537,7 @@ struct LibraryView: View {
                 LegacyOpening.chooseDocuments()
             } label: {
                 ImportTrayIcon(size: 15, strokeWidth: 1.8)
+                    .opacity(legacyToolbarInactiveOpacity)
             }
             .disabled(!enabled)
             .help(UXText.text("import.action"))
@@ -698,6 +706,7 @@ struct LibraryView: View {
             store.toggleStar(meeting)
         } label: {
             Image(systemName: starred ? "star.fill" : "star")
+                .opacity(legacyToolbarInactiveOpacity)
         }
         .help(UXText.text(starred ? "meeting.unstar" : "meeting.star"))
         .accessibilityLabel(UXText.text(starred ? "meeting.unstar" : "meeting.star"))
@@ -707,6 +716,7 @@ struct LibraryView: View {
             exporter.show(meeting)
         } label: {
             Image(systemName: "square.and.arrow.up")
+                .opacity(legacyToolbarInactiveOpacity)
         }
         .disabled(exportDisabled || !MeetingExportCoordinator.canExport(meeting))
         .help(UXText.text("common.exportEllipsis"))
@@ -719,6 +729,7 @@ struct LibraryView: View {
                 trash.move(meeting, undoManager: undoManager ?? NSApp.keyWindow?.undoManager)
             } label: {
                 Image(systemName: "trash")
+                    .opacity(legacyToolbarInactiveOpacity)
             }
             .disabled(!trash.canTrash(meeting))
             .help(UXText.text("common.moveToTrash"))
@@ -808,6 +819,7 @@ struct LibraryView: View {
                     else { detail.focusFind() }
                 } label: {
                     Image(systemName: "magnifyingglass")
+                        .opacity(legacyToolbarInactiveOpacity)
                 }
                 .help("\(UXText.text("meeting.find.placeholder")) (⌘F)")
                 .accessibilityLabel(UXText.text("meeting.find.placeholder"))
@@ -947,13 +959,13 @@ struct LibraryView: View {
                             }
                         }
                     )
+                    .modifier(SidebarTopControlsModifier {
+                        sidebarTopHeader(isFloating: isFloating)
+                    })
                 } else {
-                    libraryListSidebarColumn
+                    libraryListSidebarColumn(isFloating: isFloating)
                 }
             }
-            .modifier(SidebarTopControlsModifier {
-                sidebarTopHeader(isFloating: isFloating)
-            })
             .opacity(dropState.dimsListContent ? 0.30 : 1.0)
 
             LibraryDropListOverlay(state: dropState, inset: 4)
@@ -978,7 +990,7 @@ struct LibraryView: View {
             .selectionDisabled(true)
     }
 
-    private var libraryListSidebarColumn: some View {
+    private func libraryListSidebarColumn(isFloating: Bool) -> some View {
         let todayTitle = UXText.text("format.today")
         let firstGroupIsToday = store.groups.first?.title == todayTitle
         let hasLeadingImportSection = store.preferences.filter == .all && !importer.transientItems.isEmpty && !firstGroupIsToday
@@ -1083,6 +1095,9 @@ struct LibraryView: View {
                 }
                 .modifier(SidebarBottomScrollEdgeModifier(hasContentBelow: sidebarHasContentBelow))
                 .accessibilityLabel(UXText.text("library.listPane.a11y"))
+                .modifier(SidebarTopControlsModifier {
+                    sidebarTopHeader(isFloating: isFloating)
+                })
                 .modifier(SidebarDropFooterModifier {
                     LibraryDropHintFooter(entered: dropState.showsWindowOutline)
                 })
