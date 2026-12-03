@@ -157,11 +157,19 @@ struct LibraryView: View {
                 }
             }
             .cassiniUnifiedToolbarChrome()
+            .modifier(LegacyFloatingToolbarTransparencyModifier(isFloating: isFloatingSidebarVisible))
             .background(WindowAccessor { window in
                 guard let window else { return }
                 window.setAccessibilityIdentifier("cassini-library-window")
                 window.backgroundColor = showsFirstRun ? NSColor(CassiniTheme.surface) : .windowBackgroundColor
                 ScrollEdgeChrome.configureUnifiedWindow(window)
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *) {} else {
+                    window.titlebarAppearsTransparent = isFloatingSidebarVisible
+                }
+                #else
+                window.titlebarAppearsTransparent = isFloatingSidebarVisible
+                #endif
                 window.titleVisibility = .hidden
                 RecordingConfirmation.attach(to: window)
                 WindowClickAwayFocusController.attach(to: window) { endedControl in
@@ -205,6 +213,7 @@ struct LibraryView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .ignoresSafeArea(edges: .top)
             .onExitCommand {
                 if isFloatingSidebarVisible {
                     withAnimation(Self.sidebarSlideAnimation) {
@@ -374,6 +383,9 @@ struct LibraryView: View {
             sidebarColumn(isFloating: false)
                 .cassiniSidebarBackground()
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebarWidth = $0 }
+                .toolbar {
+                    sidebarToolbar
+                }
                 .frame(minWidth: 390, idealWidth: 390, maxWidth: 420)
                 .navigationSplitViewColumnWidth(min: 390, ideal: 390, max: 420)
         } detail: {
@@ -410,9 +422,6 @@ struct LibraryView: View {
             .toolbar {
                 detailToolbar
             }
-        }
-        .toolbar {
-            leadingLibraryToolbar
         }
         .modifier(ConditionalNativeSidebarSearch(
             enabled: Self.usesNativeSidebarSearch,
@@ -605,9 +614,56 @@ struct LibraryView: View {
         }
     }
 
-    /// Option E (Alex, 2 Dec; D-1199 items 20–22): keep macOS's own sidebar button,
-    /// and keep Import and Record (or the live pill) in one fixed place right after it
-    /// that doesn't depend on sidebar visibility — never added or removed on open/close.
+    /// Option E (Alex, 3 Dec; D-1199 items 20–22): keep macOS's own sidebar button.
+    /// While the sidebar is docked and open, Import and Record (or the live pill) sit in
+    /// the sidebar's part of the toolbar right after the system button (followed by a flexible spacer).
+    @ToolbarContentBuilder
+    private var sidebarToolbar: some ToolbarContent {
+        if columnVisibility != .detailOnly {
+            ToolbarItem(placement: .primaryAction) {
+                sidebarImportButton
+            }
+            if showsLiveToolbarPill {
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *) {
+                    ToolbarItem(placement: .primaryAction) {
+                        liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                            .padding(.leading, 3)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .primaryAction) {
+                        liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                    }
+                }
+                #else
+                ToolbarItem(placement: .primaryAction) {
+                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                }
+                #endif
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    sidebarRecordToolbarButton
+                }
+            }
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.flexible, placement: .primaryAction)
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    Spacer()
+                }
+            }
+            #else
+            ToolbarItem(placement: .primaryAction) {
+                Spacer()
+            }
+            #endif
+        }
+    }
+
+    /// While the sidebar is closed or floating (`columnVisibility == .detailOnly`),
+    /// Import and Record (or the live pill) sit right after the system sidebar button in the main toolbar.
     @ToolbarContentBuilder
     private var leadingLibraryToolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
@@ -741,6 +797,9 @@ struct LibraryView: View {
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
         let target = detailToolbarTarget
+        if columnVisibility == .detailOnly {
+            leadingLibraryToolbar
+        }
         detailCompactHeaderToolbarItem(for: target)
         detailToolbarSpacer
         detailFindToolbarItem(for: target)
@@ -959,13 +1018,13 @@ struct LibraryView: View {
                             }
                         }
                     )
-                    .modifier(SidebarTopControlsModifier {
-                        sidebarTopHeader(isFloating: isFloating)
-                    })
                 } else {
-                    libraryListSidebarColumn(isFloating: isFloating)
+                    libraryListSidebarColumn
                 }
             }
+            .modifier(SidebarTopControlsModifier {
+                sidebarTopHeader(isFloating: isFloating)
+            })
             .opacity(dropState.dimsListContent ? 0.30 : 1.0)
 
             LibraryDropListOverlay(state: dropState, inset: 4)
@@ -990,7 +1049,7 @@ struct LibraryView: View {
             .selectionDisabled(true)
     }
 
-    private func libraryListSidebarColumn(isFloating: Bool) -> some View {
+    private var libraryListSidebarColumn: some View {
         let todayTitle = UXText.text("format.today")
         let firstGroupIsToday = store.groups.first?.title == todayTitle
         let hasLeadingImportSection = store.preferences.filter == .all && !importer.transientItems.isEmpty && !firstGroupIsToday
@@ -1095,9 +1154,6 @@ struct LibraryView: View {
                 }
                 .modifier(SidebarBottomScrollEdgeModifier(hasContentBelow: sidebarHasContentBelow))
                 .accessibilityLabel(UXText.text("library.listPane.a11y"))
-                .modifier(SidebarTopControlsModifier {
-                    sidebarTopHeader(isFloating: isFloating)
-                })
                 .modifier(SidebarDropFooterModifier {
                     LibraryDropHintFooter(entered: dropState.showsWindowOutline)
                 })

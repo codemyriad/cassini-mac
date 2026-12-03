@@ -444,6 +444,7 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content
+                .scrollEdgeEffectStyle(.soft, for: .top)
                 .scrollEdgeEffectStyle(.soft, for: .bottom)
                 .mask { bottomFadeMask }
         } else {
@@ -453,6 +454,25 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
         #else
         content
             .mask { bottomFadeMask }
+        #endif
+    }
+}
+
+/// D-1199 item 24 / macOS 15 floating sidebar: hides the opaque Sequoia window toolbar
+/// backdrop while the floating sidebar panel is open so the panel runs full height behind
+/// the window buttons, sidebar button, Import, and Record (matching macOS 26+).
+struct LegacyFloatingToolbarTransparencyModifier: ViewModifier {
+    let isFloating: Bool
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            content
+        } else {
+            content.toolbarBackgroundVisibility(isFloating ? .hidden : .automatic, for: .windowToolbar)
+        }
+        #else
+        content.toolbarBackgroundVisibility(isFloating ? .hidden : .automatic, for: .windowToolbar)
         #endif
     }
 }
