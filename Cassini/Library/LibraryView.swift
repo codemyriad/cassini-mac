@@ -191,8 +191,7 @@ struct LibraryView: View {
                 #endif
             })
             .disabled(rename.presentation == .speakers)
-            .allowsHitTesting(!(isNarrowWindow && floatingSidebarOpen))
-            .accessibilityHidden(rename.presentation == .speakers || (isNarrowWindow && floatingSidebarOpen))
+            .accessibilityHidden(rename.presentation == .speakers)
     }
 
     var body: some View {
@@ -202,7 +201,7 @@ struct LibraryView: View {
                 if isFloatingSidebarVisible {
                     Color.black.opacity(0.001)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .ignoresSafeArea()
+                        .ignoresSafeArea(edges: [.horizontal, .bottom])
                         .contentShape(Rectangle())
                         .onTapGesture {
                             withAnimation(Self.sidebarSlideAnimation) {
@@ -218,7 +217,6 @@ struct LibraryView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .ignoresSafeArea(edges: .top)
             .onExitCommand {
                 if isFloatingSidebarVisible {
                     withAnimation(Self.sidebarSlideAnimation) {
@@ -433,6 +431,7 @@ struct LibraryView: View {
                     LibraryDropListOverlay(state: dropState, inset: 8)
                 }
             }
+            .accessibilityHidden(isFloatingSidebarVisible)
             .frame(minWidth: 520)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth in
                 if columnVisibility == .detailOnly && toolbarInSidebar && detailWidth >= toolbarWidth - 1 {
