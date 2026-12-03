@@ -33,6 +33,7 @@ struct LibraryView: View {
     @State private var autoCollapsedSidebar = false
     @State private var floatingSidebarOpen = false
     @State private var floatingSidebarMounted = false
+    @State private var floatingSidebarSlidOut = false
     @State private var contextMenuMeetingKey: String?
     @State private var sidebarHasContentBelow = false
     @State private var sidebarSearchPresented = false
@@ -111,7 +112,11 @@ struct LibraryView: View {
         .onChange(of: columnVisibility) { _, newValue in
             if isNarrowWindow {
                 if newValue != .detailOnly {
-                    columnVisibility = .detailOnly
+                    var reset = Transaction()
+                    reset.disablesAnimations = true
+                    withTransaction(reset) {
+                        columnVisibility = .detailOnly
+                    }
                     setFloatingSidebarOpen(!floatingSidebarOpen)
                 }
             } else {
@@ -213,21 +218,21 @@ struct LibraryView: View {
                 }
                 .animation(Self.sidebarSlideAnimation, value: isFloatingSidebarVisible)
 
-                if isNarrowWindow {
+                if isNarrowWindow && floatingSidebarMounted {
                     let panelWidth = floatingOverlayWidth
                     let clipWidth = min(max(1, toolbarWidth - 1), panelWidth + 44)
                     ZStack(alignment: .leading) {
                         floatingSidebarPanel
-                            .offset(x: floatingSidebarOpen ? 0 : -(panelWidth + 32))
+                            .offset(x: floatingSidebarSlidOut ? -(panelWidth + 32) : 0)
                     }
                     .frame(width: clipWidth, alignment: .leading)
                     .frame(maxHeight: .infinity)
                     .clipped()
                     .ignoresSafeArea(edges: .top)
                     .zIndex(1)
-                    .disabled(!floatingSidebarMounted)
                     .allowsHitTesting(floatingSidebarOpen)
                     .accessibilityHidden(!floatingSidebarOpen)
+                    .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -236,6 +241,9 @@ struct LibraryView: View {
                     setFloatingSidebarOpen(false)
                 }
             }
+            .background(FloatingSidebarEscapeMonitor(isActive: isFloatingSidebarVisible && !search.visible && search.query.isEmpty) {
+                setFloatingSidebarOpen(false)
+            })
             .disabled(rename.presentation == .speakers)
             .accessibilityHidden(rename.presentation == .speakers)
         }
@@ -506,6 +514,7 @@ struct LibraryView: View {
             if floatingSidebarOpen || floatingSidebarMounted {
                 floatingSidebarOpen = false
                 floatingSidebarMounted = false
+                floatingSidebarSlidOut = false
                 userHidSidebar = false
                 autoCollapsedSidebar = false
                 toolbarInSidebar = true
@@ -522,16 +531,29 @@ struct LibraryView: View {
     private func setFloatingSidebarOpen(_ open: Bool) {
         if open {
             guard isNarrowWindow else { return }
-            floatingSidebarMounted = true
-            withAnimation(Self.sidebarSlideAnimation) {
-                floatingSidebarOpen = true
+            floatingSidebarOpen = true
+            if !floatingSidebarMounted {
+                floatingSidebarSlidOut = false
+                withAnimation(Self.sidebarSlideAnimation) {
+                    floatingSidebarMounted = true
+                }
+            } else {
+                withAnimation(Self.sidebarSlideAnimation) {
+                    floatingSidebarSlidOut = false
+                }
             }
         } else {
+            floatingSidebarOpen = false
+            guard floatingSidebarMounted else {
+                floatingSidebarSlidOut = false
+                return
+            }
             withAnimation(Self.sidebarSlideAnimation) {
-                floatingSidebarOpen = false
+                floatingSidebarSlidOut = true
             } completion: {
                 if !floatingSidebarOpen {
                     floatingSidebarMounted = false
+                    floatingSidebarSlidOut = false
                 }
             }
         }
@@ -571,9 +593,6 @@ struct LibraryView: View {
         .onExitCommand {
             setFloatingSidebarOpen(false)
         }
-        .background(FloatingSidebarEscapeMonitor(isActive: isFloatingSidebarVisible && !search.visible && search.query.isEmpty) {
-            setFloatingSidebarOpen(false)
-        })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(floatingSidebarOpen ? "floating-sidebar" : "")
     }
