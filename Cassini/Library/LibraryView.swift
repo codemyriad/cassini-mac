@@ -50,6 +50,7 @@ struct LibraryView: View {
     private var isFloatingSidebarVisible: Bool { isNarrowWindow && floatingSidebarOpen }
     private var isSidebarVisible: Bool { isNarrowWindow ? floatingSidebarOpen : (columnVisibility != .detailOnly) }
     private var showsToolbarInSidebar: Bool { toolbarInSidebar || (!isNarrowWindow && columnVisibility != .detailOnly) }
+    private var sidebarToggleLabel: String { UXText.mac(isSidebarVisible ? "sidebar.hide" : "sidebar.show") }
     private var floatingOverlayWidth: CGFloat { min(390, max(280, toolbarWidth - 60)) }
     private static let sidebarFadeDuration: TimeInterval = 0.45
     private static let sidebarSlideAnimation: Animation = .easeInOut(duration: sidebarFadeDuration)
@@ -137,11 +138,13 @@ struct LibraryView: View {
             }
             LibrarySidebarState.shared.isVisible = isSidebarVisible
             if let window = windowRef.window {
+                removeModernSystemSidebarToggleIfNeeded(in: window)
                 LegacyDockedSidebarTitlebarChrome.update(window: window)
                 Task { @MainActor [weak window] in
                     for delayMs in [200, 450, 700] {
                         try? await Task.sleep(for: .milliseconds(delayMs))
                         if let window {
+                            removeModernSystemSidebarToggleIfNeeded(in: window)
                             LegacyDockedSidebarTitlebarChrome.update(window: window)
                         }
                     }
@@ -155,6 +158,14 @@ struct LibraryView: View {
         }
         .onChange(of: floatingSidebarOpen) { _, _ in
             LibrarySidebarState.shared.isVisible = isSidebarVisible
+            if let window = windowRef.window {
+                removeModernSystemSidebarToggleIfNeeded(in: window)
+            }
+        }
+        .onChange(of: showsToolbarInSidebar) { _, _ in
+            if let window = windowRef.window {
+                removeModernSystemSidebarToggleIfNeeded(in: window)
+            }
         }
         .onChange(of: appearsActive) { _, _ in
             if let window = windowRef.window {
@@ -208,7 +219,9 @@ struct LibraryView: View {
                 window.backgroundColor = showsFirstRun ? NSColor(CassiniTheme.surface) : .windowBackgroundColor
                 ScrollEdgeChrome.configureUnifiedWindow(window)
                 #if compiler(>=6.2)
-                if #available(macOS 26.0, *) {} else {
+                if #available(macOS 26.0, *) {
+                    removeModernSystemSidebarToggleIfNeeded(in: window)
+                } else {
                     window.titlebarAppearsTransparent = true
                 }
                 #else
@@ -457,6 +470,7 @@ struct LibraryView: View {
                         toolbarInSidebar = false
                     }
                 }
+                .modifier(ModernSidebarToggleSuppressionModifier())
                 .toolbar {
                     sidebarToolbar
                 }
@@ -509,6 +523,7 @@ struct LibraryView: View {
                 detailToolbar
             }
         }
+        .modifier(ModernSidebarToggleSuppressionModifier())
         .coordinateSpace(name: "library-split")
         .modifier(ConditionalNativeSidebarSearch(
             enabled: Self.usesNativeSidebarSearch,
@@ -679,9 +694,53 @@ struct LibraryView: View {
         }
     }
 
+    #if compiler(>=6.2)
+    @available(macOS 26.0, *)
+    private var sidebarToggleToolbarButton: some View {
+        Button {
+            toggleSidebar()
+        } label: {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 15.5, weight: .regular))
+        }
+        .buttonStyle(ToolbarGlassCircleButtonStyle())
+        .help("\(sidebarToggleLabel) (⌃⌘S)")
+        .accessibilityLabel(sidebarToggleLabel)
+        .accessibilityIdentifier("toolbar-sidebar-toggle")
+    }
+    #endif
+
+    @ViewBuilder
     private var sidebarImportButton: some View {
         let enabled = !LibraryMoveCoordinator.shared.busy && LibraryLocationModel.shared.available
-        return toolbarButtonContainer {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            Button {
+                LegacyOpening.chooseDocuments()
+            } label: {
+                ImportTrayIcon(size: 15, strokeWidth: 1.8)
+            }
+            .buttonStyle(ToolbarGlassCircleButtonStyle())
+            .disabled(!enabled)
+            .help(UXText.text("import.action"))
+            .accessibilityLabel(UXText.text("import.action"))
+            .accessibilityIdentifier("toolbar-import")
+        } else {
+            toolbarButtonContainer {
+                Button {
+                    LegacyOpening.chooseDocuments()
+                } label: {
+                    ImportTrayIcon(size: 15, strokeWidth: 1.8)
+                        .opacity(legacyToolbarInactiveOpacity)
+                }
+                .disabled(!enabled)
+                .help(UXText.text("import.action"))
+                .accessibilityLabel(UXText.text("import.action"))
+                .accessibilityIdentifier("toolbar-import")
+            }
+        }
+        #else
+        toolbarButtonContainer {
             Button {
                 LegacyOpening.chooseDocuments()
             } label: {
@@ -693,6 +752,7 @@ struct LibraryView: View {
             .accessibilityLabel(UXText.text("import.action"))
             .accessibilityIdentifier("toolbar-import")
         }
+        #endif
     }
 
     @ViewBuilder
@@ -709,14 +769,13 @@ struct LibraryView: View {
             Button(action: action) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
+                        .fill(.foreground)
                         .frame(width: 7, height: 7)
                     Text(title)
                         .fontWeight(.semibold)
                 }
             }
-            .tint(CassiniTheme.record)
-            .buttonStyle(.glassProminent)
+            .buttonStyle(ToolbarRecordGlassPillButtonStyle())
             .disabled(!enabled)
             .help(title)
             .accessibilityLabel(title)
@@ -734,14 +793,15 @@ struct LibraryView: View {
             Button(action: action) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
+                        .fill(.foreground)
                         .frame(width: 7, height: 7)
                     Text(title)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
                 }
+                .foregroundStyle(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
             }
             .buttonStyle(LegacyRecordPillButtonStyle(height: standardToolbarPillHeight))
+            .opacity(legacyToolbarInactiveOpacity)
             .disabled(!enabled)
             .help(title)
             .accessibilityLabel(title)
@@ -763,28 +823,34 @@ struct LibraryView: View {
         .accessibilityIdentifier("")
     }
 
-    /// Option E (Alex, 3 Dec; D-1199 items 20–22): keep macOS's own sidebar button.
-    /// While the sidebar is docked and open (and while it finishes sliding closed), Import and Record
-    /// (or the live pill) sit in the sidebar's part of the toolbar right after the system button
-    /// (followed by a flexible spacer).
+    /// Option E (Alex, 3–4 Dec; D-1199 items 15–16, 20–22):
+    /// On macOS 15, keep the system sidebar button and place Import + Record/live pill right after it.
+    /// On macOS 26+, hide the system sidebar toggle and keep Sidebar toggle (36 pt circle),
+    /// Import (36 pt circle), and Record (94 × 36 pt pill) / live pill (36 pt tall) in that order
+    /// next to the window buttons in every state (handed over at close completion).
     @ToolbarContentBuilder
     private var sidebarToolbar: some ToolbarContent {
         if showsToolbarInSidebar {
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 ToolbarItem(placement: .primaryAction) {
+                    sidebarToggleToolbarButton
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .primaryAction) {
                     sidebarImportButton
                 }
+                .sharedBackgroundVisibility(.hidden)
                 if showsLiveToolbarPill {
                     ToolbarItem(placement: .primaryAction) {
                         liveRecordingToolbarControl(height: standardToolbarPillHeight)
-                            .padding(.leading, 3)
                     }
                     .sharedBackgroundVisibility(.hidden)
                 } else {
                     ToolbarItem(placement: .primaryAction) {
                         sidebarRecordToolbarButton
                     }
+                    .sharedBackgroundVisibility(.hidden)
                 }
                 ToolbarSpacer(.flexible, placement: .primaryAction)
             } else {
@@ -807,25 +873,30 @@ struct LibraryView: View {
     }
 
     /// While the sidebar is closed or floating (`columnVisibility == .detailOnly`) after any close
-    /// slide completes, Import and Record (or the live pill) sit right after the system sidebar
-    /// button in the main toolbar.
+    /// slide completes, Sidebar toggle (on macOS 26+), Import, and Record/live pill stay leading
+    /// right next to the window buttons.
     @ToolbarContentBuilder
     private var leadingLibraryToolbar: some ToolbarContent {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             ToolbarItem(placement: .navigation) {
+                sidebarToggleToolbarButton
+            }
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .navigation) {
                 sidebarImportButton
             }
+            .sharedBackgroundVisibility(.hidden)
             if showsLiveToolbarPill {
                 ToolbarItem(placement: .navigation) {
                     liveRecordingToolbarControl(height: standardToolbarPillHeight)
-                        .padding(.leading, 3)
                 }
                 .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItem(placement: .navigation) {
                     sidebarRecordToolbarButton
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
         } else {
             ToolbarItem(placement: .navigation) {
@@ -860,6 +931,8 @@ struct LibraryView: View {
                 .padding(.horizontal, compact ? 10 : 14)
                 .frame(height: height)
                 .background(CassiniTheme.neutralPillFill, in: Capsule())
+                .compositingGroup()
+                .opacity(appearsActive ? 1.0 : 0.45)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("toolbar-saving")
             } else if let live = store.meetings.first(where: { $0.state.lifecycle == .recording }) {
@@ -880,6 +953,8 @@ struct LibraryView: View {
                 .padding(.trailing, 3)
                 .frame(height: height)
                 .background(CassiniTheme.recordTint, in: Capsule())
+                .compositingGroup()
+                .opacity(appearsActive ? 1.0 : 0.45)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("toolbar-live-pill")
             }
@@ -1470,10 +1545,118 @@ struct LibraryView: View {
         } else if store.selectedKeys.count > 1 || store.selectedKeys.isEmpty { navigation.back() }
     }
 
+    private func removeModernSystemSidebarToggleIfNeeded(in window: NSWindow) {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            guard let toolbar = window.toolbar else { return }
+            for index in toolbar.items.indices.reversed() {
+                if toolbar.items[index].itemIdentifier == .toggleSidebar {
+                    toolbar.removeItem(at: index)
+                }
+            }
+        }
+        #endif
+    }
+
     private func readTranscript(_ meeting: LibraryMeeting) {
         sessionPlayback.stop(); navigation.open(meeting)
     }
 }
+
+private struct ModernSidebarToggleSuppressionModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            content.toolbar(removing: .sidebarToggle)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+#if compiler(>=6.2)
+@available(macOS 26.0, *)
+private struct ToolbarGlassCircleButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.appearsActive) private var appearsActive
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let foreground: Color = if !isEnabled {
+            CassiniTheme.ink3
+        } else if !appearsActive {
+            CassiniTheme.ink.opacity(0.42)
+        } else {
+            CassiniTheme.ink
+        }
+        configuration.label
+            .foregroundStyle(foreground)
+            .frame(width: 36, height: 36)
+            .contentShape(Circle())
+            .glassEffect(
+                isEnabled && appearsActive ? .regular.interactive() : .regular,
+                in: Circle()
+            )
+            .overlay {
+                if isEnabled && appearsActive {
+                    if configuration.isPressed {
+                        Circle().fill(CassiniTheme.ink.opacity(0.10)).allowsHitTesting(false)
+                    } else if isHovered {
+                        Circle().fill(CassiniTheme.ink.opacity(0.05)).allowsHitTesting(false)
+                    }
+                }
+            }
+            .animation(.easeInOut(duration: 0.1), value: isHovered)
+            .onHover { isHovered = $0 }
+    }
+}
+
+@available(macOS 26.0, *)
+private struct ToolbarRecordGlassPillButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.appearsActive) private var appearsActive
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let activeEnabled = isEnabled && appearsActive
+        let foreground: Color = if !isEnabled {
+            CassiniTheme.ink3
+        } else if !appearsActive {
+            CassiniTheme.ink.opacity(0.42)
+        } else {
+            CassiniTheme.onRecord
+        }
+        let fill: Color = if configuration.isPressed {
+            CassiniTheme.recordPressed
+        } else if isHovered {
+            CassiniTheme.recordHover
+        } else {
+            CassiniTheme.record
+        }
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(foreground)
+            .fixedSize()
+            .padding(.horizontal, 17)
+            .frame(minWidth: 94, height: 36)
+            .background {
+                if activeEnabled {
+                    Capsule().fill(fill)
+                }
+            }
+            .contentShape(Capsule())
+            .glassEffect(
+                activeEnabled ? .regular.tint(CassiniTheme.record).interactive() : .regular,
+                in: Capsule()
+            )
+            .animation(.easeInOut(duration: 0.1), value: isHovered)
+            .onHover { isHovered = $0 }
+    }
+}
+#endif
 
 /// Passive local key monitor so pressing Esc closes the floating sidebar even if
 /// no control inside the overlay currently holds first responder.

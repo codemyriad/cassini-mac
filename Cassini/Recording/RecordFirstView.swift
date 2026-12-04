@@ -197,13 +197,14 @@ struct LiveRecordingPill: View {
     @State private var elapsedMs: Int64?
     @State private var previewSpectrogram: RecordingSpectrogram?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appearsActive) private var appearsActive
     private var displayedMs: Int64 { frozenMs ?? elapsedMs ?? RecordingOverview.elapsedMs }
     var body: some View {
         RecordingPillControls(time:LibraryFormat.liveBadge(displayedMs),
             label:UXText.text("recording.pill.open.a11y",["time":LibraryFormat.liveBig(displayedMs)]),
             microphone:microphone,output:output,silent:frozenMs != nil || RecordingOverview.microphoneSilent,
             controller:frozenMs == nil ? RecordingOverview.spectrogram : previewSpectrogram,
-            noSleep:RecordingRuntime.shared.power.held,dark:colorScheme == .dark,height:height,
+            noSleep:RecordingRuntime.shared.power.held,dark:colorScheme == .dark,active:appearsActive,height:height,
             open:{ if frozenMs == nil { RecordCoordinator.shared.openCurrent() } },
             stop:{ if frozenMs == nil { RecordingOverview.stop() } })
             .fixedSize().frame(height:height)
@@ -233,7 +234,7 @@ private struct RecordingPillControls: NSViewRepresentable {
     let microphone: Float, output: Float
     let silent: Bool
     let controller: RecordingSpectrogram?
-    let noSleep: Bool, dark: Bool
+    let noSleep: Bool, dark: Bool, active: Bool
     let height: CGFloat
     let open: () -> Void, stop: () -> Void
     func makeNSView(context: Context) -> RecordingPillControlView {
@@ -356,6 +357,7 @@ private final class RecordingPillControlView: NSView {
         stopButton.spokenLabel = UXText.text("recording.pill.stop.a11y")
         stopButton.layer?.backgroundColor = stopFill.cgColor
         layer?.backgroundColor = CassiniTheme.nsLivePillWash(dark: value.dark).cgColor
+        alphaValue = value.active ? 1.0 : 0.45
         let newOpenWidth = ceil((value.time as NSString).size(withAttributes:[.font:font]).width) + dotSize + 10
         let newStopWidth = ceil((stopTitle as NSString).size(withAttributes:[.font:stopFont]).width) + (compact ? 16 : 20)
         let sizeChanged = openWidth.constant != newOpenWidth || stopWidth.constant != newStopWidth || previousHeight != value.height

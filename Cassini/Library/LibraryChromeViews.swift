@@ -617,13 +617,6 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
     let hasContentBelow: Bool
     var topScrollOffset: CGFloat = 0
 
-    private var showsLegacyTopFade: Bool {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) { return false }
-        #endif
-        return true
-    }
-
     private func fadeStops(
         height: CGFloat,
         topClearEnd: CGFloat,
@@ -668,7 +661,7 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
             let footerInset = max(36, proxy.safeAreaInsets.bottom)
             let footerTop = max(0, height - footerInset)
             let topClearEnd = max(0, proxy.safeAreaInsets.top)
-            let topStrength: CGFloat = showsLegacyTopFade && topScrollOffset > 1
+            let topStrength: CGFloat = topScrollOffset > 1
                 ? min(1, max(0, (topScrollOffset - 1) / 18.0))
                 : 0
             let hasTopFade = topStrength > 0.001 && footerTop > topClearEnd + 26
@@ -698,15 +691,18 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content
-                .scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectHidden(true, for: .top)
                 .scrollEdgeEffectStyle(.soft, for: .bottom)
+                .clipped()
                 .mask { edgeFadeMask }
         } else {
             content
+                .clipped()
                 .mask { edgeFadeMask }
         }
         #else
         content
+            .clipped()
             .mask { edgeFadeMask }
         #endif
     }
@@ -730,32 +726,18 @@ struct LegacyLibraryToolbarTransparencyModifier: ViewModifier {
     }
 }
 
-/// Item 30: on macOS 26+, places the sidebar top controls (search field + filter bar)
-/// in a `safeAreaBar(edge: .top)` with `.scrollEdgeEffectStyle(.soft, for: .top)` so
-/// the scrolling list fades softly beneath them. macOS 15 keeps a standard `VStack`.
+/// Item 30 & Item 18: pins the sidebar top controls (`Search` + `All / Starred`) cleanly above
+/// the scrolling list on both macOS 15 and macOS 26+ (docked & floating) so nothing from the
+/// list ever draws behind or touches `All / Starred`, while `SidebarBottomScrollEdgeModifier`
+/// fades scrolled content out over 26 pt immediately below `All / Starred`.
 struct SidebarTopControlsModifier<Header: View>: ViewModifier {
     let header: () -> Header
 
     func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            content
-                .scrollEdgeEffectStyle(.soft, for: .top)
-                .safeAreaBar(edge: .top, spacing: 0) {
-                    header()
-                }
-        } else {
-            VStack(spacing: 0) {
-                header()
-                content
-            }
-        }
-        #else
         VStack(spacing: 0) {
             header()
             content
         }
-        #endif
     }
 }
 
@@ -840,6 +822,9 @@ struct LibraryEmptySelectionView: View {
     let animation: Animation
     let onShowMeetings: () -> Void
     @State private var buttonSlotHeight: CGFloat = 40
+    @State private var buttonMounted = false
+    @State private var buttonVisualVisible = false
+    @State private var buttonMountToken = 0
 
     private var showsButton: Bool { !isSidebarVisible }
 
@@ -855,33 +840,72 @@ struct LibraryEmptySelectionView: View {
                     .foregroundStyle(CassiniTheme.ink2)
                     .fixedSize()
                     .accessibilityIdentifier("meeting-empty-selection")
-                Button(action: onShowMeetings) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sidebar.left")
-                            .accessibilityHidden(true)
-                        Text(UXText.mac("meeting.showMeetings"))
+                Group {
+                    if buttonMounted {
+                        Button(action: onShowMeetings) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "sidebar.left")
+                                    .accessibilityHidden(true)
+                                Text(UXText.mac("meeting.showMeetings"))
+                            }
+                        }
+                        .buttonStyle(ShowMeetingsButtonStyle())
+                        .fixedSize()
+                        .disabled(!showsButton)
+                        .help("\(UXText.mac("meeting.showMeetings")) (⌃⌘S)")
+                        .accessibilityHidden(!showsButton)
+                        .accessibilityIdentifier(showsButton ? "meeting-show-meetings" : "")
+                        .padding(.top, 12)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
+                            if measured > 0, abs(buttonSlotHeight - measured) > 0.5 {
+                                buttonSlotHeight = measured
+                            }
+                        }
+                        .opacity(buttonVisualVisible ? 1 : 0)
+                        .allowsHitTesting(showsButton)
                     }
                 }
-                .buttonStyle(ShowMeetingsButtonStyle())
-                .fixedSize()
-                .disabled(!showsButton)
-                .help("\(UXText.mac("meeting.showMeetings")) (⌃⌘S)")
-                .accessibilityIdentifier("meeting-show-meetings")
-                .accessibilityHidden(!showsButton)
-                .padding(.top, 12)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
-                    if measured > 0, abs(buttonSlotHeight - measured) > 0.5 {
-                        buttonSlotHeight = measured
-                    }
-                }
-                .frame(height: showsButton ? buttonSlotHeight : 0, alignment: .top)
-                .opacity(showsButton ? 1 : 0)
-                .allowsHitTesting(showsButton)
+                .frame(height: buttonVisualVisible ? buttonSlotHeight : 0, alignment: .top)
+                .clipped()
             }
-            .animation(animation, value: showsButton)
+            .animation(animation, value: buttonVisualVisible)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(CassiniTheme.paneGround)
+        .onChange(of: showsButton, initial: true) { oldValue, visible in
+            buttonMountToken &+= 1
+            let token = buttonMountToken
+            if visible {
+                if !buttonMounted {
+                    buttonVisualVisible = false
+                    buttonMounted = true
+                    if oldValue != visible {
+                        Task { @MainActor in
+                            await Task.yield()
+                            guard buttonMountToken == token, showsButton else { return }
+                            withAnimation(animation) {
+                                buttonVisualVisible = true
+                            }
+                        }
+                    } else {
+                        buttonVisualVisible = true
+                    }
+                } else {
+                    withAnimation(animation) {
+                        buttonVisualVisible = true
+                    }
+                }
+            } else {
+                withAnimation(animation) {
+                    buttonVisualVisible = false
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(480))
+                    guard buttonMountToken == token, !showsButton else { return }
+                    buttonMounted = false
+                }
+            }
+        }
     }
 }
