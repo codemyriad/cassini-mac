@@ -1641,7 +1641,8 @@ private struct ToolbarRecordGlassPillButtonStyle: ButtonStyle {
             .foregroundStyle(foreground)
             .fixedSize()
             .padding(.horizontal, 17)
-            .frame(minWidth: 94, height: 36)
+            .frame(minWidth: 94)
+            .frame(height: 36)
             .background {
                 if activeEnabled {
                     Capsule().fill(fill)
