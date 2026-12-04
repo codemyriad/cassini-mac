@@ -694,6 +694,27 @@
           "text": "Ocultar barra lateral"
         }
       }
+    },
+    {
+      "id": "mac.search.searching",
+      "en": "Searching…",
+      "l10n": {
+        "it": {
+          "text": "Ricerca…"
+        },
+        "fr": {
+          "text": "Recherche…"
+        },
+        "es": {
+          "text": "Buscando…"
+        },
+        "pt-BR": {
+          "text": "Buscando…"
+        },
+        "pt-PT": {
+          "text": "A pesquisar…"
+        }
+      }
     }
   ]
 }

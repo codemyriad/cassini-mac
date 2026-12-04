@@ -227,10 +227,10 @@ private struct CassiniSidebarBackgroundModifier: ViewModifier {
             // NativeSidebarMaterial (.followsWindowActiveState) over it (D-1199 item 14).
             content
         } else {
-            content.background(NativeSidebarMaterial())
+            content.background(LegacyTintedSidebarBackground())
         }
         #else
-        content.background(NativeSidebarMaterial())
+        content.background(LegacyTintedSidebarBackground())
         #endif
     }
 }

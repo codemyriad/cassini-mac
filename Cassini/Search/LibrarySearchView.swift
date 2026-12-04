@@ -109,8 +109,20 @@ struct LibrarySearchSidebarContent: View {
                         .accessibilityIdentifier("search-own")
                 }.padding(.horizontal,10).padding(.bottom,8)
             }.frame(height:36)
-            Text(model.count).font(.system(size:12,weight:.semibold)).foregroundStyle(CassiniTheme.ink2)
-                .padding(.horizontal,18).padding(.bottom,6).accessibilityIdentifier("search-count")
+            HStack(spacing: 6) {
+                if model.searching {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityIdentifier("search-searching")
+                }
+                Text(model.searching ? UXText.mac("search.searching") : model.count)
+                    .accessibilityIdentifier("search-count")
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(CassiniTheme.ink2)
+            .frame(minHeight: 16, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 6)
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
 
@@ -122,32 +134,31 @@ struct LibrarySearchSidebarContent: View {
             model.selectedID = hit.id
             onPickResult?()
         } label: {
-            MeetingCard(isSelected: selected) {
-                VStack(alignment:.leading,spacing:4) {
-                    HStack(spacing:10) {
-                        Text(meeting.title ?? UXText.text("library.untitled"))
-                            .font(.system(size:13,weight:.semibold))
-                            .foregroundStyle(CassiniTheme.ink)
-                            .lineLimit(1)
-                        Spacer(minLength:4)
-                        Text(format.searchDate(meeting.meetingTime))
-                            .font(.system(size:11.5))
-                            .foregroundStyle(CassiniTheme.ink2)
-                            .lineLimit(1)
-                    }
-                    (Text("“") + marked(excerpt.text,spans:excerpt.spans) + Text("”"))
-                        .font(.system(size:13))
+            VStack(alignment:.leading,spacing:4) {
+                HStack(spacing:10) {
+                    Text(meeting.title ?? UXText.text("library.untitled"))
+                        .font(.system(size:13,weight:.semibold))
                         .foregroundStyle(CassiniTheme.ink)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal:false,vertical:true)
-                    Text(UXText.text("search.result.meta",["name":name(hit.speaker,meeting:meeting),"position":compactTime]))
+                        .lineLimit(1)
+                    Spacer(minLength:4)
+                    Text(format.searchDate(meeting.meetingTime))
                         .font(.system(size:11.5))
-                        .monospacedDigit()
                         .foregroundStyle(CassiniTheme.ink2)
+                        .lineLimit(1)
                 }
+                (Text("“") + marked(excerpt.text,spans:excerpt.spans) + Text("”"))
+                    .font(.system(size:13))
+                    .foregroundStyle(CassiniTheme.ink)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal:false,vertical:true)
+                Text(UXText.text("search.result.meta",["name":name(hit.speaker,meeting:meeting),"position":compactTime]))
+                    .font(.system(size:11.5))
+                    .monospacedDigit()
+                    .foregroundStyle(CassiniTheme.ink2)
             }
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(model.searching).accessibilityIdentifier("search-hit-" + hit.id)
+        }.buttonStyle(SearchResultRowButtonStyle(isSelected: selected))
+            .disabled(model.searching)
+            .accessibilityIdentifier("search-hit-" + hit.id)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -250,6 +261,17 @@ struct LibrarySearchPreviewPane: View {
         return Text(AttributedString(value))
     }
 }
+private struct SearchResultRowButtonStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        MeetingCard(isSelected: isSelected, isPressed: configuration.isPressed) {
+            configuration.label
+        }
+        .contentShape(Rectangle())
+    }
+}
+
 private struct SearchChip: ViewModifier {
     let active: Bool
     func body(content: Content) -> some View {

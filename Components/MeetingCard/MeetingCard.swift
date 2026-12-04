@@ -7,15 +7,16 @@ import SwiftUI
 struct MeetingCard<Content: View>: View {
     let isSelected: Bool
     var isContextMenuTarget: Bool = false
+    var isPressed: Bool = false
     private let content: Content
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appearsActive) private var appearsActive
     @State private var isHovered = false
-    @State private var isPressed = false
 
-    init(isSelected: Bool, isContextMenuTarget: Bool = false, @ViewBuilder content: () -> Content) {
+    init(isSelected: Bool, isContextMenuTarget: Bool = false, isPressed: Bool = false, @ViewBuilder content: () -> Content) {
         self.isSelected = isSelected
         self.isContextMenuTarget = isContextMenuTarget
+        self.isPressed = isPressed
         self.content = content()
     }
 
@@ -64,15 +65,6 @@ struct MeetingCard<Content: View>: View {
             .contentShape(shape)
             .animation(.easeInOut(duration: 0.1), value: isHovered)
             .onHover { isHovered = $0 }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        if !isPressed { isPressed = true }
-                    }
-                    .onEnded { _ in
-                        if isPressed { isPressed = false }
-                    }
-            )
             .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

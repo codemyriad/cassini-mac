@@ -26,6 +26,20 @@ struct NativeSidebarMaterial: NSViewRepresentable {
     }
 }
 
+/// Tinted macOS 15 sidebar backdrop layering the panel colour (`#F6F6F7` light / `#181A1F` dark)
+/// over `NativeSidebarMaterial` at `CassiniTheme.legacySidebarTintOpacity` so cards stay on top
+/// with subtle wallpaper bleed without overwhelming legibility.
+struct LegacyTintedSidebarBackground: View {
+    var body: some View {
+        ZStack {
+            NativeSidebarMaterial()
+            CassiniTheme.legacySidebarTint
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Semantic colour roles for the macOS app, backed by `CassiniTokens` (`brand/tokens.json` `5e0c34e`).
 enum CassiniTheme {
     /// All decided roles from `brand/tokens.json` are wired in Phase 1 WP1: Foundations.
@@ -62,6 +76,22 @@ enum CassiniTheme {
     /// Mock/test reference values only (HARMONY 10.14: live Mac sidebars use `NativeSidebarMaterial`).
     static let sidebarReference = CassiniTokens.sidebar
     static let sidebarMacReference = CassiniTokens.sidebarMac
+    /// Tunable opacity for the macOS 15 sidebar tint over `NativeSidebarMaterial` (D-1199, Alex 4 Dec).
+    static let legacySidebarTintOpacity: Double = 0.60
+    private static let legacySidebarPanelLight: NSColor = {
+        let base = CassiniTokens.sidebarEntry.resolvedNSColor(dark: false)
+        let surface = CassiniTokens.surfaceEntry.resolvedNSColor(dark: false)
+        return base.blended(withFraction: 0.53, of: surface) ?? base
+    }()
+    private static let legacySidebarPanelDark: NSColor = {
+        let base = CassiniTokens.sidebarEntry.resolvedNSColor(dark: true)
+        let ground = CassiniTokens.groundEntry.resolvedNSColor(dark: true)
+        return base.blended(withFraction: 0.27, of: ground) ?? base
+    }()
+    static let legacySidebarTint = Color(nsColor: adaptiveNS(
+        light: legacySidebarPanelLight,
+        dark: legacySidebarPanelDark
+    )).opacity(legacySidebarTintOpacity)
 
     // Neutral pills & secondary buttons: `ink` at 10% over whatever is behind (L-46, L-54; HARMONY 10.15)
     static let neutralPillFill = CassiniTokens.ink.opacity(0.10)
@@ -124,6 +154,16 @@ enum CassiniTheme {
     // Record & spectrogram roles (L-07, L-20; HARMONY 10.2, 10.3)
     static let nsRecord: NSColor = CassiniTokens.ns.record
     static let record = CassiniTokens.record
+    static let recordHover: Color = {
+        let base = CassiniTokens.recordEntry.resolvedNSColor(dark: false).usingColorSpace(.sRGB) ?? CassiniTokens.ns.record
+        let white = CassiniTokens.onRecordEntry.resolvedNSColor(dark: false).usingColorSpace(.sRGB) ?? NSColor.white
+        return Color(nsColor: base.blended(withFraction: 0.10, of: white) ?? base)
+    }()
+    static let recordPressed: Color = {
+        let base = CassiniTokens.recordEntry.resolvedNSColor(dark: false).usingColorSpace(.sRGB) ?? CassiniTokens.ns.record
+        let black = NSColor.black.usingColorSpace(.sRGB) ?? NSColor.black
+        return Color(nsColor: base.blended(withFraction: 0.12, of: black) ?? base)
+    }()
     static let nsRecordInk: NSColor = CassiniTokens.ns.recordInk
     static let recordInk = CassiniTokens.recordInk
     static let recordTint = CassiniTokens.recordTint
@@ -172,6 +212,17 @@ enum CassiniTheme {
     static let inverseAccent = CassiniTokens.inverseAccent
     static let scrim = CassiniTokens.scrim
     static let shadow = CassiniTokens.shadow
+    /// Floating sidebar right-edge-only shadow (D-1199 item 11: rgba(20,22,28,.16) light, rgba(0,0,0,.55) dark).
+    static let floatingSidebarRightShadow: Color = {
+        let light = CassiniTokens.inkEntry.resolvedNSColor(dark: false)
+            .blended(withFraction: 0.38, of: CassiniTokens.groundEntry.resolvedNSColor(dark: true))
+            ?? CassiniTokens.shadowEntry.resolvedNSColor(dark: false)
+        let dark = CassiniTokens.shadowEntry.resolvedNSColor(dark: true)
+        return Color(nsColor: adaptiveNS(
+            light: light.withAlphaComponent(0.16),
+            dark: dark.withAlphaComponent(0.55)
+        ))
+    }()
     static let toastUsesInverse = true
 
     // Speaker & avatar roles (L-14, L-41; HARMONY 10.10–10.12)

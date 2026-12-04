@@ -566,6 +566,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         }
 
         for dark in [false, true] {
+            let scheme = dark ? "dark" : "light"
             for size in ["1120x720", "900x720", "560x720"] {
                 let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark, extra: ["-CassiniFixtureActivity", "none"])
                 defer { app.terminate() }
@@ -575,7 +576,18 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                     NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
                 ).firstMatch
                 XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
-                exerciseTransitions(window: window, toggle: toggle)
+                if size == "1120x720" {
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+                    _ = attachWindowScreenshot(window, name: "item10-11-docked-1120-\(scheme)")
+                }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+                toggle.click()
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.0))
+                if size == "900x720" {
+                    _ = attachWindowScreenshot(window, name: "item10-11-floating-900-\(scheme)")
+                }
+                toggle.click()
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
             }
 
             for size in ["1120x720", "900x720"] {
@@ -596,6 +608,116 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 XCTAssertTrue(toggle.waitForExistence(timeout: 10), recApp.debugDescription)
                 exerciseTransitions(window: recWin, toggle: toggle)
             }
+        }
+
+        // Visual proof (Alex, 4 Dec): Item 4 click opening a search result (docked + narrow).
+        do {
+            let searchApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            defer { searchApp.terminate() }
+            let searchWin = searchApp.windows["cassini-library-window"]
+            let field = sidebarSearchField(in: searchWin)
+            XCTAssertTrue(field.waitForExistence(timeout: 20), searchApp.debugDescription)
+            field.click()
+            field.typeText("budget")
+            let firstHit = searchWin.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "search-hit-")).firstMatch
+            XCTAssertTrue(firstHit.waitForExistence(timeout: 10), searchApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+            firstHit.click()
+            let openMeeting = searchWin.buttons["search-open-meeting"].firstMatch
+            XCTAssertTrue(openMeeting.waitForExistence(timeout: 5), searchApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+            _ = attachWindowScreenshot(searchWin, name: "item4-search-preview-light")
+            openMeeting.click()
+            XCTAssertTrue(searchWin.buttons["meeting-export"].firstMatch.waitForExistence(timeout: 5), searchApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+            _ = attachWindowScreenshot(searchWin, name: "item4-search-opened-light")
+        }
+
+        do {
+            let narrowSearchApp = try launchAcceptance("meeting", fixture: "main", size: "900x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            defer { narrowSearchApp.terminate() }
+            let narrowWin = narrowSearchApp.windows["cassini-library-window"]
+            XCTAssertTrue(narrowWin.waitForExistence(timeout: 20), narrowSearchApp.debugDescription)
+            openFloatingSidebar(in: narrowSearchApp, window: narrowWin)
+            let field = sidebarSearchField(in: narrowWin)
+            XCTAssertTrue(field.waitForExistence(timeout: 10), narrowSearchApp.debugDescription)
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+            narrowSearchApp.typeText("budget")
+            let firstHit = narrowWin.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "search-hit-")).firstMatch
+            XCTAssertTrue(firstHit.waitForExistence(timeout: 10), narrowSearchApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+            firstHit.click()
+            XCTAssertTrue(narrowWin.buttons["search-open-meeting"].firstMatch.waitForExistence(timeout: 5), narrowSearchApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+            _ = attachWindowScreenshot(narrowWin, name: "item4-search-narrow-preview-light")
+        }
+
+        // Visual proof (Alex, 4 Dec): Item 6 Record pill rest, hover, and press states (light & dark).
+        for dark in [false, true] {
+            let scheme = dark ? "dark" : "light"
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+            defer { app.terminate() }
+            let win = app.windows["cassini-library-window"]
+            let recordBtn = win.buttons["toolbar-record"].firstMatch
+            XCTAssertTrue(recordBtn.waitForExistence(timeout: 20), app.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+            _ = attachWindowScreenshot(win, name: "item6-record-rest-\(scheme)")
+            recordBtn.hover()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            _ = attachWindowScreenshot(win, name: "item6-record-hover-\(scheme)")
+            let awayCoord = win.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: recordBtn.frame.maxX + 60 - win.frame.minX, dy: recordBtn.frame.midY - win.frame.minY)
+            )
+            recordBtn.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.7, thenDragTo: awayCoord)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        }
+
+        // Visual proof (Alex, 4 Dec): Item 9 empty-selection line + "Show Meetings" at 1120 (light & dark).
+        for dark in [false, true] {
+            let scheme = dark ? "dark" : "light"
+            let emptyApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+            defer { emptyApp.terminate() }
+            let emptyWin = emptyApp.windows["cassini-library-window"]
+            let firstMeeting = emptyWin.outlines.staticTexts.matching(
+                NSPredicate(format: "identifier BEGINSWITH %@", "meeting-")
+            ).firstMatch
+            XCTAssertTrue(firstMeeting.waitForExistence(timeout: 20), emptyApp.debugDescription)
+            firstMeeting.click()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+            XCUIElement.perform(withKeyModifiers: .command) {
+                firstMeeting.click()
+            }
+            let emptyText = emptyWin.staticTexts["meeting-empty-selection"].firstMatch
+            if !emptyText.waitForExistence(timeout: 2) {
+                let starred = emptyWin.descendants(matching: .any).matching(
+                    NSPredicate(format: "label == %@", "Starred")
+                ).firstMatch
+                if starred.exists { starred.click() }
+                if let row = emptyWin.outlines.staticTexts.matching(
+                    NSPredicate(format: "identifier BEGINSWITH %@", "meeting-")
+                ).allElementsBoundByIndex.first {
+                    row.rightClick()
+                    let unstar = emptyWin.menuItems["library-star"].firstMatch
+                    if unstar.waitForExistence(timeout: 3) { unstar.click() }
+                }
+            }
+            XCTAssertTrue(emptyText.waitForExistence(timeout: 5), emptyApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            _ = attachWindowScreenshot(emptyWin, name: "item9-empty-open-\(scheme)")
+            let toggle = emptyWin.toolbars.buttons.matching(
+                NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+            ).firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5), emptyApp.debugDescription)
+            toggle.click()
+            let showBtn = emptyWin.buttons["meeting-show-meetings"].firstMatch
+            XCTAssertTrue(showBtn.waitForExistence(timeout: 5), emptyApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.7))
+            XCTAssertEqual(emptyText.frame.midX, showBtn.frame.midX, accuracy: 2.0, "Empty line and Show Meetings button must share centre X (\(scheme))")
+            _ = attachWindowScreenshot(emptyWin, name: "item9-empty-closed-\(scheme)")
+            showBtn.click()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.7))
+            XCTAssertFalse(showBtn.exists, "Show Meetings button must disappear when sidebar opens (\(scheme))")
+            _ = attachWindowScreenshot(emptyWin, name: "item9-empty-reopened-\(scheme)")
         }
     }
 }

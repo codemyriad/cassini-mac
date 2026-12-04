@@ -383,53 +383,140 @@ struct MeetingWindowTitleView: View {
 }
 
 struct FloatingSidebarGlassModifier: ViewModifier {
-    let cornerRadius: CGFloat
-
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content
-                .clipShape(shape)
-                .glassEffect(.regular, in: shape)
+                .clipShape(Rectangle())
+                .glassEffect(.regular, in: Rectangle())
         } else {
             content
-                .background(NativeSidebarMaterial())
-                .clipShape(shape)
-                .overlay {
-                    shape.stroke(CassiniTheme.cardStroke, lineWidth: 1)
+                .background(LegacyTintedSidebarBackground())
+                .clipShape(Rectangle())
+                .overlay(alignment: .trailing) {
+                    Rectangle()
+                        .fill(CassiniTheme.cardStroke)
+                        .frame(width: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
         }
         #else
         content
-            .background(NativeSidebarMaterial())
-            .clipShape(shape)
-            .overlay {
-                shape.stroke(CassiniTheme.cardStroke, lineWidth: 1)
+            .background(LegacyTintedSidebarBackground())
+            .clipShape(Rectangle())
+            .overlay(alignment: .trailing) {
+                Rectangle()
+                    .fill(CassiniTheme.cardStroke)
+                    .frame(width: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         #endif
     }
 }
 
+/// Right-edge-only drop shadow for the full-height floating sidebar (D-1199 item 11:
+/// 8px 0 22px, rgba(0,0,0,.55) dark / rgba(20,22,28,.16) light) with no spill behind
+/// the translucent panel or onto the left, top, or bottom window edges.
+struct FloatingSidebarRightShadow: View {
+    private static let width: CGFloat = 36
+
+    var body: some View {
+        let base = CassiniTheme.floatingSidebarRightShadow
+        LinearGradient(
+            stops: [
+                .init(color: base.opacity(0.77), location: 0.0),
+                .init(color: base.opacity(0.64), location: 4.0 / Self.width),
+                .init(color: base.opacity(0.50), location: 8.0 / Self.width),
+                .init(color: base.opacity(0.36), location: 12.0 / Self.width),
+                .init(color: base.opacity(0.23), location: 16.0 / Self.width),
+                .init(color: base.opacity(0.10), location: 22.0 / Self.width),
+                .init(color: base.opacity(0.03), location: 28.0 / Self.width),
+                .init(color: .clear, location: 1.0),
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .frame(width: Self.width)
+        .frame(maxHeight: .infinity)
+        .offset(x: Self.width)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 struct SidebarBottomScrollEdgeModifier: ViewModifier {
     let hasContentBelow: Bool
+    var topScrollOffset: CGFloat = 0
 
-    private var bottomFadeMask: some View {
+    private var showsLegacyTopFade: Bool {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) { return false }
+        #endif
+        return true
+    }
+
+    private func fadeStops(
+        height: CGFloat,
+        topClearEnd: CGFloat,
+        footerTop: CGFloat,
+        topStrength: CGFloat,
+        hasTopFade: Bool,
+        hasBottomFade: Bool
+    ) -> [Gradient.Stop] {
+        var stops: [Gradient.Stop] = []
+        if hasTopFade {
+            let topFadeSpan: CGFloat = 26
+            let topFadeEnd = min(footerTop, topClearEnd + topFadeSpan)
+            let topAlpha: (CGFloat) -> CGFloat = { curve in
+                1 - topStrength * (1 - curve)
+            }
+            stops.append(.init(color: .black.opacity(topAlpha(0.00)), location: 0))
+            if topClearEnd > 0.5 {
+                stops.append(.init(color: .black.opacity(topAlpha(0.00)), location: min(1, topClearEnd / height)))
+            }
+            stops.append(.init(color: .black.opacity(topAlpha(0.32)), location: min(1, (topClearEnd + topFadeSpan * 0.25) / height)))
+            stops.append(.init(color: .black.opacity(topAlpha(0.76)), location: min(1, (topClearEnd + topFadeSpan * 0.60) / height)))
+            stops.append(.init(color: .black, location: min(1, topFadeEnd / height)))
+        } else {
+            stops.append(.init(color: .black, location: 0))
+        }
+        if hasBottomFade {
+            let fadeStart = max(hasTopFade ? min(footerTop, topClearEnd + 26) : 0, footerTop - 52)
+            let fadeMid = max(fadeStart, footerTop - 24)
+            stops.append(.init(color: .black, location: min(1, fadeStart / height)))
+            stops.append(.init(color: .black.opacity(0.28), location: min(1, fadeMid / height)))
+            stops.append(.init(color: .clear, location: min(1, footerTop / height)))
+            stops.append(.init(color: .clear, location: 1))
+        } else {
+            stops.append(.init(color: .black, location: 1))
+        }
+        return stops
+    }
+
+    private var edgeFadeMask: some View {
         GeometryReader { proxy in
             let height = max(1, proxy.size.height)
             let footerInset = max(36, proxy.safeAreaInsets.bottom)
             let footerTop = max(0, height - footerInset)
-            if hasContentBelow && footerTop > 24 {
-                let fadeStart = max(0, footerTop - 52)
-                let fadeMid = max(fadeStart, footerTop - 24)
+            let topClearEnd = max(0, proxy.safeAreaInsets.top)
+            let topStrength: CGFloat = showsLegacyTopFade && topScrollOffset > 1
+                ? min(1, max(0, (topScrollOffset - 1) / 18.0))
+                : 0
+            let hasTopFade = topStrength > 0.001 && footerTop > topClearEnd + 26
+            let hasBottomFade = hasContentBelow && footerTop > (hasTopFade ? topClearEnd + 50 : 24)
+
+            if hasTopFade || hasBottomFade {
                 LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: fadeStart / height),
-                        .init(color: .black.opacity(0.28), location: fadeMid / height),
-                        .init(color: .clear, location: footerTop / height),
-                        .init(color: .clear, location: 1),
-                    ],
+                    stops: fadeStops(
+                        height: height,
+                        topClearEnd: topClearEnd,
+                        footerTop: footerTop,
+                        topStrength: topStrength,
+                        hasTopFade: hasTopFade,
+                        hasBottomFade: hasBottomFade
+                    ),
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -446,14 +533,14 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
             content
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .scrollEdgeEffectStyle(.soft, for: .bottom)
-                .mask { bottomFadeMask }
+                .mask { edgeFadeMask }
         } else {
             content
-                .mask { bottomFadeMask }
+                .mask { edgeFadeMask }
         }
         #else
         content
-            .mask { bottomFadeMask }
+            .mask { edgeFadeMask }
         #endif
     }
 }
@@ -517,25 +604,11 @@ struct SidebarDropFooterModifier<Footer: View>: ViewModifier {
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) {
                 footer()
-                    .background(
-                        LinearGradient(
-                            colors: [CassiniTheme.sidebarMacReference.opacity(0), CassiniTheme.sidebarMacReference],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
             }
         }
         #else
         content.safeAreaInset(edge: .bottom, spacing: 0) {
             footer()
-                .background(
-                    LinearGradient(
-                        colors: [CassiniTheme.sidebarMacReference.opacity(0), CassiniTheme.sidebarMacReference],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
         }
         #endif
     }
@@ -569,5 +642,79 @@ struct ConditionalNativeSidebarSearch: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+private struct ShowMeetingsButtonStyle: ButtonStyle {
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fillAlpha = configuration.isPressed ? 0.14 : (isHovered ? 0.10 : 0.06)
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(CassiniTheme.ink)
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(CassiniTheme.ink.opacity(fillAlpha), in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(CassiniTheme.cardStroke, lineWidth: 1)
+            }
+            .contentShape(Capsule())
+            .onHover { isHovered = $0 }
+    }
+}
+
+/// Centered "No meeting selected" + optional "Show Meetings" group (D-1199 item 35 / Item 9).
+/// Keeps the button in the same centered VStack with an animated vertical slot so the line and
+/// button never drift horizontally or linger in a detached transition across sidebar toggles.
+struct LibraryEmptySelectionView: View {
+    let isSidebarVisible: Bool
+    let hasFailure: Bool
+    let animation: Animation
+    let onShowMeetings: () -> Void
+    @State private var buttonSlotHeight: CGFloat = 40
+
+    private var showsButton: Bool { !isSidebarVisible }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if hasFailure {
+                CaptureFailureBanner()
+                    .padding(.horizontal, 44)
+                    .padding(.top, 12)
+            }
+            VStack(spacing: 0) {
+                Text(UXText.text("meeting.emptySelection"))
+                    .foregroundStyle(CassiniTheme.ink2)
+                    .fixedSize()
+                    .accessibilityIdentifier("meeting-empty-selection")
+                Button(action: onShowMeetings) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sidebar.left")
+                            .accessibilityHidden(true)
+                        Text(UXText.mac("meeting.showMeetings"))
+                    }
+                }
+                .buttonStyle(ShowMeetingsButtonStyle())
+                .fixedSize()
+                .disabled(!showsButton)
+                .help("\(UXText.mac("meeting.showMeetings")) (⌃⌘S)")
+                .accessibilityIdentifier("meeting-show-meetings")
+                .accessibilityHidden(!showsButton)
+                .padding(.top, 12)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
+                    if measured > 0, abs(buttonSlotHeight - measured) > 0.5 {
+                        buttonSlotHeight = measured
+                    }
+                }
+                .frame(height: showsButton ? buttonSlotHeight : 0, alignment: .top)
+                .opacity(showsButton ? 1 : 0)
+                .allowsHitTesting(showsButton)
+            }
+            .animation(animation, value: showsButton)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(CassiniTheme.paneGround)
     }
 }

@@ -34,7 +34,8 @@ struct LibraryView: View {
     @State private var floatingSidebarOpen = false
     @State private var floatingSidebarMounted = false
     @State private var contextMenuMeetingKey: String?
-    @State private var sidebarHasContentBelow = false
+    @State private var dockedSidebarScrollState = LibrarySidebarScrollState()
+    @State private var floatingSidebarScrollState = LibrarySidebarScrollState()
     @State private var sidebarSearchPresented = false
     @State private var sidebarWidth: CGFloat = 390
     private var isNarrowWindow: Bool { toolbarWidth < Self.narrowSidebarThreshold }
@@ -185,7 +186,8 @@ struct LibraryView: View {
                     if endedControl is NSSearchField,
                        search.visible,
                        search.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                       !search.hasActiveFilters {
+                       !search.hasActiveFilters,
+                       !search.openedWithEmptyQuery {
                         search.close()
                     }
                 }
@@ -226,7 +228,7 @@ struct LibraryView: View {
                     .frame(width: clipWidth, alignment: .leading)
                     .frame(maxHeight: .infinity)
                     .clipped()
-                    .ignoresSafeArea(edges: .top)
+                    .ignoresSafeArea(edges: .vertical)
                     .zIndex(1)
                     .allowsHitTesting(floatingSidebarOpen)
                     .accessibilityHidden(!floatingSidebarOpen)
@@ -572,13 +574,14 @@ struct LibraryView: View {
         let overlayWidth = floatingOverlayWidth
         return VStack(spacing: 0) {
             sidebarColumn(isFloating: true)
-                .padding(.top, 44)
+                .padding(.top, 52)
         }
         .frame(width: overlayWidth)
         .frame(maxHeight: .infinity)
-        .modifier(FloatingSidebarGlassModifier(cornerRadius: 16))
-        .shadow(color: CassiniTheme.shadow, radius: 18, x: 0, y: 6)
-        .padding(8)
+        .modifier(FloatingSidebarGlassModifier())
+        .background(alignment: .trailing) {
+            FloatingSidebarRightShadow()
+        }
         .onExitCommand {
             setFloatingSidebarOpen(false)
         }
@@ -674,13 +677,8 @@ struct LibraryView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(enabled ? CassiniTheme.onRecord : CassiniTheme.ink3)
                 }
-                .fixedSize()
-                .padding(.horizontal, 12)
-                .frame(height: standardToolbarPillHeight)
-                .background(enabled ? CassiniTheme.record : CassiniTheme.neutralPillFill, in: Capsule())
-                .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LegacyRecordPillButtonStyle(height: standardToolbarPillHeight))
             .disabled(!enabled)
             .help(title)
             .accessibilityLabel(title)
@@ -899,9 +897,9 @@ struct LibraryView: View {
                 transcribedOnAnotherDevice: detail.meeting.transcribedOnAnotherDevice
             )
             let titleMaxWidth: CGFloat = toolbarWidth < 660 ? 110 : toolbarWidth < 960 ? 180 : 320
-            // Item 25: 44 pt from sidebar edge when docked (32 pt + ~12 pt detail toolbar margin),
-            // 12 pt after Record when closed (4 pt + ~8 pt toolbar spacing). Animated with sidebar slide.
-            let leadingInset: CGFloat = columnVisibility == .detailOnly ? 4 : 32
+            // Item 25: 12 pt from sidebar edge when docked (0 pt + ~12 pt detail toolbar margin)
+            // and 12 pt after Record when closed (4 pt + ~8 pt toolbar spacing).
+            let leadingInset: CGFloat = columnVisibility == .detailOnly ? 4 : 0
             // Item 24 (approved fallback) & Item 25: scroll-driven opacity + 6 pt rise.
             // Item isn't mounted when hidden (progress == 0 or floating sidebar open) so it takes no toolbar width.
             let progress = detail.compactHeaderProgress
@@ -1099,7 +1097,7 @@ struct LibraryView: View {
                         }
                     )
                 } else {
-                    libraryListSidebarColumn
+                    libraryListSidebarColumn(isFloating: isFloating)
                 }
             }
             .modifier(SidebarTopControlsModifier {
@@ -1129,11 +1127,12 @@ struct LibraryView: View {
             .selectionDisabled(true)
     }
 
-    private var libraryListSidebarColumn: some View {
+    private func libraryListSidebarColumn(isFloating: Bool) -> some View {
         let todayTitle = UXText.text("format.today")
         let firstGroupIsToday = store.groups.first?.title == todayTitle
         let hasLeadingImportSection = store.preferences.filter == .all && !importer.transientItems.isEmpty && !firstGroupIsToday
         let showsStarredEmpty = store.preferences.filter == .starred && store.visibleMeetings.isEmpty
+        let scrollState = isFloating ? floatingSidebarScrollState : dockedSidebarScrollState
         return ScrollViewReader { proxy in
             ZStack {
                 List(selection: Binding(get: { store.selectedKeys }, set: {
@@ -1223,14 +1222,24 @@ struct LibraryView: View {
                 .listStyle(.plain)
                 .contentMargins(.horizontal, 0, for: .scrollContent)
                 .scrollContentBackground(.hidden)
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.contentSize.height - geometry.visibleRect.maxY > 1
-                } action: { _, hasBelow in
-                    if sidebarHasContentBelow != hasBelow {
-                        sidebarHasContentBelow = hasBelow
+                .onScrollGeometryChange(for: LibrarySidebarScrollState.self) { geometry in
+                    let rawTop = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+                    let quantizedTop: CGFloat = rawTop <= 1 ? 0 : min(20, (rawTop * 2).rounded() / 2)
+                    return LibrarySidebarScrollState(
+                        hasContentBelow: geometry.contentSize.height - geometry.visibleRect.maxY > 1,
+                        topScrollOffset: quantizedTop
+                    )
+                } action: { _, next in
+                    if isFloating {
+                        if floatingSidebarScrollState != next { floatingSidebarScrollState = next }
+                    } else {
+                        if dockedSidebarScrollState != next { dockedSidebarScrollState = next }
                     }
                 }
-                .modifier(SidebarBottomScrollEdgeModifier(hasContentBelow: sidebarHasContentBelow))
+                .modifier(SidebarBottomScrollEdgeModifier(
+                    hasContentBelow: scrollState.hasContentBelow,
+                    topScrollOffset: scrollState.topScrollOffset
+                ))
                 .accessibilityLabel(UXText.text("library.listPane.a11y"))
                 .modifier(SidebarDropFooterModifier {
                     LibraryDropHintFooter(entered: dropState.showsWindowOutline)
@@ -1300,33 +1309,12 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(CassiniTheme.paneGround)
         } else {
-            VStack(spacing: 0) {
-                if CaptureCollection.shared.hasFailure {
-                    CaptureFailureBanner()
-                        .padding(.horizontal, 44)
-                        .padding(.top, 12)
-                }
-                VStack(spacing: 12) {
-                    Text(UXText.text("meeting.emptySelection"))
-                        .foregroundStyle(CassiniTheme.ink2)
-                        .accessibilityIdentifier("meeting-empty-selection")
-                    if !isSidebarVisible {
-                        Button {
-                            toggleSidebar()
-                        } label: {
-                            Label(UXText.mac("meeting.showMeetings"), systemImage: "sidebar.left")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
-                        .clipShape(Capsule())
-                        .help("\(UXText.mac("meeting.showMeetings")) (⌃⌘S)")
-                        .accessibilityIdentifier("meeting-show-meetings")
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(CassiniTheme.paneGround)
+            LibraryEmptySelectionView(
+                isSidebarVisible: isSidebarVisible,
+                hasFailure: CaptureCollection.shared.hasFailure,
+                animation: Self.sidebarSlideAnimation,
+                onShowMeetings: { toggleSidebar() }
+            )
         }
     }
     private func transientImportRow(_ item: LibraryImportCoordinator.TransientItem) -> some View {
@@ -1467,5 +1455,36 @@ private struct FloatingSidebarEscapeMonitor: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.removeMonitor()
+    }
+}
+
+private struct LibrarySidebarScrollState: Equatable {
+    var hasContentBelow = false
+    var topScrollOffset: CGFloat = 0
+}
+
+private struct LegacyRecordPillButtonStyle: ButtonStyle {
+    let height: CGFloat
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fill: Color = if !isEnabled {
+            CassiniTheme.neutralPillFill
+        } else if configuration.isPressed {
+            CassiniTheme.recordPressed
+        } else if isHovered {
+            CassiniTheme.recordHover
+        } else {
+            CassiniTheme.record
+        }
+        configuration.label
+            .fixedSize()
+            .padding(.horizontal, 12)
+            .frame(height: height)
+            .background(fill, in: Capsule())
+            .contentShape(Capsule())
+            .animation(.easeInOut(duration: 0.1), value: isHovered)
+            .onHover { isHovered = $0 }
     }
 }

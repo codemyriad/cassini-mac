@@ -516,6 +516,21 @@ jobs:
           ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
           CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CASSINI_APP_HARDENED_RUNTIME=NO \
           2>&1 | tee build/b19-macos27-build.log
+    - name: Package Xcode 27 Cassini.app bundle for review
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p build/app-xcode27
+        APP_PATH="$RUNNER_TEMP/cassini-b19-macos27-derived-data/Build/Products/Debug/Cassini.app"
+        test -d "$APP_PATH"
+        ditto -c -k --keepParent "$APP_PATH" build/app-xcode27/Cassini-macos27-xcode27.zip
+    - uses: actions/upload-artifact@v7
+      continue-on-error: true
+      with:
+        retention-days: 14
+        name: cassini-app-xcode27-macos${{ steps.host_env.outputs.os_version || '27' }}
+        path: build/app-xcode27/Cassini-macos27-xcode27.zip
+        compression-level: 0
     - name: Beta 19 acceptance UI tests (macOS 27)
       id: acceptance_tests
       # Run without the compiler heavy lock: cm-mac-gui already serializes GUI runs,
