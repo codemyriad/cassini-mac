@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import QuartzCore
 import SwiftUI
 import CassiniLibrary
 
@@ -33,7 +34,7 @@ struct LibraryView: View {
     @State private var autoCollapsedSidebar = false
     @State private var floatingSidebarOpen = false
     @State private var floatingSidebarMounted = false
-    @State private var floatingSidebarSlidOut = false
+    @State private var floatingSidebarSlidIn = false
     @State private var contextMenuMeetingKey: String?
     @State private var sidebarHasContentBelow = false
     @State private var sidebarSearchPresented = false
@@ -223,7 +224,15 @@ struct LibraryView: View {
                     let clipWidth = min(max(1, toolbarWidth - 1), panelWidth + 44)
                     ZStack(alignment: .leading) {
                         floatingSidebarPanel
-                            .offset(x: floatingSidebarSlidOut ? -(panelWidth + 32) : 0)
+                            .offset(x: floatingSidebarSlidIn ? 0 : -(panelWidth + 32))
+
+                        FloatingSidebarSlideReadyProbe(
+                            shouldTrigger: floatingSidebarOpen && !floatingSidebarSlidIn,
+                            onReady: startFloatingSidebarSlideIn
+                        )
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                     }
                     .frame(width: clipWidth, alignment: .leading)
                     .frame(maxHeight: .infinity)
@@ -232,7 +241,6 @@ struct LibraryView: View {
                     .zIndex(1)
                     .allowsHitTesting(floatingSidebarOpen)
                     .accessibilityHidden(!floatingSidebarOpen)
-                    .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -521,7 +529,7 @@ struct LibraryView: View {
             if floatingSidebarOpen || floatingSidebarMounted {
                 floatingSidebarOpen = false
                 floatingSidebarMounted = false
-                floatingSidebarSlidOut = false
+                floatingSidebarSlidIn = false
                 userHidSidebar = false
                 autoCollapsedSidebar = false
                 toolbarInSidebar = true
@@ -540,29 +548,37 @@ struct LibraryView: View {
             guard isNarrowWindow else { return }
             floatingSidebarOpen = true
             if !floatingSidebarMounted {
-                floatingSidebarSlidOut = false
-                withAnimation(Self.sidebarSlideAnimation) {
+                var mount = Transaction()
+                mount.disablesAnimations = true
+                withTransaction(mount) {
+                    floatingSidebarSlidIn = false
                     floatingSidebarMounted = true
                 }
             } else {
                 withAnimation(Self.sidebarSlideAnimation) {
-                    floatingSidebarSlidOut = false
+                    floatingSidebarSlidIn = true
                 }
             }
         } else {
             floatingSidebarOpen = false
             guard floatingSidebarMounted else {
-                floatingSidebarSlidOut = false
+                floatingSidebarSlidIn = false
                 return
             }
             withAnimation(Self.sidebarSlideAnimation) {
-                floatingSidebarSlidOut = true
+                floatingSidebarSlidIn = false
             } completion: {
                 if !floatingSidebarOpen {
                     floatingSidebarMounted = false
-                    floatingSidebarSlidOut = false
                 }
             }
+        }
+    }
+
+    private func startFloatingSidebarSlideIn() {
+        guard isNarrowWindow, floatingSidebarMounted, floatingSidebarOpen, !floatingSidebarSlidIn else { return }
+        withAnimation(Self.sidebarSlideAnimation) {
+            floatingSidebarSlidIn = true
         }
     }
 
@@ -1485,5 +1501,148 @@ private struct FloatingSidebarEscapeMonitor: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.removeMonitor()
+    }
+}
+
+/// Waits until the off-screen floating sidebar panel has existed on a committed display
+/// frame before triggering the horizontal slide-in animation.
+private struct FloatingSidebarSlideReadyProbe: NSViewRepresentable {
+    let shouldTrigger: Bool
+    let onReady: @MainActor () -> Void
+
+    final class PassiveProbeView: NSView {
+        var onWindowAttach: (() -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil {
+                onWindowAttach?()
+            }
+        }
+    }
+
+    private final class LinkTarget: NSObject {
+        weak var coordinator: Coordinator?
+
+        @objc func step(_ sender: CADisplayLink) {
+            MainActor.assumeIsolated {
+                coordinator?.handleDisplayTick()
+            }
+        }
+    }
+
+    final class Coordinator {
+        var shouldTrigger = false
+        var onReady: (@MainActor () -> Void)?
+        private var link: CADisplayLink?
+        private var linkTarget: LinkTarget?
+        private var ticksRemaining = 0
+        private var armed = false
+
+        @MainActor
+        func sync(view: PassiveProbeView, shouldTrigger: Bool, onReady: @escaping @MainActor () -> Void) {
+            self.shouldTrigger = shouldTrigger
+            self.onReady = onReady
+            guard shouldTrigger else {
+                disarm()
+                return
+            }
+            syncIfAttached(view: view)
+        }
+
+        @MainActor
+        func syncIfAttached(view: PassiveProbeView) {
+            guard shouldTrigger, !armed, let window = view.window else { return }
+            arm(screen: window.screen ?? NSScreen.main ?? NSScreen.screens.first)
+        }
+
+        @MainActor
+        private func arm(screen: NSScreen?) {
+            guard !armed else { return }
+            armed = true
+            guard let screen else {
+                ticksRemaining = 0
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.armed else { return }
+                        self.armed = false
+                        self.onReady?()
+                    }
+                }
+                return
+            }
+            ticksRemaining = 2
+            let target = LinkTarget()
+            target.coordinator = self
+            linkTarget = target
+            let dl = screen.displayLink(target: target, selector: #selector(LinkTarget.step(_:)))
+            dl.add(to: .main, forMode: .common)
+            link = dl
+        }
+
+        @MainActor
+        func handleDisplayTick() {
+            guard armed else {
+                invalidateLink()
+                return
+            }
+            ticksRemaining -= 1
+            if ticksRemaining <= 0 {
+                armed = false
+                invalidateLink()
+                onReady?()
+            }
+        }
+
+        @MainActor
+        func disarm() {
+            armed = false
+            ticksRemaining = 0
+            invalidateLink()
+        }
+
+        private func invalidateLink() {
+            link?.invalidate()
+            link = nil
+            linkTarget = nil
+        }
+
+        deinit {
+            link?.invalidate()
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> PassiveProbeView {
+        let view = PassiveProbeView(frame: .zero)
+        let coord = context.coordinator
+        coord.shouldTrigger = shouldTrigger
+        coord.onReady = onReady
+        view.onWindowAttach = { [weak view, weak coord] in
+            guard let view, let coord else { return }
+            coord.syncIfAttached(view: view)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: PassiveProbeView, context: Context) {
+        let coord = context.coordinator
+        viewUpdateAttachHook(nsView, coordinator: coord)
+        coord.sync(view: nsView, shouldTrigger: shouldTrigger, onReady: onReady)
+    }
+
+    private func viewUpdateAttachHook(_ nsView: PassiveProbeView, coordinator: Coordinator) {
+        nsView.onWindowAttach = { [weak nsView, weak coordinator] in
+            guard let nsView, let coordinator else { return }
+            coordinator.syncIfAttached(view: nsView)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: PassiveProbeView, coordinator: Coordinator) {
+        nsView.onWindowAttach = nil
+        coordinator.disarm()
     }
 }
