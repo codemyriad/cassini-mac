@@ -383,36 +383,174 @@ struct MeetingWindowTitleView: View {
 }
 
 struct FloatingSidebarGlassModifier: ViewModifier {
+    var isPresented: Bool = true
+    var fadeDuration: TimeInterval = 0
+
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content
                 .clipShape(Rectangle())
                 .glassEffect(.regular, in: Rectangle())
+                .opacity(isPresented ? 1 : 0)
+                .animation(.easeInOut(duration: fadeDuration), value: isPresented)
         } else {
             content
-                .background(LegacyTintedSidebarBackground())
+                .background(LegacyTintedSidebarBackground(isVisible: isPresented, fadeDuration: fadeDuration))
                 .clipShape(Rectangle())
                 .overlay(alignment: .trailing) {
                     Rectangle()
                         .fill(CassiniTheme.cardStroke)
                         .frame(width: 1)
+                        .opacity(isPresented ? 1 : 0)
+                        .animation(.easeInOut(duration: fadeDuration), value: isPresented)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
         }
         #else
         content
-            .background(LegacyTintedSidebarBackground())
+            .background(LegacyTintedSidebarBackground(isVisible: isPresented, fadeDuration: fadeDuration))
             .clipShape(Rectangle())
             .overlay(alignment: .trailing) {
                 Rectangle()
                     .fill(CassiniTheme.cardStroke)
                     .frame(width: 1)
+                    .opacity(isPresented ? 1 : 0)
+                    .animation(.easeInOut(duration: fadeDuration), value: isPresented)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
         #endif
+    }
+}
+
+/// Ensures AppKit's docked-sidebar titlebar `NSVisualEffectView` (top 52 pt on macOS 15) keeps
+/// `state = .active` and our 60% `LegacyTintedSidebarBackground` tint in active, inactive,
+/// scrolled, search, open, and reopened states so no 52 pt lighter strip or edge ever appears.
+@MainActor final class LegacyDockedSidebarTitlebarChrome {
+    private static var associatedKey: UInt8 = 0
+    private weak var window: NSWindow?
+    private var observers: [NSObjectProtocol] = []
+
+    private final class TintOverlayView: NSView {
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            autoresizingMask = [.width, .height]
+            updateTintColor()
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            updateTintColor()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateTintColor()
+        }
+
+        override func layout() {
+            super.layout()
+            updateTintColor()
+        }
+
+        func updateTintColor() {
+            layer?.backgroundColor = CassiniTheme.nsLegacySidebarTint(for: effectiveAppearance).cgColor
+        }
+    }
+
+    private init(window: NSWindow) {
+        self.window = window
+        let nc = NotificationCenter.default
+        for name in [
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didResignKeyNotification,
+            NSWindow.didResizeNotification,
+            NSApplication.didBecomeActiveNotification,
+            NSApplication.didResignActiveNotification,
+        ] {
+            let targetObj: Any? = name.rawValue.hasPrefix("NSApplication") ? NSApp : window
+            observers.append(nc.addObserver(forName: name, object: targetObj, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.apply()
+                    await Task.yield()
+                    self?.apply()
+                }
+            })
+        }
+    }
+
+    deinit {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    static func update(window: NSWindow) {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) { return }
+        #endif
+        let controller: LegacyDockedSidebarTitlebarChrome
+        if let existing = objc_getAssociatedObject(window, &associatedKey) as? LegacyDockedSidebarTitlebarChrome {
+            controller = existing
+        } else {
+            let created = LegacyDockedSidebarTitlebarChrome(window: window)
+            objc_setAssociatedObject(window, &associatedKey, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            controller = created
+        }
+        controller.apply()
+        Task { @MainActor [weak controller] in
+            await Task.yield()
+            controller?.apply()
+        }
+    }
+
+    func apply() {
+        guard let window, let rootView = window.contentView?.superview else { return }
+        visit(view: rootView, windowSize: window.frame.size)
+    }
+
+    private func visit(view: NSView, windowSize: CGSize) {
+        if let vev = view as? NSVisualEffectView,
+           !(vev is LegacyTintedSidebarBackground.BackdropEffectView),
+           !(vev.superview is LegacyTintedSidebarBackground.TintedBackdropView) {
+            let rect = vev.convert(vev.bounds, to: nil)
+            if rect.minX <= 2,
+               rect.width >= 150,
+               rect.width < windowSize.width - 10,
+               rect.height > 20,
+               rect.maxY >= windowSize.height - 2 {
+                vev.material = .sidebar
+                vev.blendingMode = .behindWindow
+                vev.state = .active
+                let tint: TintOverlayView
+                if let existing = vev.subviews.compactMap({ $0 as? TintOverlayView }).first {
+                    tint = existing
+                } else {
+                    let created = TintOverlayView(frame: vev.bounds)
+                    if let nonBackdrop = vev.subviews.first(where: {
+                        !String(describing: type(of: $0)).contains("Backdrop")
+                    }) {
+                        vev.addSubview(created, positioned: .below, relativeTo: nonBackdrop)
+                    } else {
+                        vev.addSubview(created)
+                    }
+                    tint = created
+                }
+                tint.frame = vev.bounds
+                tint.updateTintColor()
+            }
+        }
+        for subview in view.subviews {
+            visit(view: subview, windowSize: windowSize)
+        }
     }
 }
 

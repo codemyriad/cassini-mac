@@ -2,6 +2,7 @@
 import AppKit
 import CassiniLibrary
 import CassiniSpectrogram
+import QuartzCore
 import SwiftUI
 
 /// Native macOS sidebar material (`HARMONY 10.14`, `L-42`: Mac keeps the native sidebar material;
@@ -28,15 +29,112 @@ struct NativeSidebarMaterial: NSViewRepresentable {
 
 /// Tinted macOS 15 sidebar backdrop layering the panel colour (`#F6F6F7` light / `#181A1F` dark)
 /// over `NativeSidebarMaterial` at `CassiniTheme.legacySidebarTintOpacity` so cards stay on top
-/// with subtle wallpaper bleed without overwhelming legibility.
-struct LegacyTintedSidebarBackground: View {
-    var body: some View {
-        ZStack {
-            NativeSidebarMaterial()
-            CassiniTheme.legacySidebarTint
+/// with subtle wallpaper bleed without overwhelming legibility. Animates both material and tint
+/// together on AppKit `NSAnimationContext` when `fadeDuration > 0` so no raw-material flash occurs.
+struct LegacyTintedSidebarBackground: NSViewRepresentable {
+    var isVisible: Bool = true
+    var fadeDuration: TimeInterval = 0
+
+    final class BackdropEffectView: NSVisualEffectView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+    }
+
+    final class TintedBackdropView: NSView {
+        private let visualEffect = BackdropEffectView()
+        private let tintView = NSView()
+        private var lastIsVisible: Bool?
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            canDrawSubviewsIntoLayer = false
+
+            visualEffect.material = .sidebar
+            visualEffect.blendingMode = .behindWindow
+            visualEffect.state = .active
+            visualEffect.autoresizingMask = [.width, .height]
+            visualEffect.frame = bounds
+            addSubview(visualEffect)
+
+            tintView.wantsLayer = true
+            tintView.autoresizingMask = [.width, .height]
+            tintView.frame = bounds
+            addSubview(tintView)
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            updateTintColor()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateTintColor()
+        }
+
+        override func layout() {
+            super.layout()
+            visualEffect.frame = bounds
+            tintView.frame = bounds
+        }
+
+        func updateTintColor() {
+            tintView.layer?.backgroundColor = CassiniTheme.nsLegacySidebarTint(for: effectiveAppearance).cgColor
+        }
+
+        func apply(isVisible: Bool, fadeDuration: TimeInterval) {
+            updateTintColor()
+            let target: CGFloat = isVisible ? 1.0 : 0.0
+            if lastIsVisible == nil {
+                lastIsVisible = isVisible
+                if fadeDuration > 0 && isVisible {
+                    visualEffect.alphaValue = 0.0
+                    tintView.alphaValue = 0.0
+                    Task { @MainActor [weak self] in
+                        await Task.yield()
+                        guard let self, self.lastIsVisible == true else { return }
+                        self.animateBackdrop(to: 1.0, duration: fadeDuration)
+                    }
+                } else {
+                    visualEffect.alphaValue = target
+                    tintView.alphaValue = target
+                }
+                return
+            }
+            guard lastIsVisible != isVisible else { return }
+            lastIsVisible = isVisible
+            if fadeDuration > 0 {
+                animateBackdrop(to: target, duration: fadeDuration)
+            } else {
+                visualEffect.alphaValue = target
+                tintView.alphaValue = target
+            }
+        }
+
+        private func animateBackdrop(to target: CGFloat, duration: TimeInterval) {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = duration
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInOut)
+                visualEffect.animator().alphaValue = target
+                tintView.animator().alphaValue = target
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> TintedBackdropView {
+        let view = TintedBackdropView()
+        view.apply(isVisible: isVisible, fadeDuration: fadeDuration)
+        return view
+    }
+
+    func updateNSView(_ nsView: TintedBackdropView, context: Context) {
+        nsView.apply(isVisible: isVisible, fadeDuration: fadeDuration)
     }
 }
 
@@ -92,6 +190,11 @@ enum CassiniTheme {
         light: legacySidebarPanelLight,
         dark: legacySidebarPanelDark
     )).opacity(legacySidebarTintOpacity)
+    static func nsLegacySidebarTint(for appearance: NSAppearance) -> NSColor {
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let panel = dark ? legacySidebarPanelDark : legacySidebarPanelLight
+        return panel.withAlphaComponent(legacySidebarTintOpacity)
+    }
 
     // Neutral pills & secondary buttons: `ink` at 10% over whatever is behind (L-46, L-54; HARMONY 10.15)
     static let neutralPillFill = CassiniTokens.ink.opacity(0.10)

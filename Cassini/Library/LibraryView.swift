@@ -8,6 +8,11 @@ final class LibrarySidebarState {
     var isVisible: Bool = true
 }
 
+@MainActor
+private final class LibraryWindowRef {
+    weak var window: NSWindow?
+}
+
 struct LibraryView: View {
     @State private var search = LibrarySearchModel.shared
     @State private var trash = MeetingTrashCoordinator.shared
@@ -33,6 +38,9 @@ struct LibraryView: View {
     @State private var autoCollapsedSidebar = false
     @State private var floatingSidebarOpen = false
     @State private var floatingSidebarMounted = false
+    @State private var floatingSidebarVisualVisible = false
+    @State private var floatingSidebarCloseToken = 0
+    @State private var windowRef = LibraryWindowRef()
     @State private var contextMenuMeetingKey: String?
     @State private var dockedSidebarScrollState = LibrarySidebarScrollState()
     @State private var floatingSidebarScrollState = LibrarySidebarScrollState()
@@ -43,7 +51,8 @@ struct LibraryView: View {
     private var isSidebarVisible: Bool { isNarrowWindow ? floatingSidebarOpen : (columnVisibility != .detailOnly) }
     private var showsToolbarInSidebar: Bool { toolbarInSidebar || (!isNarrowWindow && columnVisibility != .detailOnly) }
     private var floatingOverlayWidth: CGFloat { min(390, max(280, toolbarWidth - 60)) }
-    private static let sidebarSlideAnimation: Animation = .easeInOut(duration: 0.45)
+    private static let sidebarFadeDuration: TimeInterval = 0.45
+    private static let sidebarSlideAnimation: Animation = .easeInOut(duration: sidebarFadeDuration)
     private var showsEmbeddedSidebarSearch: Bool { true }
     @State private var recordCoordinator = RecordCoordinator.shared
     @State private var recorder = RecordingController.shared
@@ -127,9 +136,30 @@ struct LibraryView: View {
                 }
             }
             LibrarySidebarState.shared.isVisible = isSidebarVisible
+            if let window = windowRef.window {
+                LegacyDockedSidebarTitlebarChrome.update(window: window)
+                Task { @MainActor [weak window] in
+                    for delayMs in [200, 450, 700] {
+                        try? await Task.sleep(for: .milliseconds(delayMs))
+                        if let window {
+                            LegacyDockedSidebarTitlebarChrome.update(window: window)
+                        }
+                    }
+                }
+            }
+        }
+        .onChange(of: sidebarWidth) { _, _ in
+            if let window = windowRef.window {
+                LegacyDockedSidebarTitlebarChrome.update(window: window)
+            }
         }
         .onChange(of: floatingSidebarOpen) { _, _ in
             LibrarySidebarState.shared.isVisible = isSidebarVisible
+        }
+        .onChange(of: appearsActive) { _, _ in
+            if let window = windowRef.window {
+                LegacyDockedSidebarTitlebarChrome.update(window: window)
+            }
         }
         .onChange(of: search.query) { _, query in
             if !query.isEmpty {
@@ -143,6 +173,9 @@ struct LibraryView: View {
         }
         .onChange(of: search.visible) { _, visible in
             if !visible { sidebarSearchPresented = false }
+            if let window = windowRef.window {
+                LegacyDockedSidebarTitlebarChrome.update(window: window)
+            }
         }
         .onChange(of: sidebarSearchPresented) { _, presented in
             if !presented && search.visible && search.query.isEmpty && !search.hasActiveFilters && !search.openedWithEmptyQuery {
@@ -170,6 +203,7 @@ struct LibraryView: View {
             .modifier(LegacyLibraryToolbarTransparencyModifier())
             .background(WindowAccessor { window in
                 guard let window else { return }
+                windowRef.window = window
                 window.setAccessibilityIdentifier("cassini-library-window")
                 window.backgroundColor = showsFirstRun ? NSColor(CassiniTheme.surface) : .windowBackgroundColor
                 ScrollEdgeChrome.configureUnifiedWindow(window)
@@ -181,6 +215,7 @@ struct LibraryView: View {
                 window.titlebarAppearsTransparent = true
                 #endif
                 window.titleVisibility = .hidden
+                LegacyDockedSidebarTitlebarChrome.update(window: window)
                 RecordingConfirmation.attach(to: window)
                 WindowClickAwayFocusController.attach(to: window) { endedControl in
                     if endedControl is NSSearchField,
@@ -232,7 +267,6 @@ struct LibraryView: View {
                     .zIndex(1)
                     .allowsHitTesting(floatingSidebarOpen)
                     .accessibilityHidden(!floatingSidebarOpen)
-                    .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -411,6 +445,7 @@ struct LibraryView: View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebarColumn(isFloating: false)
                 .cassiniSidebarBackground()
+                .accessibilityHidden(isNarrowWindow || columnVisibility == .detailOnly)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebarWidth = $0 }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("library-split")).maxX } action: { maxX in
                     if columnVisibility == .detailOnly && toolbarInSidebar && maxX <= 1 {
@@ -519,7 +554,9 @@ struct LibraryView: View {
             toolbarInSidebar = false
         } else if wasNarrow {
             if floatingSidebarOpen || floatingSidebarMounted {
+                floatingSidebarCloseToken &+= 1
                 floatingSidebarOpen = false
+                floatingSidebarVisualVisible = false
                 floatingSidebarMounted = false
                 userHidSidebar = false
                 autoCollapsedSidebar = false
@@ -535,16 +572,35 @@ struct LibraryView: View {
     }
 
     private func setFloatingSidebarOpen(_ open: Bool) {
+        floatingSidebarCloseToken &+= 1
+        let token = floatingSidebarCloseToken
         if open {
             guard isNarrowWindow else { return }
             floatingSidebarOpen = true
-            withAnimation(Self.sidebarSlideAnimation) {
+            if !floatingSidebarMounted {
+                floatingSidebarVisualVisible = false
                 floatingSidebarMounted = true
+                Task { @MainActor in
+                    await Task.yield()
+                    guard floatingSidebarCloseToken == token, floatingSidebarOpen else { return }
+                    withAnimation(Self.sidebarSlideAnimation) {
+                        floatingSidebarVisualVisible = true
+                    }
+                }
+            } else {
+                withAnimation(Self.sidebarSlideAnimation) {
+                    floatingSidebarVisualVisible = true
+                }
             }
         } else {
             floatingSidebarOpen = false
             guard floatingSidebarMounted else { return }
             withAnimation(Self.sidebarSlideAnimation) {
+                floatingSidebarVisualVisible = false
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(480))
+                guard floatingSidebarCloseToken == token, !floatingSidebarOpen else { return }
                 floatingSidebarMounted = false
             }
         }
@@ -578,9 +634,16 @@ struct LibraryView: View {
         }
         .frame(width: overlayWidth)
         .frame(maxHeight: .infinity)
-        .modifier(FloatingSidebarGlassModifier())
+        .opacity(floatingSidebarVisualVisible ? 1 : 0)
+        .animation(Self.sidebarSlideAnimation, value: floatingSidebarVisualVisible)
+        .modifier(FloatingSidebarGlassModifier(
+            isPresented: floatingSidebarVisualVisible,
+            fadeDuration: Self.sidebarFadeDuration
+        ))
         .background(alignment: .trailing) {
             FloatingSidebarRightShadow()
+                .opacity(floatingSidebarVisualVisible ? 1 : 0)
+                .animation(Self.sidebarSlideAnimation, value: floatingSidebarVisualVisible)
         }
         .onExitCommand {
             setFloatingSidebarOpen(false)
@@ -686,6 +749,20 @@ struct LibraryView: View {
         }
     }
 
+    private var legacyCombinedToolbarGroup: some View {
+        HStack(spacing: 4) {
+            sidebarImportButton
+            if showsLiveToolbarPill {
+                liveRecordingToolbarControl(height: standardToolbarPillHeight)
+            } else {
+                sidebarRecordToolbarButton
+            }
+        }
+        .padding(.trailing, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("")
+    }
+
     /// Option E (Alex, 3 Dec; D-1199 items 20–22): keep macOS's own sidebar button.
     /// While the sidebar is docked and open (and while it finishes sliding closed), Import and Record
     /// (or the live pill) sit in the sidebar's part of the toolbar right after the system button
@@ -693,12 +770,12 @@ struct LibraryView: View {
     @ToolbarContentBuilder
     private var sidebarToolbar: some ToolbarContent {
         if showsToolbarInSidebar {
-            ToolbarItem(placement: .primaryAction) {
-                sidebarImportButton
-            }
-            if showsLiveToolbarPill {
-                #if compiler(>=6.2)
-                if #available(macOS 26.0, *) {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .primaryAction) {
+                    sidebarImportButton
+                }
+                if showsLiveToolbarPill {
                     ToolbarItem(placement: .primaryAction) {
                         liveRecordingToolbarControl(height: standardToolbarPillHeight)
                             .padding(.leading, 3)
@@ -706,28 +783,22 @@ struct LibraryView: View {
                     .sharedBackgroundVisibility(.hidden)
                 } else {
                     ToolbarItem(placement: .primaryAction) {
-                        liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                        sidebarRecordToolbarButton
                     }
                 }
-                #else
-                ToolbarItem(placement: .primaryAction) {
-                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
-                }
-                #endif
-            } else {
-                ToolbarItem(placement: .primaryAction) {
-                    sidebarRecordToolbarButton
-                }
-            }
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
                 ToolbarSpacer(.flexible, placement: .primaryAction)
             } else {
+                ToolbarItem(placement: .primaryAction) {
+                    legacyCombinedToolbarGroup
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Spacer()
                 }
             }
             #else
+            ToolbarItem(placement: .primaryAction) {
+                legacyCombinedToolbarGroup
+            }
             ToolbarItem(placement: .primaryAction) {
                 Spacer()
             }
@@ -740,12 +811,12 @@ struct LibraryView: View {
     /// button in the main toolbar.
     @ToolbarContentBuilder
     private var leadingLibraryToolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            sidebarImportButton
-        }
-        if showsLiveToolbarPill {
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .navigation) {
+                sidebarImportButton
+            }
+            if showsLiveToolbarPill {
                 ToolbarItem(placement: .navigation) {
                     liveRecordingToolbarControl(height: standardToolbarPillHeight)
                         .padding(.leading, 3)
@@ -753,19 +824,19 @@ struct LibraryView: View {
                 .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItem(placement: .navigation) {
-                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                    sidebarRecordToolbarButton
                 }
             }
-            #else
-            ToolbarItem(placement: .navigation) {
-                liveRecordingToolbarControl(height: standardToolbarPillHeight)
-            }
-            #endif
         } else {
             ToolbarItem(placement: .navigation) {
-                sidebarRecordToolbarButton
+                legacyCombinedToolbarGroup
             }
         }
+        #else
+        ToolbarItem(placement: .navigation) {
+            legacyCombinedToolbarGroup
+        }
+        #endif
     }
 
     private func liveRecordingToolbarControl(height: CGFloat) -> some View {
@@ -897,9 +968,17 @@ struct LibraryView: View {
                 transcribedOnAnotherDevice: detail.meeting.transcribedOnAnotherDevice
             )
             let titleMaxWidth: CGFloat = toolbarWidth < 660 ? 110 : toolbarWidth < 960 ? 180 : 320
-            // Item 25: 12 pt from sidebar edge when docked (0 pt + ~12 pt detail toolbar margin)
-            // and 12 pt after Record when closed (4 pt + ~8 pt toolbar spacing).
-            let leadingInset: CGFloat = columnVisibility == .detailOnly ? 4 : 0
+            // Item 25 & Item 13: 12 pt from sidebar edge when docked (0 pt + ~12 pt detail toolbar margin)
+            // and 12 pt after Record when closed. On macOS <26 `legacyCombinedToolbarGroup` already adds
+            // 4 pt trailing padding so leadingInset stays 0 and never snaps after split view finishes.
+            let leadingInset: CGFloat = {
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *) {
+                    return showsToolbarInSidebar ? 0 : 4
+                }
+                #endif
+                return 0
+            }()
             // Item 24 (approved fallback) & Item 25: scroll-driven opacity + 6 pt rise.
             // Item isn't mounted when hidden (progress == 0 or floating sidebar open) so it takes no toolbar width.
             let progress = detail.compactHeaderProgress
@@ -911,7 +990,6 @@ struct LibraryView: View {
                 onCommit: { newTitle in rename.renameInline(detail.meeting, to: newTitle) }
             )
             .padding(.leading, leadingInset)
-            .animation(Self.sidebarSlideAnimation, value: columnVisibility)
             .opacity(progress)
             .offset(y: (1 - progress) * 6)
             .allowsHitTesting(progress > 0.01)
