@@ -140,6 +140,7 @@ struct LibraryView: View {
             if let window = windowRef.window {
                 removeModernSystemSidebarToggleIfNeeded(in: window)
                 LegacyDockedSidebarTitlebarChrome.update(window: window)
+                MeetingTitlebarOverlayController.controller(for: window).noteTransition()
                 Task { @MainActor [weak window] in
                     for delayMs in [200, 450, 700] {
                         try? await Task.sleep(for: .milliseconds(delayMs))
@@ -240,10 +241,26 @@ struct LibraryView: View {
                     }
                 }
                 SpeakerEditorChrome.update(window,visible:rename.presentation == .speakers)
+                updateTitlebarOverlay(in: window, state: titlebarOverlayState)
                 #if DEBUG
                 if store.loaded { ScreenshotFixture.prepareLibrary(window) }
                 #endif
             })
+            .onChange(of: titlebarOverlayState) { _, nextState in
+                if let window = windowRef.window {
+                    updateTitlebarOverlay(in: window, state: nextState)
+                }
+            }
+            .onChange(of: toolbarWidth) { _, _ in
+                if let window = windowRef.window {
+                    MeetingTitlebarOverlayController.controller(for: window).layoutNow()
+                }
+            }
+            .onChange(of: isNarrowWindow) { _, _ in
+                if let window = windowRef.window {
+                    MeetingTitlebarOverlayController.controller(for: window).noteTransition()
+                }
+            }
             .disabled(rename.presentation == .speakers)
             .accessibilityHidden(rename.presentation == .speakers)
     }
@@ -304,7 +321,10 @@ struct LibraryView: View {
         .overlay {
             if rename.presentation == .speakers {
                 ZStack {
-                    CassiniTheme.scrim.ignoresSafeArea().contentShape(Rectangle())
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .background { SpeakerContentScrimView() }
+                        .ignoresSafeArea()
                     GeometryReader { geometry in
                         ScrollView {
                             SpeakerEditorView().padding(24)
@@ -623,6 +643,9 @@ struct LibraryView: View {
 
     private func toggleSidebar() {
         guard !showsFirstRun else { return }
+        if let window = windowRef.window {
+            MeetingTitlebarOverlayController.controller(for: window).noteTransition()
+        }
         if isNarrowWindow {
             setFloatingSidebarOpen(!floatingSidebarOpen)
         } else if columnVisibility == .detailOnly {
@@ -672,10 +695,7 @@ struct LibraryView: View {
             || store.meetings.contains(where: { $0.state.lifecycle == .recording })
     }
 
-    private var standardToolbarPillHeight: CGFloat {
-        if #available(macOS 26.0, *) { return 36 }
-        return 28
-    }
+    private var standardToolbarPillHeight: CGFloat { 28 }
 
     /// On macOS 15, SwiftUI's NSToolbarItemViewer copies a direct child Button's
     /// accessibilityIdentifier onto both the viewer and inner NSButton (2 hittable matches).
@@ -701,7 +721,7 @@ struct LibraryView: View {
             toggleSidebar()
         } label: {
             Image(systemName: "sidebar.left")
-                .font(.system(size: 15.5, weight: .regular))
+                .font(.system(size: 13.5, weight: .regular))
         }
         .buttonStyle(ToolbarGlassCircleButtonStyle())
         .help("\(sidebarToggleLabel) (⌃⌘S)")
@@ -718,7 +738,7 @@ struct LibraryView: View {
             Button {
                 LegacyOpening.chooseDocuments()
             } label: {
-                ImportTrayIcon(size: 15, strokeWidth: 1.8)
+                ImportTrayIcon(size: 13.5, strokeWidth: 1.7)
             }
             .buttonStyle(ToolbarGlassCircleButtonStyle())
             .disabled(!enabled)
@@ -812,10 +832,16 @@ struct LibraryView: View {
     private var legacyCombinedToolbarGroup: some View {
         HStack(spacing: 4) {
             sidebarImportButton
-            if showsLiveToolbarPill {
-                liveRecordingToolbarControl(height: standardToolbarPillHeight)
-            } else {
-                sidebarRecordToolbarButton
+            HStack(spacing: 0) {
+                if showsLiveToolbarPill {
+                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
+                } else {
+                    sidebarRecordToolbarButton
+                }
+            }
+            .background(alignment: .trailing) {
+                ToolbarOverlayEdgeAnchor(role: .leadingEnd, window: windowRef.window)
+                    .frame(width: 1, height: 1)
             }
         }
         .padding(.trailing, 4)
@@ -833,16 +859,20 @@ struct LibraryView: View {
                 sidebarRecordToolbarButton
             }
         }
+        .background(alignment: .trailing) {
+            ToolbarOverlayEdgeAnchor(role: .leadingEnd, window: windowRef.window)
+                .frame(width: 1, height: 1)
+        }
         .padding(.trailing, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("")
     }
     #endif
 
-    /// Option E (Alex, 3–4 Dec; D-1199 items 15–16, 20–22):
+    /// Option E (Alex, 3–4 Dec; D-1199 items 15–16, 20–22, Item 21):
     /// On macOS 15, keep the system sidebar button and place Import + Record/live pill right after it.
-    /// On macOS 26+, hide the system sidebar toggle and keep Sidebar toggle (36 pt circle),
-    /// Import (36 pt circle), and Record (94 × 36 pt pill) / live pill (36 pt tall) in that order
+    /// On macOS 26+, hide the system sidebar toggle and keep Sidebar toggle (28 pt circle),
+    /// Import (28 pt circle), and Record (28 pt pill) / live pill (28 pt tall) in that order
     /// next to the window buttons in every state (handed over at close completion).
     @ToolbarContentBuilder
     private var sidebarToolbar: some ToolbarContent {
@@ -985,17 +1015,21 @@ struct LibraryView: View {
     @ViewBuilder
     private func detailMeetingActionButtons(for meeting: LibraryMeeting, allowTrash: Bool, exportDisabled: Bool) -> some View {
         let starred = store.isStarred(meeting)
-        Button {
+        let starBtn = Button {
             store.toggleStar(meeting)
         } label: {
             Image(systemName: starred ? "star.fill" : "star")
                 .opacity(legacyToolbarInactiveOpacity)
+                .background(alignment: .leading) {
+                    ToolbarOverlayEdgeAnchor(role: .trailingStart, window: windowRef.window)
+                        .frame(width: 1, height: 1)
+                }
         }
         .help(UXText.text(starred ? "meeting.unstar" : "meeting.star"))
         .accessibilityLabel(UXText.text(starred ? "meeting.unstar" : "meeting.star"))
         .accessibilityIdentifier("meeting-star")
 
-        Button {
+        let exportBtn = Button {
             exporter.show(meeting)
         } label: {
             Image(systemName: "square.and.arrow.up")
@@ -1006,19 +1040,81 @@ struct LibraryView: View {
         .accessibilityLabel(UXText.text("common.exportEllipsis"))
         .accessibilityIdentifier("meeting-export")
 
-        if allowTrash {
-            Button {
-                store.selectedKey = meeting.libraryKey
-                trash.move(meeting, undoManager: undoManager ?? NSApp.keyWindow?.undoManager)
-            } label: {
-                Image(systemName: "trash")
-                    .opacity(legacyToolbarInactiveOpacity)
-            }
-            .disabled(!trash.canTrash(meeting))
-            .help(UXText.text("common.moveToTrash"))
-            .accessibilityLabel(UXText.text("common.moveToTrash"))
-            .accessibilityIdentifier("meeting-trash")
+        let trashBtn = Button {
+            store.selectedKey = meeting.libraryKey
+            trash.move(meeting, undoManager: undoManager ?? NSApp.keyWindow?.undoManager)
+        } label: {
+            Image(systemName: "trash")
+                .opacity(legacyToolbarInactiveOpacity)
         }
+        .disabled(!trash.canTrash(meeting))
+        .help(UXText.text("common.moveToTrash"))
+        .accessibilityLabel(UXText.text("common.moveToTrash"))
+        .accessibilityIdentifier("meeting-trash")
+
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            starBtn.buttonStyle(ToolbarGlassSegmentButtonStyle())
+            exportBtn.buttonStyle(ToolbarGlassSegmentButtonStyle())
+            if allowTrash {
+                trashBtn.buttonStyle(ToolbarGlassSegmentButtonStyle())
+            }
+        } else {
+            starBtn
+            exportBtn
+            if allowTrash { trashBtn }
+        }
+        #else
+        starBtn
+        exportBtn
+        if allowTrash { trashBtn }
+        #endif
+    }
+
+    private func updateTitlebarOverlay(in window: NSWindow, state: MeetingTitlebarOverlayState) {
+        MeetingTitlebarOverlayController.controller(for: window).update(
+            state: state,
+            onCommit: { newTitle in
+                if let meeting = navigation.savedDetail?.meeting {
+                    rename.renameInline(meeting, to: newTitle)
+                }
+            }
+        )
+    }
+
+    private var titlebarOverlayState: MeetingTitlebarOverlayState {
+        let colorScheme: ColorScheme? = LibraryLaunchContext.screenshotDark
+            ? .dark
+            : (store.context.screenshot ? .light : nil)
+        let target = detailToolbarTarget
+        guard target.showsCompactHeader,
+              let detail = navigation.savedDetail,
+              !isFloatingSidebarVisible,
+              detail.compactHeaderProgress > 0.001 else {
+            return MeetingTitlebarOverlayState(
+                mounted: false,
+                splitActive: showsSplit && !isNarrowWindow,
+                colorScheme: colorScheme
+            )
+        }
+        let title = detail.meeting.title ?? UXText.text("library.untitled")
+        let subtitle = store.format.previewSubtitle(
+            detail.meeting.meetingTime,
+            durationMs: detail.meeting.durationMs,
+            received: detail.meeting.state.origin == .received,
+            transcribedOnAnotherDevice: detail.meeting.transcribedOnAnotherDevice
+        )
+        return MeetingTitlebarOverlayState(
+            mounted: true,
+            splitActive: showsSplit && !isNarrowWindow,
+            meetingKey: detail.meeting.libraryKey,
+            title: title,
+            subtitle: subtitle,
+            canRename: rename.canRename(detail.meeting),
+            progress: detail.compactHeaderProgress,
+            modalOpen: rename.presentation == .speakers,
+            colorScheme: colorScheme
+        )
     }
 
     @ToolbarContentBuilder
@@ -1027,59 +1123,9 @@ struct LibraryView: View {
         if !showsToolbarInSidebar {
             leadingLibraryToolbar
         }
-        detailCompactHeaderToolbarItem(for: target)
         detailToolbarSpacer
         detailFindToolbarItem(for: target)
         detailActionToolbarItem(for: target)
-    }
-
-    @ToolbarContentBuilder
-    private func detailCompactHeaderToolbarItem(for target: LibraryDetailToolbarTarget) -> some ToolbarContent {
-        if target.showsCompactHeader, let detail = navigation.savedDetail,
-           !isFloatingSidebarVisible, detail.compactHeaderProgress > 0.001 {
-            let title = detail.meeting.title ?? UXText.text("library.untitled")
-            let subtitle = store.format.previewSubtitle(
-                detail.meeting.meetingTime,
-                durationMs: detail.meeting.durationMs,
-                received: detail.meeting.state.origin == .received,
-                transcribedOnAnotherDevice: detail.meeting.transcribedOnAnotherDevice
-            )
-            let titleMaxWidth: CGFloat = toolbarWidth < 660 ? 110 : toolbarWidth < 960 ? 180 : 320
-            // Item 25 & Item 13: 12 pt from sidebar edge when docked (~12 pt detail toolbar margin)
-            // and 12 pt after Record when closed via identical trailing padding on both toolbars'
-            // trailing group/control (zero state-dependent inset on the title).
-            // Item 24 (approved fallback) & Item 25: scroll-driven opacity + 6 pt rise.
-            // Item isn't mounted when hidden (progress == 0 or floating sidebar open) so it takes no toolbar width.
-            let progress = detail.compactHeaderProgress
-            let titleView = MeetingWindowTitleView(
-                title: title,
-                subtitle: subtitle,
-                canRename: rename.canRename(detail.meeting),
-                maxWidth: titleMaxWidth,
-                onCommit: { newTitle in rename.renameInline(detail.meeting, to: newTitle) }
-            )
-            .opacity(progress)
-            .offset(y: (1 - progress) * 6)
-            .allowsHitTesting(progress > 0.01)
-            .accessibilityHidden(progress <= 0.01)
-
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .navigation) {
-                    titleView
-                }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItem(placement: .navigation) {
-                    titleView
-                }
-            }
-            #else
-            ToolbarItem(placement: .navigation) {
-                titleView
-            }
-            #endif
-        }
     }
 
     @ToolbarContentBuilder
@@ -1095,30 +1141,49 @@ struct LibraryView: View {
         #endif
     }
 
+    private func detailFindButton(for detail: MeetingDetailModel) -> some View {
+        Button {
+            if detail.find.visible { detail.find.close() }
+            else { detail.focusFind() }
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .opacity(legacyToolbarInactiveOpacity)
+                .background(alignment: .leading) {
+                    ToolbarOverlayEdgeAnchor(role: .trailingStart, window: windowRef.window)
+                        .frame(width: 1, height: 1)
+                }
+        }
+        .help("\(UXText.text("meeting.find.placeholder")) (⌘F)")
+        .accessibilityLabel(UXText.text("meeting.find.placeholder"))
+        .accessibilityIdentifier("meeting-find-button")
+    }
+
     @ToolbarContentBuilder
     private func detailFindToolbarItem(for target: LibraryDetailToolbarTarget) -> some ToolbarContent {
         if target.showsFindAction, let detail = navigation.savedDetail {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    if detail.find.visible { detail.find.close() }
-                    else { detail.focusFind() }
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .opacity(legacyToolbarInactiveOpacity)
-                }
-                .help("\(UXText.text("meeting.find.placeholder")) (⌘F)")
-                .accessibilityLabel(UXText.text("meeting.find.placeholder"))
-                .accessibilityIdentifier("meeting-find-button")
-            }
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .primaryAction) {
+                    detailFindButton(for: detail)
+                        .font(.system(size: 13.5, weight: .regular))
+                        .buttonStyle(ToolbarGlassCircleButtonStyle())
+                }
+                .sharedBackgroundVisibility(.hidden)
                 ToolbarSpacer(.fixed, placement: .primaryAction)
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    detailFindButton(for: detail)
+                }
+            }
+            #else
+            ToolbarItem(placement: .primaryAction) {
+                detailFindButton(for: detail)
             }
             #endif
         }
     }
 
-    private func recordingMoreActionsButton(for meeting: LibraryMeeting) -> some View {
+    private func recordingMoreActionsButton(for meeting: LibraryMeeting, height: CGFloat = 34, active: Bool = true) -> some View {
         let starTitle = UXText.text(store.isStarred(meeting) ? "meeting.unstar" : "meeting.star")
         let detailsTitle = UXText.text("details.menu")
         return LibraryToolbarAction(
@@ -1126,6 +1191,8 @@ struct LibraryView: View {
             label: UXText.text("meeting.moreActions"),
             identifier: "recording-more-actions",
             style: .more,
+            height: height,
+            active: active,
             menu: {
                 let entries: [LibraryToolbarAction.MenuEntry] = [
                     LibraryToolbarAction.MenuEntry(title: starTitle, identifier: "recording-star") {
@@ -1159,6 +1226,31 @@ struct LibraryView: View {
     @ToolbarContentBuilder
     private func detailActionToolbarItem(for target: LibraryDetailToolbarTarget) -> some ToolbarContent {
         if let config = detailMeetingActionConfig(for: target) {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .primaryAction) {
+                    HStack(spacing: 0) {
+                        detailMeetingActionButtons(
+                            for: config.meeting,
+                            allowTrash: config.allowTrash,
+                            exportDisabled: config.exportDisabled
+                        )
+                    }
+                    .padding(.horizontal, 2)
+                    .frame(height: 28)
+                    .glassEffect(appearsActive ? .regular.interactive() : .regular, in: Capsule())
+                }
+                .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    detailMeetingActionButtons(
+                        for: config.meeting,
+                        allowTrash: config.allowTrash,
+                        exportDisabled: config.exportDisabled
+                    )
+                }
+            }
+            #else
             ToolbarItemGroup(placement: .primaryAction) {
                 detailMeetingActionButtons(
                     for: config.meeting,
@@ -1166,11 +1258,28 @@ struct LibraryView: View {
                     exportDisabled: config.exportDisabled
                 )
             }
+            #endif
         }
         if let meeting = recordingActionMeeting(for: target) {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .primaryAction) {
+                    recordingMoreActionsButton(for: meeting, height: 28, active: appearsActive)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
+                        .glassEffect(appearsActive ? .regular.interactive() : .regular, in: Circle())
+                }
+                .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    recordingMoreActionsButton(for: meeting)
+                }
+            }
+            #else
             ToolbarItem(placement: .primaryAction) {
                 recordingMoreActionsButton(for: meeting)
             }
+            #endif
         }
     }
 
@@ -1571,6 +1680,21 @@ private struct ModernSidebarToggleSuppressionModifier: ViewModifier {
 }
 
 #if compiler(>=6.2)
+private enum ToolbarGlassPalette {
+    static func foreground(isEnabled: Bool, appearsActive: Bool) -> Color {
+        if !isEnabled { return CassiniTheme.ink3 }
+        if !appearsActive { return CassiniTheme.ink.opacity(0.42) }
+        return CassiniTheme.ink
+    }
+
+    static func interactionFill(isEnabled: Bool, appearsActive: Bool, isPressed: Bool, isHovered: Bool) -> Color {
+        guard isEnabled && appearsActive else { return .clear }
+        if isPressed { return CassiniTheme.ink.opacity(0.10) }
+        if isHovered { return CassiniTheme.ink.opacity(0.05) }
+        return .clear
+    }
+}
+
 @available(macOS 26.0, *)
 private struct ToolbarGlassCircleButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
@@ -1578,29 +1702,48 @@ private struct ToolbarGlassCircleButtonStyle: ButtonStyle {
     @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let foreground: Color = if !isEnabled {
-            CassiniTheme.ink3
-        } else if !appearsActive {
-            CassiniTheme.ink.opacity(0.42)
-        } else {
-            CassiniTheme.ink
-        }
+        let overlayFill = ToolbarGlassPalette.interactionFill(
+            isEnabled: isEnabled,
+            appearsActive: appearsActive,
+            isPressed: configuration.isPressed,
+            isHovered: isHovered
+        )
         configuration.label
-            .foregroundStyle(foreground)
-            .frame(width: 36, height: 36)
+            .foregroundStyle(ToolbarGlassPalette.foreground(isEnabled: isEnabled, appearsActive: appearsActive))
+            .frame(width: 28, height: 28)
             .contentShape(Circle())
             .glassEffect(
                 isEnabled && appearsActive ? .regular.interactive() : .regular,
                 in: Circle()
             )
             .overlay {
-                if isEnabled && appearsActive {
-                    if configuration.isPressed {
-                        Circle().fill(CassiniTheme.ink.opacity(0.10)).allowsHitTesting(false)
-                    } else if isHovered {
-                        Circle().fill(CassiniTheme.ink.opacity(0.05)).allowsHitTesting(false)
-                    }
-                }
+                Circle().fill(overlayFill).allowsHitTesting(false)
+            }
+            .animation(.easeInOut(duration: 0.1), value: isHovered)
+            .onHover { isHovered = $0 }
+    }
+}
+
+@available(macOS 26.0, *)
+private struct ToolbarGlassSegmentButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.appearsActive) private var appearsActive
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let overlayFill = ToolbarGlassPalette.interactionFill(
+            isEnabled: isEnabled,
+            appearsActive: appearsActive,
+            isPressed: configuration.isPressed,
+            isHovered: isHovered
+        )
+        configuration.label
+            .font(.system(size: 13.5, weight: .regular))
+            .foregroundStyle(ToolbarGlassPalette.foreground(isEnabled: isEnabled, appearsActive: appearsActive))
+            .frame(width: 30, height: 28)
+            .contentShape(Rectangle())
+            .background {
+                Capsule().fill(overlayFill).padding(2)
             }
             .animation(.easeInOut(duration: 0.1), value: isHovered)
             .onHover { isHovered = $0 }
@@ -1633,9 +1776,9 @@ private struct ToolbarRecordGlassPillButtonStyle: ButtonStyle {
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(foreground)
             .fixedSize()
-            .padding(.horizontal, 17)
-            .frame(minWidth: 94)
-            .frame(height: 36)
+            .padding(.horizontal, 13)
+            .frame(minWidth: 86)
+            .frame(height: 28)
             .background {
                 if activeEnabled {
                     Capsule().fill(fill)

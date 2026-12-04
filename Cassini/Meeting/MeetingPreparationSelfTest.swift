@@ -224,7 +224,6 @@ import Observation
         MeetingDetailModel.preparerForSelfTest = nil
         SessionModel.preparerForSelfTest = nil
         navigation.back()
-        ScrollEdgeChrome.probeLibraryTitleTrajectoryForDiagnostic()
         guard let output = try? JSONSerialization.data(withJSONObject:report,options:[.sortedKeys]) else { fail("report") }
         FileHandle.standardOutput.write(output + Data([10])); exit(0)
     }

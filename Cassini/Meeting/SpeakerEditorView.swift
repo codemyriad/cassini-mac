@@ -411,7 +411,7 @@ struct SpeakerEditFailureNotice:View {
         let bottom=window.contentLayoutRect.maxY
         shade.frame=NSRect(x:0,y:bottom,width:frame.bounds.width,height:max(0,frame.bounds.maxY-bottom))
         shade.autoresizingMask=[.width,.minYMargin]
-        if existing == nil {frame.addSubview(shade,positioned:.above,relativeTo:nil)}
+        if existing == nil || frame.subviews.last !== shade {frame.addSubview(shade,positioned:.above,relativeTo:nil)}
     }
 }
 
@@ -419,8 +419,16 @@ struct SpeakerEditFailureNotice:View {
 private final class SpeakerTitlebarShade:NSView {
     override func viewDidMoveToWindow() {super.viewDidMoveToWindow();refresh()}
     override func viewDidChangeEffectiveAppearance() {super.viewDidChangeEffectiveAppearance();refresh()}
+    override func layout() {
+        super.layout()
+        guard let window, let superview else { return }
+        let bottom=window.contentLayoutRect.maxY
+        let expected=NSRect(x:0,y:bottom,width:superview.bounds.width,height:max(0,superview.bounds.maxY-bottom))
+        if frame != expected { frame=expected }
+    }
     private func refresh() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
+        let appearance=window?.contentView?.effectiveAppearance ?? effectiveAppearance
+        appearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor=NSColor(CassiniTheme.scrim).cgColor
         }
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import ObjectiveC
+import QuartzCore
 import SwiftUI
 import CassiniLibrary
 
@@ -907,5 +908,730 @@ struct LibraryEmptySelectionView: View {
                 }
             }
         }
+    }
+}
+
+/// Fills the content area strictly below `window.contentLayoutRect.maxY` with `CassiniTheme.scrim`
+/// so the transparent titlebar strip above `contentLayoutRect.maxY` is dimmed solely by
+/// `SpeakerTitlebarShade`, producing one even dim layer top-to-bottom.
+struct SpeakerContentScrimView: NSViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
+
+    final class ScrimView: NSView {
+        private let fillLayer = CALayer()
+        private var resizeObservers: [NSObjectProtocol] = []
+        var preferredColorScheme: ColorScheme? {
+            didSet { updateColor() }
+        }
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            setAccessibilityElement(false)
+            layer?.addSublayer(fillLayer)
+            updateColor()
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        deinit {
+            for token in resizeObservers {
+                NotificationCenter.default.removeObserver(token)
+            }
+        }
+
+        override var isFlipped: Bool { false }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            updateColor()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            rebuildObservers()
+            updateColor()
+            layoutFillLayer()
+        }
+
+        override func layout() {
+            super.layout()
+            layoutFillLayer()
+        }
+
+        private func rebuildObservers() {
+            for token in resizeObservers {
+                NotificationCenter.default.removeObserver(token)
+            }
+            resizeObservers.removeAll()
+            guard let window else { return }
+            resizeObservers.append(NotificationCenter.default.addObserver(
+                forName: NSWindow.didResizeNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.layoutFillLayer() }
+            })
+        }
+
+        private func updateColor() {
+            let appearance: NSAppearance = switch preferredColorScheme {
+            case .dark: NSAppearance(named: .darkAqua) ?? effectiveAppearance
+            case .light: NSAppearance(named: .aqua) ?? effectiveAppearance
+            case nil: effectiveAppearance
+            @unknown default: effectiveAppearance
+            }
+            appearance.performAsCurrentDrawingAppearance {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                fillLayer.backgroundColor = NSColor(CassiniTheme.scrim).cgColor
+                CATransaction.commit()
+            }
+        }
+
+        private func layoutFillLayer() {
+            let cutoff: CGFloat
+            if let window {
+                let localY = convert(NSPoint(x: 0, y: window.contentLayoutRect.maxY), from: nil).y
+                cutoff = max(0, min(bounds.height, localY))
+            } else {
+                cutoff = bounds.height
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            fillLayer.frame = CGRect(x: 0, y: 0, width: bounds.width, height: cutoff)
+            CATransaction.commit()
+        }
+    }
+
+    func makeNSView(context: Context) -> ScrimView {
+        let view = ScrimView()
+        view.preferredColorScheme = colorScheme
+        return view
+    }
+
+    func updateNSView(_ nsView: ScrimView, context: Context) {
+        nsView.preferredColorScheme = colorScheme
+        nsView.needsLayout = true
+    }
+}
+
+enum ToolbarOverlayEdgeRole {
+    case leadingEnd
+    case trailingStart
+}
+
+/// Passive anchor inside leading (`Record` / live pill) and trailing (`Find` / `Star` / `More`)
+/// toolbar controls so `MeetingTitlebarOverlayController` measures their exact window coordinates.
+struct ToolbarOverlayEdgeAnchor: NSViewRepresentable {
+    let role: ToolbarOverlayEdgeRole
+    let window: NSWindow?
+
+    final class AnchorView: NSView {
+        var role: ToolbarOverlayEdgeRole = .leadingEnd
+        weak var targetWindow: NSWindow?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            postsFrameChangedNotifications = true
+            let controllerWindow = window ?? targetWindow
+            if let controllerWindow {
+                MeetingTitlebarOverlayController.controller(for: controllerWindow).register(anchor: self)
+            }
+        }
+
+        override func layout() {
+            super.layout()
+            if let controllerWindow = window ?? targetWindow {
+                MeetingTitlebarOverlayController.controller(for: controllerWindow).noteAnchorLayout()
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView(frame: .zero)
+        view.role = role
+        view.targetWindow = window
+        view.wantsLayer = true
+        return view
+    }
+
+    func updateNSView(_ nsView: AnchorView, context: Context) {
+        nsView.role = role
+        nsView.targetWindow = window
+        if let controllerWindow = nsView.window ?? window {
+            MeetingTitlebarOverlayController.controller(for: controllerWindow).register(anchor: nsView)
+        }
+    }
+}
+
+struct MeetingTitlebarOverlayState: Equatable {
+    var mounted: Bool = false
+    var splitActive: Bool = true
+    var meetingKey: String = ""
+    var title: String = ""
+    var subtitle: String = ""
+    var canRename: Bool = false
+    var progress: CGFloat = 0
+    var modalOpen: Bool = false
+    var colorScheme: ColorScheme? = nil
+}
+
+/// Bridges `LibraryView` compact-header state into a per-window AppKit titlebar overlay
+/// hosted inside `NSToolbarView`. Positioning is recomputed synchronously on every split,
+/// toolbar, and window layout change plus a short vsync display link during sidebar slides,
+/// keeping the title anchored to `max(sidebarEdgeX + 12, leadingControlsMaxX + 12)` and
+/// truncating or hiding before trailing buttons can overflow.
+@MainActor final class MeetingTitlebarOverlayController: NSObject {
+    private static var associatedKey: UInt8 = 0
+    private static let minReadableTitleWidth: CGFloat = 52
+    private static let maxDesiredTitleWidth: CGFloat = 320
+    private static let horizontalEdgeSpacing: CGFloat = 12
+    private static let hoverBleed: CGFloat = 4
+
+    private struct HostedConfig: Equatable {
+        var visible: Bool = false
+        var meetingKey: String = ""
+        var title: String = ""
+        var subtitle: String = ""
+        var canRename: Bool = false
+        var maxWidth: CGFloat = 0
+        var progress: CGFloat = 0
+        var modalOpen: Bool = false
+        var colorScheme: ColorScheme? = nil
+    }
+
+    private struct OverlayRootView: View {
+        let config: HostedConfig
+        let onCommit: (String) -> Void
+        let onSizeChange: (CGSize) -> Void
+
+        var body: some View {
+            Group {
+                if config.visible && config.maxWidth > 0 {
+                    MeetingWindowTitleView(
+                        title: config.title,
+                        subtitle: config.subtitle,
+                        canRename: config.canRename,
+                        maxWidth: config.maxWidth,
+                        onCommit: onCommit
+                    )
+                    .id(config.meetingKey)
+                    .padding(MeetingTitlebarOverlayController.hoverBleed)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear
+                                .onAppear { onSizeChange(proxy.size) }
+                                .onChange(of: proxy.size) { _, next in onSizeChange(next) }
+                        }
+                    }
+                    .opacity(config.progress)
+                    .allowsHitTesting(!config.modalOpen && config.progress > 0.01)
+                    .accessibilityHidden(config.modalOpen || config.progress <= 0.01)
+                }
+            }
+            .preferredColorScheme(config.colorScheme)
+        }
+    }
+
+    private final class ContainerView: NSView {
+        var allowsInteraction = false
+        var onNeedsLayout: (() -> Void)?
+
+        override var isFlipped: Bool { false }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard allowsInteraction, !isHidden, alphaValue > 0.01 else { return nil }
+            let local = convert(point, from: superview)
+            guard bounds.contains(local) else { return nil }
+            return super.hitTest(point)
+        }
+
+        override func layout() {
+            super.layout()
+            onNeedsLayout?()
+        }
+    }
+
+    private weak var window: NSWindow?
+    private weak var toolbarView: NSView?
+    private var containerView: ContainerView?
+    private var hostingView: NSHostingView<OverlayRootView>?
+    private var state = MeetingTitlebarOverlayState()
+    private var renderedConfig = HostedConfig()
+    private var measuredContentSize: CGSize = .zero
+    private var onCommit: (String) -> Void = { _ in }
+    private var anchors: [ToolbarOverlayEdgeAnchor.AnchorView] = []
+    private var cachedLeadingControlsMaxX: CGFloat = 0
+    private var observedViews: Set<ObjectIdentifier> = []
+    private var viewObserverTokens: [NSObjectProtocol] = []
+    private var windowObserverTokens: [NSObjectProtocol] = []
+    private var collapseObservation: NSKeyValueObservation?
+    private weak var observedSplitView: NSSplitView?
+    private weak var observedSidebarItem: NSSplitViewItem?
+    nonisolated(unsafe) private var displayLink: CADisplayLink?
+    private var transitionDeadline: CFTimeInterval = 0
+    private var isUpdatingLayout = false
+
+    private init(window: NSWindow) {
+        self.window = window
+        super.init()
+        installWindowObservers(window)
+    }
+
+    deinit {
+        displayLink?.invalidate()
+        collapseObservation?.invalidate()
+        for token in windowObserverTokens { NotificationCenter.default.removeObserver(token) }
+        for token in viewObserverTokens { NotificationCenter.default.removeObserver(token) }
+    }
+
+    static func controller(for window: NSWindow) -> MeetingTitlebarOverlayController {
+        if let existing = objc_getAssociatedObject(window, &associatedKey) as? MeetingTitlebarOverlayController {
+            return existing
+        }
+        let created = MeetingTitlebarOverlayController(window: window)
+        objc_setAssociatedObject(window, &associatedKey, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return created
+    }
+
+    func update(state: MeetingTitlebarOverlayState, onCommit: @escaping (String) -> Void) {
+        self.onCommit = onCommit
+        let splitChanged = self.state.splitActive != state.splitActive
+        let mountedChanged = self.state.mounted != state.mounted
+        if self.state.meetingKey != state.meetingKey || self.state.title != state.title || self.state.subtitle != state.subtitle {
+            measuredContentSize = .zero
+        }
+        self.state = state
+        if !state.splitActive || !state.mounted {
+            if !state.splitActive { cachedLeadingControlsMaxX = 0 }
+        }
+        if splitChanged || mountedChanged {
+            noteTransition(duration: 0.65)
+        }
+        layoutNow()
+    }
+
+    func noteTransition(duration: TimeInterval = 0.65) {
+        transitionDeadline = max(transitionDeadline, CACurrentMediaTime() + duration)
+        ensureDisplayLinkRunning()
+        layoutNow()
+    }
+
+    func register(anchor: ToolbarOverlayEdgeAnchor.AnchorView) {
+        anchors.removeAll { $0.window == nil && $0.targetWindow == nil }
+        if !anchors.contains(where: { $0 === anchor }) {
+            anchors.append(anchor)
+        }
+        observeViewFrame(anchor)
+        layoutNow()
+    }
+
+    func noteAnchorLayout() {
+        layoutNow()
+    }
+
+    private func installWindowObservers(_ window: NSWindow) {
+        let nc = NotificationCenter.default
+        windowObserverTokens.append(nc.addObserver(
+            forName: NSWindow.didResizeNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.layoutNow() }
+        })
+        windowObserverTokens.append(nc.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopDisplayLink() }
+        })
+        windowObserverTokens.append(nc.addObserver(
+            forName: .cassiniToggleSidebar,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.noteTransition(duration: 0.70) }
+        })
+    }
+
+    private func ensureDisplayLinkRunning() {
+        guard displayLink == nil, let hostView = toolbarView ?? window?.contentView?.superview else { return }
+        let link = hostView.displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    @objc private func handleDisplayLink(_ sender: CADisplayLink) {
+        layoutNow()
+        if CACurrentMediaTime() >= transitionDeadline {
+            stopDisplayLink()
+        }
+    }
+
+    private func observeViewFrame(_ view: NSView) {
+        let id = ObjectIdentifier(view)
+        guard observedViews.insert(id).inserted else { return }
+        view.postsFrameChangedNotifications = true
+        viewObserverTokens.append(NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification,
+            object: view,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.layoutNow() }
+        })
+    }
+
+    private func ensureSplitObservers(splitView: NSSplitView, sidebarItem: NSSplitViewItem?, watchedViews: [NSView]) {
+        if observedSplitView !== splitView {
+            observedSplitView = splitView
+            let nc = NotificationCenter.default
+            viewObserverTokens.append(nc.addObserver(
+                forName: NSSplitView.willResizeSubviewsNotification,
+                object: splitView,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.noteTransition(duration: 0.70) }
+            })
+            viewObserverTokens.append(nc.addObserver(
+                forName: NSSplitView.didResizeSubviewsNotification,
+                object: splitView,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.layoutNow() }
+            })
+        }
+        if let sidebarItem, observedSidebarItem !== sidebarItem {
+            observedSidebarItem = sidebarItem
+            collapseObservation?.invalidate()
+            collapseObservation = sidebarItem.observe(\.isCollapsed, options: [.old, .new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    self?.noteTransition(duration: 0.70)
+                }
+            }
+        }
+        for v in watchedViews {
+            observeViewFrame(v)
+        }
+    }
+
+    func layoutNow() {
+        guard !isUpdatingLayout else { return }
+        isUpdatingLayout = true
+        defer { isUpdatingLayout = false }
+
+        guard let window, let themeFrame = window.contentView?.superview else { return }
+        let toolbarView = Self.findToolbarView(in: themeFrame)
+        if let toolbarView {
+            self.toolbarView = toolbarView
+            observeViewFrame(toolbarView)
+        }
+        guard let toolbarView = self.toolbarView else { return }
+
+        ensureOverlayViews(attachedTo: toolbarView)
+        guard let containerView, let hostingView else { return }
+
+        guard state.mounted && state.progress > 0.001 else {
+            hideOverlay(containerView: containerView, hostingView: hostingView)
+            return
+        }
+
+        let sidebarEdgeX = measureSidebarEdgeX(in: window, themeFrame: themeFrame)
+        let leadingControlsMaxX = measureLeadingControlsMaxX(in: window, toolbarView: toolbarView)
+        let trailingMinX = measureTrailingButtonsMinX(in: window, toolbarView: toolbarView)
+
+        let titleX = max(sidebarEdgeX, leadingControlsMaxX) + Self.horizontalEdgeSpacing
+        let maxRightX = trailingMinX - Self.horizontalEdgeSpacing
+        let availableWidth = max(0, maxRightX - titleX)
+
+        guard availableWidth >= Self.minReadableTitleWidth else {
+            hideOverlay(containerView: containerView, hostingView: hostingView)
+            return
+        }
+
+        let allowedWidth = min(Self.maxDesiredTitleWidth, availableWidth)
+        let nextConfig = HostedConfig(
+            visible: true,
+            meetingKey: state.meetingKey,
+            title: state.title,
+            subtitle: state.subtitle,
+            canRename: state.canRename,
+            maxWidth: allowedWidth,
+            progress: state.progress,
+            modalOpen: state.modalOpen,
+            colorScheme: state.colorScheme
+        )
+
+        if renderedConfig != nextConfig {
+            renderedConfig = nextConfig
+            hostingView.rootView = makeRootView(config: nextConfig)
+            hostingView.invalidateIntrinsicContentSize()
+            hostingView.layoutSubtreeIfNeeded()
+        }
+
+        let fitting = hostingView.fittingSize
+        let rawW = fitting.width > 1 ? fitting.width : measuredContentSize.width
+        let rawH = fitting.height > 1 ? fitting.height : max(30, measuredContentSize.height)
+        let clampedW = max(Self.minReadableTitleWidth, min(allowedWidth + Self.hoverBleed * 2, ceil(rawW)))
+        let clampedH = max(28, min(toolbarView.bounds.height, ceil(rawH)))
+
+        let titleOriginX = toolbarView.convert(NSPoint(x: titleX, y: 0), from: nil).x - Self.hoverBleed
+        let centeredY = (toolbarView.bounds.height - clampedH) / 2
+        let riseOffset = (1 - state.progress) * 6
+        let originY = toolbarView.isFlipped ? (centeredY + riseOffset) : (centeredY - riseOffset)
+
+        containerView.allowsInteraction = !state.modalOpen && state.progress > 0.01
+        containerView.isHidden = false
+        containerView.alphaValue = 1
+
+        let targetFrame = NSRect(x: titleOriginX, y: originY, width: clampedW, height: clampedH)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if containerView.frame != targetFrame {
+            containerView.frame = targetFrame
+        }
+        let hostBounds = NSRect(origin: .zero, size: targetFrame.size)
+        if hostingView.frame != hostBounds {
+            hostingView.frame = hostBounds
+        }
+        CATransaction.commit()
+    }
+
+    private func hideOverlay(containerView: ContainerView, hostingView: NSHostingView<OverlayRootView>) {
+        containerView.allowsInteraction = false
+        containerView.isHidden = true
+        let hiddenConfig = HostedConfig(visible: false, colorScheme: state.colorScheme)
+        if renderedConfig != hiddenConfig {
+            renderedConfig = hiddenConfig
+            hostingView.rootView = makeRootView(config: hiddenConfig)
+        }
+    }
+
+    private func makeRootView(config: HostedConfig) -> OverlayRootView {
+        OverlayRootView(
+            config: config,
+            onCommit: { [weak self] newTitle in
+                self?.onCommit(newTitle)
+            },
+            onSizeChange: { [weak self] size in
+                guard let self else { return }
+                if abs(self.measuredContentSize.width - size.width) > 0.5 || abs(self.measuredContentSize.height - size.height) > 0.5 {
+                    self.measuredContentSize = size
+                    self.layoutNow()
+                }
+            }
+        )
+    }
+
+    private func ensureOverlayViews(attachedTo toolbarView: NSView) {
+        if containerView == nil || hostingView == nil {
+            let container = ContainerView(frame: .zero)
+            container.identifier = NSUserInterfaceItemIdentifier("cassini-titlebar-overlay-container")
+            container.wantsLayer = true
+            container.isHidden = true
+            let root = makeRootView(config: HostedConfig(visible: false, colorScheme: state.colorScheme))
+            let host = NSHostingView(rootView: root)
+            host.translatesAutoresizingMaskIntoConstraints = true
+            host.autoresizingMask = [.width, .height]
+            container.addSubview(host)
+            self.containerView = container
+            self.hostingView = host
+        }
+        if let containerView,
+           containerView.superview !== toolbarView || toolbarView.subviews.last !== containerView {
+            toolbarView.addSubview(containerView, positioned: .above, relativeTo: nil)
+        }
+    }
+
+    private func measureSidebarEdgeX(in window: NSWindow, themeFrame: NSView) -> CGFloat {
+        guard state.splitActive,
+              let contentView = window.contentView,
+              let splitView = Self.findSplitView(in: contentView),
+              let splitController = splitView.delegate as? NSSplitViewController,
+              let sidebarItem = splitController.splitViewItems.first(where: { $0.behavior == .sidebar })
+                ?? splitController.splitViewItems.first else {
+            return 0
+        }
+
+        let sidebarContent = sidebarItem.viewController.view
+        var wrapper = sidebarContent
+        while let parent = wrapper.superview, parent !== splitView {
+            wrapper = parent
+        }
+        guard wrapper.superview === splitView else { return 0 }
+
+        var watched: [NSView] = [wrapper]
+        let glassView = Self.findGlassView(in: wrapper)
+        if let glassView { watched.append(glassView) }
+
+        let detailItem = splitController.splitViewItems.first { $0 !== sidebarItem }
+        var detailWrapper: NSView?
+        if let detailContent = detailItem?.viewController.view {
+            var dw = detailContent
+            while let parent = dw.superview, parent !== splitView {
+                dw = parent
+            }
+            if dw.superview === splitView {
+                detailWrapper = dw
+                watched.append(dw)
+            }
+        }
+        ensureSplitObservers(splitView: splitView, sidebarItem: sidebarItem, watchedViews: watched)
+
+        if wrapper.isHiddenOrHasHiddenAncestor { return 0 }
+        let wrapperRect = Self.effectiveWindowRect(of: wrapper, in: window, themeFrame: themeFrame)
+        if wrapperRect.width <= 0.5 || wrapperRect.maxX <= 0.5 { return 0 }
+
+        if #available(macOS 26.0, *) {
+            if let glassView {
+                let glassRect = Self.effectiveWindowRect(of: glassView, in: window, themeFrame: themeFrame)
+                return max(0, min(wrapperRect.maxX, glassRect.maxX))
+            }
+            return max(0, wrapperRect.maxX)
+        } else {
+            if let detailWrapper {
+                let detailRect = Self.effectiveWindowRect(of: detailWrapper, in: window, themeFrame: themeFrame)
+                if detailRect.minX >= wrapperRect.maxX - 0.5 {
+                    return detailRect.minX
+                }
+            }
+            return wrapperRect.maxX + (wrapperRect.maxX > 1 ? splitView.dividerThickness : 0)
+        }
+    }
+
+    private func measureLeadingControlsMaxX(in window: NSWindow, toolbarView: NSView) -> CGFloat {
+        anchors.removeAll { $0.window == nil && $0.targetWindow == nil }
+        var maxX: CGFloat = 0
+        for anchor in anchors where anchor.role == .leadingEnd && anchor.window === window {
+            guard !anchor.isHiddenOrHasHiddenAncestor, anchor.bounds.width > 0 else { continue }
+            let rect = Self.effectiveWindowRect(of: anchor, in: window, themeFrame: window.contentView?.superview)
+            if rect.maxX > 1 {
+                maxX = max(maxX, rect.maxX)
+            }
+        }
+        if maxX > 1 {
+            cachedLeadingControlsMaxX = maxX
+            return maxX
+        }
+        if cachedLeadingControlsMaxX > 1 {
+            return cachedLeadingControlsMaxX
+        }
+        // Fallback before anchor mounts: scan left non-spacer toolbar item viewers.
+        let limitX = window.frame.width * 0.72
+        for sub in toolbarView.subviews where NSStringFromClass(type(of: sub)).contains("ToolbarItemViewer") {
+            guard !sub.isHidden else { continue }
+            let r = Self.effectiveWindowRect(of: sub, in: window, themeFrame: window.contentView?.superview)
+            if r.minX < limitX && r.width >= 20 && r.maxX < limitX {
+                maxX = max(maxX, r.maxX)
+            }
+        }
+        return maxX
+    }
+
+    private func measureTrailingButtonsMinX(in window: NSWindow, toolbarView: NSView) -> CGFloat {
+        anchors.removeAll { $0.window == nil && $0.targetWindow == nil }
+        var minX = window.frame.width - 16
+        var found = false
+        for anchor in anchors where anchor.role == .trailingStart && anchor.window === window {
+            guard !anchor.isHiddenOrHasHiddenAncestor else { continue }
+            let targetView = Self.enclosingToolbarButtonView(for: anchor, inside: toolbarView) ?? anchor
+            let r = Self.effectiveWindowRect(of: targetView, in: window, themeFrame: window.contentView?.superview)
+            if r.width >= 14 && r.minX > max(180, cachedLeadingControlsMaxX) {
+                minX = min(minX, r.minX)
+                found = true
+            }
+        }
+        if found { return minX }
+
+        let mid = max(200, cachedLeadingControlsMaxX)
+        for sub in toolbarView.subviews where NSStringFromClass(type(of: sub)).contains("ToolbarItemViewer") {
+            guard !sub.isHidden else { continue }
+            let r = Self.effectiveWindowRect(of: sub, in: window, themeFrame: window.contentView?.superview)
+            if r.minX > mid && r.width >= 20 && r.width <= 160 {
+                minX = min(minX, r.minX)
+            }
+        }
+        return minX
+    }
+
+    private static func enclosingToolbarButtonView(for view: NSView, inside toolbarView: NSView) -> NSView? {
+        var glassOrControl: NSView?
+        var viewer: NSView?
+        var current: NSView? = view
+        while let node = current, node !== toolbarView {
+            let cls = NSStringFromClass(type(of: node))
+            if glassOrControl == nil && (cls == "NSGlassEffectView" || node is NSControl) {
+                glassOrControl = node
+            }
+            if cls.contains("ToolbarItemViewer") {
+                viewer = node
+                break
+            }
+            current = node.superview
+        }
+        return glassOrControl ?? viewer
+    }
+
+    private static func effectiveWindowRect(of view: NSView, in window: NSWindow, themeFrame: NSView?) -> NSRect {
+        if let themeFrame,
+           let rootLayer = themeFrame.layer,
+           let viewLayer = view.layer,
+           hasActiveLayerAnimation(from: viewLayer, upTo: rootLayer),
+           let pres = viewLayer.presentation(),
+           let rootPres = rootLayer.presentation() {
+            let rectInRoot = pres.convert(pres.bounds, to: rootPres)
+            return themeFrame.convert(rectInRoot, to: nil)
+        }
+        return view.convert(view.bounds, to: nil)
+    }
+
+    private static func hasActiveLayerAnimation(from leaf: CALayer, upTo root: CALayer) -> Bool {
+        var current: CALayer? = leaf
+        while let layer = current {
+            if !(layer.animationKeys()?.isEmpty ?? true) {
+                return true
+            }
+            if layer === root { break }
+            current = layer.superlayer
+        }
+        return false
+    }
+
+    private static func findToolbarView(in root: NSView) -> NSView? {
+        let cls = NSStringFromClass(type(of: root))
+        if cls == "NSToolbarView" || cls.contains("ToolbarView") {
+            return root
+        }
+        for sub in root.subviews {
+            if let found = findToolbarView(in: sub) { return found }
+        }
+        return nil
+    }
+
+    private static func findSplitView(in root: NSView) -> NSSplitView? {
+        if let split = root as? NSSplitView { return split }
+        for sub in root.subviews {
+            if let found = findSplitView(in: sub) { return found }
+        }
+        return nil
+    }
+
+    private static func findGlassView(in root: NSView) -> NSView? {
+        if NSStringFromClass(type(of: root)) == "NSGlassEffectView" { return root }
+        for sub in root.subviews {
+            if let found = findGlassView(in: sub) { return found }
+        }
+        return nil
     }
 }
