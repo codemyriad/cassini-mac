@@ -514,25 +514,22 @@ struct FloatingSidebarGlassModifier: ViewModifier {
 
     func apply() {
         guard let window, let rootView = window.contentView?.superview else { return }
-        visit(view: rootView, windowSize: window.frame.size)
-    }
-
-    private func visit(view: NSView, windowSize: CGSize) {
-        if let vev = view as? NSVisualEffectView,
-           !(vev is LegacyTintedSidebarBackground.BackdropEffectView),
-           !(vev.superview is LegacyTintedSidebarBackground.TintedBackdropView) {
-            let rect = vev.convert(vev.bounds, to: nil)
-            if rect.minX <= 2,
-               rect.width >= 150,
-               rect.width < windowSize.width - 10,
-               rect.height > 20,
-               rect.maxY >= windowSize.height - 2 {
+        var matching: [NSVisualEffectView] = []
+        var allSystemEffectViews: [NSVisualEffectView] = []
+        collectViews(in: rootView, windowSize: window.frame.size, matching: &matching, allSystemEffectViews: &allSystemEffectViews)
+        let tintHost = matching.last
+        for vev in allSystemEffectViews {
+            let existingTints = vev.subviews.compactMap { $0 as? TintOverlayView }
+            if vev === tintHost {
                 vev.material = .sidebar
                 vev.blendingMode = .behindWindow
                 vev.state = .active
                 let tint: TintOverlayView
-                if let existing = vev.subviews.compactMap({ $0 as? TintOverlayView }).first {
+                if let existing = existingTints.first {
                     tint = existing
+                    for duplicate in existingTints.dropFirst() {
+                        duplicate.removeFromSuperview()
+                    }
                 } else {
                     let created = TintOverlayView(frame: vev.bounds)
                     if let nonBackdrop = vev.subviews.first(where: {
@@ -546,10 +543,42 @@ struct FloatingSidebarGlassModifier: ViewModifier {
                 }
                 tint.frame = vev.bounds
                 tint.updateTintColor()
+            } else {
+                if matching.contains(where: { $0 === vev }) {
+                    vev.material = .sidebar
+                    vev.blendingMode = .behindWindow
+                    vev.state = .active
+                }
+                for stale in existingTints {
+                    stale.removeFromSuperview()
+                }
+            }
+        }
+    }
+
+    private func collectViews(
+        in view: NSView,
+        windowSize: CGSize,
+        matching: inout [NSVisualEffectView],
+        allSystemEffectViews: inout [NSVisualEffectView]
+    ) {
+        if let vev = view as? NSVisualEffectView,
+           !(vev is LegacyTintedSidebarBackground.BackdropEffectView),
+           !(vev.superview is LegacyTintedSidebarBackground.TintedBackdropView) {
+            allSystemEffectViews.append(vev)
+            let rect = vev.convert(vev.bounds, to: nil)
+            if !vev.isHiddenOrHasHiddenAncestor,
+               vev.alphaValue > 0.01,
+               rect.minX <= 2,
+               rect.width >= 150,
+               rect.width < windowSize.width - 10,
+               rect.height > 20,
+               rect.maxY >= windowSize.height - 2 {
+                matching.append(vev)
             }
         }
         for subview in view.subviews {
-            visit(view: subview, windowSize: windowSize)
+            collectViews(in: subview, windowSize: windowSize, matching: &matching, allSystemEffectViews: &allSystemEffectViews)
         }
     }
 }
