@@ -145,44 +145,85 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         XCTAssertTrue(failures.isEmpty, "[D-1199-item7] \(failures.joined(separator: "; "))")
     }
 
-    /// Item 22 (Alex, 1 Dec): Option E keeps Sidebar, Import, and Record as separate standard
-    /// toolbar buttons at macOS's own spacing; Import-to-Record drawn gap matches Sidebar-to-Import ±1 pt.
+    /// Item 22 (Alex, 1 Dec / 4 Dec): Option E keeps Sidebar, Import, and Record as separate standard
+    /// toolbar buttons at macOS's own spacing. On macOS 15, gaps are measured from button frames; on
+    /// macOS 26+, macOS places its sidebar toggle trailing after Import and Record, so compare drawn
+    /// Import-to-Record against Import-to-live-pill ±1 pt.
+    private func drawnToolbarGap(in img: PixelImage, leading: XCUIElement, trailing: XCUIElement) -> CGFloat {
+        let leadingRect = img.windowRect(for: leading.frame)
+        let trailingRect = img.windowRect(for: trailing.frame)
+        let ground = img.color(atPoint: CGPoint(x: trailingRect.maxX + 12, y: leadingRect.midY))
+        let leadingRight = img.drawnHorizontalBounds(inPointRect: leadingRect, against: ground, threshold: 8)?.right ?? leadingRect.maxX
+        let trailingLeft = img.drawnHorizontalBounds(inPointRect: trailingRect, against: ground, threshold: 8)?.left ?? trailingRect.minX
+        return trailingLeft - leadingRight
+    }
+
     @MainActor func testImportRecordGap() throws {
-        let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
-        defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
-        let toggleBtn = window.toolbars.buttons.matching(
-            NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
-        ).firstMatch
-        let importBtn = window.buttons["toolbar-import"].firstMatch
-        let recordBtn = window.buttons["toolbar-record"].firstMatch
-        XCTAssertTrue(toggleBtn.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(importBtn.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), app.debugDescription)
+        let isMacOS26OrLater = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
+        let importToRecordGap: CGFloat
+        do {
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            defer { app.terminate() }
+            let window = app.windows["cassini-library-window"]
+            let importBtn = window.buttons["toolbar-import"].firstMatch
+            let recordBtn = window.buttons["toolbar-record"].firstMatch
+            XCTAssertTrue(importBtn.waitForExistence(timeout: 20), app.debugDescription)
+            XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), app.debugDescription)
 
-        let shot = attachWindowScreenshot(window, name: "b19-item13-idle-light")
-        let img = try PixelImage(screenshot: shot, windowFrame: window.frame)
-        let toggleRect = img.windowRect(for: toggleBtn.frame)
-        let impRect = img.windowRect(for: importBtn.frame)
-        let recRect = img.windowRect(for: recordBtn.frame)
-        let ground = img.color(atPoint: CGPoint(x: recRect.maxX + 12, y: impRect.midY))
-        let toggleBounds = img.drawnHorizontalBounds(inPointRect: toggleRect, against: ground, threshold: 8)
-        let impBounds = img.drawnHorizontalBounds(inPointRect: impRect, against: ground, threshold: 8)
-        let recBounds = img.drawnHorizontalBounds(inPointRect: recRect, against: ground, threshold: 8)
-        let toggleRight = toggleBounds?.right ?? toggleRect.maxX
-        let impLeft = impBounds?.left ?? impRect.minX
-        let impRight = impBounds?.right ?? impRect.maxX
-        let recLeft = recBounds?.left ?? recRect.minX
+            if isMacOS26OrLater {
+                let shot = attachWindowScreenshot(window, name: "b19-item13-idle-light")
+                let img = try PixelImage(screenshot: shot, windowFrame: window.frame)
+                importToRecordGap = drawnToolbarGap(in: img, leading: importBtn, trailing: recordBtn)
+                XCTAssertGreaterThanOrEqual(importToRecordGap, 0.0, "[D-1199-item22] Import and Record overlapped (\(importToRecordGap))")
+            } else {
+                let toggleBtn = window.toolbars.buttons.matching(
+                    NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+                ).firstMatch
+                XCTAssertTrue(toggleBtn.waitForExistence(timeout: 20), app.debugDescription)
+                let shot = attachWindowScreenshot(window, name: "b19-item13-idle-light")
+                let img = try PixelImage(screenshot: shot, windowFrame: window.frame)
+                let toggleRect = img.windowRect(for: toggleBtn.frame)
+                let impRect = img.windowRect(for: importBtn.frame)
+                let recRect = img.windowRect(for: recordBtn.frame)
+                let sidebarToImportGap = impRect.minX - toggleRect.maxX
+                importToRecordGap = recRect.minX - impRect.maxX
+                print("[D-1199-item22] macOS <26 frame gaps: sidebarToImport=\(sidebarToImportGap), importToRecord=\(importToRecordGap) (toggle=\(toggleRect), import=\(impRect), record=\(recRect))")
+                XCTAssertGreaterThanOrEqual(sidebarToImportGap, 0.0, "[D-1199-item22] Sidebar toggle and Import overlapped (\(sidebarToImportGap))")
+                XCTAssertGreaterThanOrEqual(importToRecordGap, 0.0, "[D-1199-item22] Import and Record overlapped (\(importToRecordGap))")
+                XCTAssertEqual(
+                    importToRecordGap,
+                    sidebarToImportGap,
+                    accuracy: 1.0,
+                    "[D-1199-item22] Import-to-Record frame gap (\(importToRecordGap)) must match Sidebar-to-Import (\(sidebarToImportGap)) ±1 pt"
+                )
+                return
+            }
+        }
 
-        let sidebarToImportGap = impLeft - toggleRight
-        let importToRecordGap = recLeft - impRight
-        XCTAssertGreaterThanOrEqual(sidebarToImportGap, 0.0, "[D-1199-item22] Sidebar toggle and Import overlapped (\(sidebarToImportGap))")
-        XCTAssertGreaterThanOrEqual(importToRecordGap, 0.0, "[D-1199-item22] Import and Record overlapped (\(importToRecordGap))")
+        // macOS 26+: compare Import-to-Record against Import-to-live-pill ±1 pt.
+        let recApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: seededRecordingArgs())
+        defer { recApp.terminate() }
+        let recWin = recApp.windows["cassini-library-window"]
+        let recImportBtn = recWin.buttons["toolbar-import"].firstMatch
+        let recRecordBtn = recWin.buttons["toolbar-record"].firstMatch
+        XCTAssertTrue(recRecordBtn.waitForExistence(timeout: 20), recApp.debugDescription)
+        XCTAssertTrue(recImportBtn.waitForExistence(timeout: 10), recApp.debugDescription)
+        recRecordBtn.click()
+        if recWin.sheets.buttons["record-first-start"].waitForExistence(timeout: 3) {
+            recWin.sheets.buttons["record-first-start"].click()
+        }
+        let pill = recWin.descendants(matching: .any)["toolbar-live-pill"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), recApp.debugDescription)
+        let pillShot = recWin.screenshot()
+        let pillImg = try PixelImage(screenshot: pillShot, windowFrame: recWin.frame)
+        let importToPillGap = drawnToolbarGap(in: pillImg, leading: recImportBtn, trailing: pill)
+        print("[D-1199-item22] macOS >=26 drawn gaps: importToRecord=\(importToRecordGap), importToPill=\(importToPillGap)")
+        XCTAssertGreaterThanOrEqual(importToPillGap, 0.0, "[D-1199-item22] Import and live pill overlapped (\(importToPillGap))")
         XCTAssertEqual(
+            importToPillGap,
             importToRecordGap,
-            sidebarToImportGap,
             accuracy: 1.0,
-            "[D-1199-item22] Import-to-Record drawn gap (\(importToRecordGap)) must match Sidebar-to-Import (\(sidebarToImportGap)) ±1 pt"
+            "[D-1199-item22] Import-to-live-pill drawn gap (\(importToPillGap)) must match Import-to-Record (\(importToRecordGap)) ±1 pt"
         )
     }
 
@@ -280,6 +321,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
     /// Item 11 (live pill): toolbar-live-pill always appears reliably in sidebar toolbar across
     /// all 5 D-1195 scenarios x 5 iterations at 1120x720 and 920x720.
     @MainActor func testLivePillAlwaysInSidebarToolbar() throws {
+        let isMacOS26OrLater = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
         let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
         var failures: [String] = []
 
@@ -306,6 +348,13 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             let idleImportFrame = importBtn.frame
             let idleRecordFrame = recordBtn.frame
             let idleSidebarFrame = sidebarToggle.exists ? sidebarToggle.frame : nil
+            var idleImportToRecordGap: CGFloat?
+            if isMacOS26OrLater {
+                let idleShot = window.screenshot()
+                if let idleImg = try? PixelImage(screenshot: idleShot, windowFrame: window.frame) {
+                    idleImportToRecordGap = drawnToolbarGap(in: idleImg, leading: importBtn, trailing: recordBtn)
+                }
+            }
 
             func dismissRecordFirstSheetIfNeeded() {
                 if window.sheets.buttons["record-first-start"].waitForExistence(timeout: 2) {
@@ -372,20 +421,30 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                     checkLivePill(scenario: "start-stop-\(sub)", iteration: iteration)
                     if iteration == 1 && sub == 1 {
                         let pillShot = attachWindowScreenshot(window, name: "b19-item11-live-pill-\(size)-light")
-                        if let img = try? PixelImage(screenshot: pillShot, windowFrame: window.frame),
-                           sidebarToggle.exists {
+                        if let img = try? PixelImage(screenshot: pillShot, windowFrame: window.frame) {
                             let pill = window.descendants(matching: .any)["toolbar-live-pill"].firstMatch
-                            let tRect = img.windowRect(for: sidebarToggle.frame)
-                            let iRect = img.windowRect(for: importBtn.frame)
-                            let pRect = img.windowRect(for: pill.frame)
-                            let ground = img.color(atPoint: CGPoint(x: pRect.maxX + 12, y: iRect.midY))
-                            let tRight = img.drawnHorizontalBounds(inPointRect: tRect, against: ground, threshold: 8)?.right ?? tRect.maxX
-                            let iBounds = img.drawnHorizontalBounds(inPointRect: iRect, against: ground, threshold: 8)
-                            let pLeft = img.drawnHorizontalBounds(inPointRect: pRect, against: ground, threshold: 8)?.left ?? pRect.minX
-                            let sidebarToImport = (iBounds?.left ?? iRect.minX) - tRight
-                            let importToPill = pLeft - (iBounds?.right ?? iRect.maxX)
-                            if abs(importToPill - sidebarToImport) > 1.0 {
-                                failures.append("Live pill drawn gap (\(importToPill)) != Sidebar-to-Import (\(sidebarToImport)) ±1 pt (\(size))")
+                            if isMacOS26OrLater {
+                                let importToPill = drawnToolbarGap(in: img, leading: importBtn, trailing: pill)
+                                if let importToRecord = idleImportToRecordGap {
+                                    print("[D-1199-item11-live-pill] macOS >=26 (\(size)) drawn gaps: importToRecord=\(importToRecord), importToPill=\(importToPill)")
+                                    if abs(importToPill - importToRecord) > 1.0 {
+                                        failures.append("Live pill drawn gap (\(importToPill)) != Import-to-Record (\(importToRecord)) ±1 pt (\(size))")
+                                    }
+                                } else {
+                                    failures.append("Could not measure idle Import-to-Record drawn gap (\(size))")
+                                }
+                            } else if sidebarToggle.exists {
+                                let tRect = img.windowRect(for: sidebarToggle.frame)
+                                let iRect = img.windowRect(for: importBtn.frame)
+                                let pRect = img.windowRect(for: pill.frame)
+                                let sidebarToImport = iRect.minX - tRect.maxX
+                                let importToPill = pRect.minX - iRect.maxX
+                                print("[D-1199-item11-live-pill] macOS <26 (\(size)) frame gaps: sidebarToImport=\(sidebarToImport), importToPill=\(importToPill) (toggle=\(tRect), import=\(iRect), pill=\(pRect))")
+                                if abs(importToPill - sidebarToImport) > 1.0 {
+                                    failures.append("Live pill frame gap (\(importToPill)) != Sidebar-to-Import (\(sidebarToImport)) ±1 pt (\(size))")
+                                }
+                            } else {
+                                failures.append("Sidebar toggle missing while recording (\(size))")
                             }
                         }
                     }

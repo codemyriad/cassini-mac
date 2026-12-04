@@ -63,20 +63,30 @@ final class D1198MeetingListTests: AcceptanceTestCase {
         XCTAssertGreaterThan(cards.count, 0, "Expected meeting-card-* elements")
 
         let sidebarGround = img.color(atPoint: CGPoint(x: 4, y: searchRect.maxY + 6))
+        guard let searchBounds = img.drawnHorizontalBounds(inPointRect: searchRect, against: sidebarGround, threshold: 6) else {
+            XCTFail("[D-1198-item3] Could not locate drawn search field bounds inside \(searchRect)")
+            return
+        }
+        var cardSummaries: [String] = []
         var failures: [String] = []
         for i in 0..<min(cards.count, 4) {
             let card = cards.element(boundBy: i)
             let cardRect = img.windowRect(for: card.frame)
-            // Alex (1 Dec): measure from the card's own frame (not from the 8% light hairline).
-            let left = cardRect.minX
-            let right = cardRect.maxX
-            if abs(left - searchRect.minX) > 1.0 {
-                failures.append("Card \(i) left \(left) != search left \(searchRect.minX) ±1")
+            let scanRect = cardRect.insetBy(dx: 4, dy: 0)
+            let rowGround = img.color(atPoint: CGPoint(x: 4, y: cardRect.midY))
+            guard let cardBounds = img.drawnHorizontalBounds(inPointRect: scanRect, against: rowGround, threshold: 6) else {
+                failures.append("Card \(i) drawn bounds not found inside \(scanRect)")
+                continue
             }
-            if abs(right - searchRect.maxX) > 1.0 {
-                failures.append("Card \(i) right \(right) != search right \(searchRect.maxX) ±1")
+            cardSummaries.append("c\(i)=\(cardBounds.left)..\(cardBounds.right)")
+            if abs(cardBounds.left - searchBounds.left) > 1.0 {
+                failures.append("Card \(i) drawn left \(cardBounds.left) != search drawn left \(searchBounds.left) ±1")
+            }
+            if abs(cardBounds.right - searchBounds.right) > 1.0 {
+                failures.append("Card \(i) drawn right \(cardBounds.right) != search drawn right \(searchBounds.right) ±1")
             }
         }
+        print("[D-1198-item3] search=\(searchBounds.left)..\(searchBounds.right), \(cardSummaries.joined(separator: ", "))")
 
         XCTAssertTrue(failures.isEmpty, "[D-1198-item3] \(failures.joined(separator: "; "))")
     }
@@ -98,8 +108,10 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             let beforeShot = attachWindowScreenshot(window, name: "b19-item12-before-\(scheme)")
             let beforeImg = try PixelImage(screenshot: beforeShot, windowFrame: windowFrame)
             let rowRect = beforeImg.windowRect(for: unselected.frame)
+            let scanRect = rowRect.insetBy(dx: 4, dy: 0)
             let sidebarGround = beforeImg.color(atPoint: CGPoint(x: 4, y: rowRect.midY))
-            let drawnX = beforeImg.drawnHorizontalBounds(inPointRect: rowRect, against: sidebarGround, threshold: 16)
+            let drawnX = beforeImg.drawnHorizontalBounds(inPointRect: scanRect, against: sidebarGround, threshold: 6)
+            print("[D-1198-item12] drawnX=\(drawnX.map { "\($0.left)..\($0.right)" } ?? "nil") (\(scheme))")
             let cardRect = CGRect(
                 x: drawnX?.left ?? rowRect.minX,
                 y: rowRect.minY + 3,
