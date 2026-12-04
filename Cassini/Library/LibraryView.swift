@@ -859,11 +859,11 @@ struct LibraryView: View {
                 sidebarRecordToolbarButton
             }
         }
+        .padding(.leading, showsLiveToolbarPill ? 3 : 4)
         .background(alignment: .trailing) {
             ToolbarOverlayEdgeAnchor(role: .leadingEnd, window: windowRef.window)
                 .frame(width: 1, height: 1)
         }
-        .padding(.trailing, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("")
     }
