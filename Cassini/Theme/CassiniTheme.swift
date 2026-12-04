@@ -120,7 +120,7 @@ struct LegacyTintedSidebarBackground: NSViewRepresentable {
         private func animateBackdrop(to target: CGFloat, duration: TimeInterval) {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = duration
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeInOut)
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 visualEffect.animator().alphaValue = target
                 tintView.animator().alphaValue = target
             }
