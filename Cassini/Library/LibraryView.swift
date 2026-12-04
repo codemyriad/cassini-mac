@@ -823,6 +823,22 @@ struct LibraryView: View {
         .accessibilityIdentifier("")
     }
 
+    #if compiler(>=6.2)
+    @available(macOS 26.0, *)
+    private var modernTrailingToolbarControl: some View {
+        HStack(spacing: 0) {
+            if showsLiveToolbarPill {
+                liveRecordingToolbarControl(height: standardToolbarPillHeight)
+            } else {
+                sidebarRecordToolbarButton
+            }
+        }
+        .padding(.trailing, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("")
+    }
+    #endif
+
     /// Option E (Alex, 3–4 Dec; D-1199 items 15–16, 20–22):
     /// On macOS 15, keep the system sidebar button and place Import + Record/live pill right after it.
     /// On macOS 26+, hide the system sidebar toggle and keep Sidebar toggle (36 pt circle),
@@ -841,17 +857,10 @@ struct LibraryView: View {
                     sidebarImportButton
                 }
                 .sharedBackgroundVisibility(.hidden)
-                if showsLiveToolbarPill {
-                    ToolbarItem(placement: .primaryAction) {
-                        liveRecordingToolbarControl(height: standardToolbarPillHeight)
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .primaryAction) {
-                        sidebarRecordToolbarButton
-                    }
-                    .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .primaryAction) {
+                    modernTrailingToolbarControl
                 }
+                .sharedBackgroundVisibility(.hidden)
                 ToolbarSpacer(.flexible, placement: .primaryAction)
             } else {
                 ToolbarItem(placement: .primaryAction) {
@@ -887,17 +896,10 @@ struct LibraryView: View {
                 sidebarImportButton
             }
             .sharedBackgroundVisibility(.hidden)
-            if showsLiveToolbarPill {
-                ToolbarItem(placement: .navigation) {
-                    liveRecordingToolbarControl(height: standardToolbarPillHeight)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItem(placement: .navigation) {
-                    sidebarRecordToolbarButton
-                }
-                .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .navigation) {
+                modernTrailingToolbarControl
             }
+            .sharedBackgroundVisibility(.hidden)
         } else {
             ToolbarItem(placement: .navigation) {
                 legacyCombinedToolbarGroup
@@ -1043,17 +1045,9 @@ struct LibraryView: View {
                 transcribedOnAnotherDevice: detail.meeting.transcribedOnAnotherDevice
             )
             let titleMaxWidth: CGFloat = toolbarWidth < 660 ? 110 : toolbarWidth < 960 ? 180 : 320
-            // Item 25 & Item 13: 12 pt from sidebar edge when docked (0 pt + ~12 pt detail toolbar margin)
-            // and 12 pt after Record when closed. On macOS <26 `legacyCombinedToolbarGroup` already adds
-            // 4 pt trailing padding so leadingInset stays 0 and never snaps after split view finishes.
-            let leadingInset: CGFloat = {
-                #if compiler(>=6.2)
-                if #available(macOS 26.0, *) {
-                    return showsToolbarInSidebar ? 0 : 4
-                }
-                #endif
-                return 0
-            }()
+            // Item 25 & Item 13: 12 pt from sidebar edge when docked (~12 pt detail toolbar margin)
+            // and 12 pt after Record when closed via identical trailing padding on both toolbars'
+            // trailing group/control (zero state-dependent inset on the title).
             // Item 24 (approved fallback) & Item 25: scroll-driven opacity + 6 pt rise.
             // Item isn't mounted when hidden (progress == 0 or floating sidebar open) so it takes no toolbar width.
             let progress = detail.compactHeaderProgress
@@ -1064,7 +1058,6 @@ struct LibraryView: View {
                 maxWidth: titleMaxWidth,
                 onCommit: { newTitle in rename.renameInline(detail.meeting, to: newTitle) }
             )
-            .padding(.leading, leadingInset)
             .opacity(progress)
             .offset(y: (1 - progress) * 6)
             .allowsHitTesting(progress > 0.01)

@@ -1151,5 +1151,149 @@ extension ScrollEdgeChrome {
         }
         return false
     }
+
+    @MainActor
+    static func probeLibraryTitleTrajectoryForDiagnostic() {
+        let store = LibraryStore.shared
+        store.start()
+        let deadline = Date(timeIntervalSinceNow: 3.0)
+        while !store.loaded && Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        guard let saved = store.meetings
+            .filter({ $0.state.lifecycle == .saved })
+            .max(by: { ($0.durationMs ?? 0) < ($1.durationMs ?? 0) }) else {
+            FileHandle.standardError.write(Data("TITLE_PROBE: no saved meeting\n".utf8))
+            return
+        }
+        store.selectedKey = saved.libraryKey
+        MeetingNavigation.shared.open(saved, frozen: true, activate: false)
+
+        let controller = NSHostingController(rootView: LibraryView())
+        controller.sceneBridgingOptions = .all
+        let window = NSWindow(contentViewController: controller)
+        window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
+        window.setContentSize(NSSize(width: 1120, height: 720))
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        defer {
+            window.close()
+            store.stop()
+            MeetingNavigation.shared.back()
+        }
+
+        let openDeadline = Date(timeIntervalSinceNow: 3.0)
+        while MeetingNavigation.shared.savedDetail == nil && Date() < openDeadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        guard let themeFrame = window.contentView?.superview else {
+            FileHandle.standardError.write(Data("TITLE_PROBE: missing themeFrame\n".utf8))
+            return
+        }
+
+        let scrollDeadline = Date(timeIntervalSinceNow: 2.0)
+        var scrolledDetail = false
+        while Date() < scrollDeadline {
+            pumpWindowLayout(window)
+            let scrollViews = collectViews(themeFrame).compactMap { $0 as? NSScrollView }
+            if let sv = scrollViews.first(where: { $0.accessibilityIdentifier() == "meeting-transcript" })
+                ?? scrollViews.first(where: {
+                    let r = $0.convert($0.bounds, to: nil)
+                    return r.minX > 350 && $0.bounds.height > 200
+                }),
+               let doc = sv.documentView {
+                let targetY = max(240, min(doc.bounds.height - sv.contentView.bounds.height, 400))
+                if targetY > 60 {
+                    sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+                    sv.reflectScrolledClipView(sv.contentView)
+                    scrolledDetail = true
+                    break
+                }
+            }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        if (MeetingNavigation.shared.savedDetail?.compactHeaderProgress ?? 0) < 0.9 {
+            MeetingNavigation.shared.savedDetail?.compactHeaderProgress = 1.0
+            MeetingNavigation.shared.savedDetail?.compactHeader = true
+        }
+        pumpWindowLayout(window)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+
+        var visitedAX = Set<ObjectIdentifier>()
+        func findAXWindowRect(id targetId: String, in node: AnyObject) -> NSRect? {
+            guard visitedAX.insert(ObjectIdentifier(node)).inserted else { return nil }
+            if let ax = node as? NSAccessibilityProtocol, ax.accessibilityIdentifier() == targetId {
+                if let view = node as? NSView {
+                    let r = view.convert(view.bounds, to: nil)
+                    if r.width > 0 && r.height > 0 { return r }
+                } else {
+                    let f = ax.accessibilityFrame()
+                    if f.width > 0 && f.height > 0 {
+                        return NSRect(x: f.minX - window.frame.minX, y: f.minY - window.frame.minY, width: f.width, height: f.height)
+                    }
+                }
+            }
+            if let view = node as? NSView {
+                for sub in view.subviews {
+                    if let r = findAXWindowRect(id: targetId, in: sub) { return r }
+                }
+            }
+            if let ax = node as? NSAccessibilityProtocol {
+                for child in ax.accessibilityChildren() ?? [] {
+                    if let r = findAXWindowRect(id: targetId, in: child as AnyObject) {
+                        return r
+                    }
+                }
+            }
+            return nil
+        }
+
+        func logSample(_ phase: String, _ ms: Int) {
+            let splitMaxX: CGFloat = collectViews(themeFrame)
+                .compactMap { $0 as? NSSplitView }
+                .first?
+                .subviews
+                .first
+                .map { $0.convert($0.bounds, to: nil).maxX } ?? -1
+            visitedAX.removeAll(keepingCapacity: true)
+            let rec = findAXWindowRect(id: "toolbar-record", in: themeFrame)
+            visitedAX.removeAll(keepingCapacity: true)
+            let tit = findAXWindowRect(id: "meeting-window-title", in: themeFrame)
+            let toolbarBoxes = collectViews(themeFrame).compactMap { view -> String? in
+                let cls = NSStringFromClass(type(of: view))
+                guard cls.contains("ToolbarItemViewer") || cls.contains("NSHostingView") else { return nil }
+                let r = view.convert(view.bounds, to: nil)
+                guard r.width >= 16 && r.minY >= window.contentLayoutRect.maxY - 4 && r.height < 60 else { return nil }
+                return String(format: "%@:%.2f..%.2f", cls.contains("ToolbarItemViewer") ? "V" : "H", r.minX, r.maxX)
+            }.joined(separator: ",")
+            let recS = rec.map { String(format: "%.2f..%.2f", $0.minX, $0.maxX) } ?? "nil"
+            let titS = tit.map { String(format: "%.2f..%.2f", $0.minX, $0.maxX) } ?? "nil"
+            let line = String(format: "TITLE_PROBE %@ t=%d scrolled=%d progress=%.2f splitMaxX=%.2f rec=%@ title=%@ boxes=[%@]\n",
+                              phase, ms, scrolledDetail ? 1 : 0,
+                              MeetingNavigation.shared.savedDetail?.compactHeaderProgress ?? -1,
+                              splitMaxX, recS, titS, toolbarBoxes)
+            FileHandle.standardError.write(Data(line.utf8))
+        }
+
+        logSample("INIT_OPEN", 0)
+        NotificationCenter.default.post(name: .cassiniToggleSidebar, object: nil)
+        for step in 0...45 {
+            logSample("CLOSE", step * 20)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        logSample("SETTLED_CLOSED", 1200)
+
+        NotificationCenter.default.post(name: .cassiniToggleSidebar, object: nil)
+        for step in 0...45 {
+            logSample("OPEN", step * 20)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        logSample("SETTLED_OPEN", 1200)
+    }
 }
 #endif
