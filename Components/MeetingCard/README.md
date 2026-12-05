@@ -1,7 +1,21 @@
-# W2.3 meeting card surface
+# MeetingCard
 
-`MeetingCard(isSelected:content:)` is a generic visual container for caller-owned row content. It implements the rest and neutral selected lift from Row-Mac / L-19. All colours come from `CassiniTokens`, including sRGB mixtures; no palette is copied here. Rest uses the `card-rest` role in both modes (light `#FAFAFB`, dark `#171A20`). Selected light uses `surface`; selected dark mixes `ink` 7% into `raised`. Selected borders mix `ink` 55% / 50% into `surface` respectively.
+Neutral meeting card surface for desktop Library and Search lists (`D-1199` item 32, `D115 §6`).
 
-Named metrics follow the canvas: radius 7, interior padding 8 vertical / 10 horizontal, border 1, selected inset 0.5, inter-card gap 6. The selected outline draws a combined 1.5 pt inner stroke. Light selection has token `ink` at 12% opacity, y 2 and native shadow radius 4; dark and resting cards have no shadow. Padding is inside the 1 pt border, so the content origin is 11 pt horizontally and 9 pt vertically from the outer edge.
+## States
 
-This component is wired into the main `Cassini` app target via `project.yml`. Callers own localized text, secondary ink, badge placement, truncation, list selection, keyboard navigation, and accessibility structure.
+- **Radius:** `10 pt` continuous rounded rectangle, `7 pt` vertical gap between cards within a day.
+- **At rest:**
+  - Dark: glass card — white at `4.5%` fill with a `7%` `1 pt` hairline border.
+  - Light: solid `#FFFFFF` fill with an `8%` black `1 pt` hairline border and a `1 pt` shadow.
+- **Hover:** `0.1 s` ease-in-out fade as the pointer crosses the card.
+  - Dark: white at `8.5%` fill with an `11%` hairline border.
+  - Light: `#F7F8FA` fill with an `11%` black hairline border.
+- **Pressed:** selects on mouse down with a slightly deeper accent tint (`28%` dark / `18%` light) and a `1.5 pt` accent ring while held.
+- **Selected (window in front, `appearsActive == true`):** macOS `selectedContentBackgroundColor` softened to a `20%` (dark) / `11%` (light) tint with a `1.5 pt` accent ring.
+- **Selected (window in background, `appearsActive == false`):** keeps its rest fill with a `1.5 pt` grey ring (`unemphasizedSelectedContentBackgroundColor`).
+- **Right-click (context menu open):** `1.5 pt` accent ring (`selectedContentBackgroundColor`) on the card's edge, with no fill tint.
+
+## Host responsibilities
+
+The host owns selection, keyboard navigation, context menus (`LibraryRowOpenAnchor`), and card interior layout.

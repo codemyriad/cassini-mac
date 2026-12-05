@@ -37,12 +37,14 @@ struct CassiniApp: App {
             CommandLine.arguments.contains("--browser-capture-self-test") ||
             CommandLine.arguments.contains("--voices-self-test") || CommandLine.arguments.contains("--models-network-self-test") || CommandLine.arguments.contains("--parakeet-self-test") ||
             (RecordingFixture.enabled && CommandLine.arguments.contains("--fixture-windowless-launch"))
+        let librarySize = ScreenshotFixture.requestedLibrarySize ?? NSSize(width: 1120, height: 720)
         #else
         let suppressWindow = false
+        let librarySize = NSSize(width: 1120, height: 720)
         #endif
         Window(UXText.text("app.name"), id: "library") { LibraryView().tint(CassiniTheme.sceneTint) }
             .defaultLaunchBehavior(suppressWindow ? .suppressed : .presented)
-            .defaultSize(width: 1120, height: 720)
+            .defaultSize(width: librarySize.width, height: librarySize.height)
             .windowToolbarStyle(.unified)
             .commands { AppCommands() }
 

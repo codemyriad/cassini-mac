@@ -2,6 +2,7 @@
 import AppKit
 import CassiniLibrary
 import CassiniSpectrogram
+import QuartzCore
 import SwiftUI
 
 /// Native macOS sidebar material (`HARMONY 10.14`, `L-42`: Mac keeps the native sidebar material;
@@ -26,6 +27,117 @@ struct NativeSidebarMaterial: NSViewRepresentable {
     }
 }
 
+/// Tinted macOS 15 sidebar backdrop layering the panel colour (`#F6F6F7` light / `#181A1F` dark)
+/// over `NativeSidebarMaterial` at `CassiniTheme.legacySidebarTintOpacity` so cards stay on top
+/// with subtle wallpaper bleed without overwhelming legibility. Animates both material and tint
+/// together on AppKit `NSAnimationContext` when `fadeDuration > 0` so no raw-material flash occurs.
+struct LegacyTintedSidebarBackground: NSViewRepresentable {
+    var isVisible: Bool = true
+    var fadeDuration: TimeInterval = 0
+
+    final class BackdropEffectView: NSVisualEffectView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+    }
+
+    final class TintedBackdropView: NSView {
+        private let visualEffect = BackdropEffectView()
+        private let tintView = NSView()
+        private var lastIsVisible: Bool?
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            canDrawSubviewsIntoLayer = false
+
+            visualEffect.material = .sidebar
+            visualEffect.blendingMode = .behindWindow
+            visualEffect.state = .active
+            visualEffect.autoresizingMask = [.width, .height]
+            visualEffect.frame = bounds
+            addSubview(visualEffect)
+
+            tintView.wantsLayer = true
+            tintView.autoresizingMask = [.width, .height]
+            tintView.frame = bounds
+            addSubview(tintView)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            updateTintColor()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateTintColor()
+        }
+
+        override func layout() {
+            super.layout()
+            visualEffect.frame = bounds
+            tintView.frame = bounds
+        }
+
+        func updateTintColor() {
+            tintView.layer?.backgroundColor = CassiniTheme.nsLegacySidebarTint(for: effectiveAppearance).cgColor
+        }
+
+        func apply(isVisible: Bool, fadeDuration: TimeInterval) {
+            updateTintColor()
+            let target: CGFloat = isVisible ? 1.0 : 0.0
+            if lastIsVisible == nil {
+                lastIsVisible = isVisible
+                if fadeDuration > 0 && isVisible {
+                    visualEffect.alphaValue = 0.0
+                    tintView.alphaValue = 0.0
+                    Task { @MainActor [weak self] in
+                        await Task.yield()
+                        guard let self, self.lastIsVisible == true else { return }
+                        self.animateBackdrop(to: 1.0, duration: fadeDuration)
+                    }
+                } else {
+                    visualEffect.alphaValue = target
+                    tintView.alphaValue = target
+                }
+                return
+            }
+            guard lastIsVisible != isVisible else { return }
+            lastIsVisible = isVisible
+            if fadeDuration > 0 {
+                animateBackdrop(to: target, duration: fadeDuration)
+            } else {
+                visualEffect.alphaValue = target
+                tintView.alphaValue = target
+            }
+        }
+
+        private func animateBackdrop(to target: CGFloat, duration: TimeInterval) {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = duration
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                visualEffect.animator().alphaValue = target
+                tintView.animator().alphaValue = target
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> TintedBackdropView {
+        let view = TintedBackdropView()
+        view.apply(isVisible: isVisible, fadeDuration: fadeDuration)
+        return view
+    }
+
+    func updateNSView(_ nsView: TintedBackdropView, context: Context) {
+        nsView.apply(isVisible: isVisible, fadeDuration: fadeDuration)
+    }
+}
+
 /// Semantic colour roles for the macOS app, backed by `CassiniTokens` (`brand/tokens.json` `5e0c34e`).
 enum CassiniTheme {
     /// All decided roles from `brand/tokens.json` are wired in Phase 1 WP1: Foundations.
@@ -43,6 +155,14 @@ enum CassiniTheme {
     static let nsPaneGround: NSColor = CassiniTokens.ns.ground
     static let windowGround = CassiniTokens.ground
     static let surface = CassiniTokens.surface
+    /// Meeting & recording page background (D-1199 item 33): light mode stays white (`surface`),
+    /// dark mode stays `ground` (`#0D1015`) so the sidebar reads as its own lighter layer.
+    static let meetingPageBackground = Color(nsColor: NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return dark
+            ? CassiniTokens.groundEntry.resolvedNSColor(dark: true)
+            : CassiniTokens.surfaceEntry.resolvedNSColor(dark: false)
+    })
     static let raised = CassiniTokens.raised
     static let subtleWash = CassiniTokens.sunken
     static let cardRest = CassiniTokens.cardRest
@@ -54,6 +174,27 @@ enum CassiniTheme {
     /// Mock/test reference values only (HARMONY 10.14: live Mac sidebars use `NativeSidebarMaterial`).
     static let sidebarReference = CassiniTokens.sidebar
     static let sidebarMacReference = CassiniTokens.sidebarMac
+    /// Tunable opacity for the macOS 15 sidebar tint over `NativeSidebarMaterial` (D-1199, Alex 4 Dec).
+    static let legacySidebarTintOpacity: Double = 0.60
+    private static let legacySidebarPanelLight: NSColor = {
+        let base = CassiniTokens.sidebarEntry.resolvedNSColor(dark: false)
+        let surface = CassiniTokens.surfaceEntry.resolvedNSColor(dark: false)
+        return base.blended(withFraction: 0.53, of: surface) ?? base
+    }()
+    private static let legacySidebarPanelDark: NSColor = {
+        let base = CassiniTokens.sidebarEntry.resolvedNSColor(dark: true)
+        let ground = CassiniTokens.groundEntry.resolvedNSColor(dark: true)
+        return base.blended(withFraction: 0.27, of: ground) ?? base
+    }()
+    static let legacySidebarTint = Color(nsColor: adaptiveNS(
+        light: legacySidebarPanelLight,
+        dark: legacySidebarPanelDark
+    )).opacity(legacySidebarTintOpacity)
+    static func nsLegacySidebarTint(for appearance: NSAppearance) -> NSColor {
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let panel = dark ? legacySidebarPanelDark : legacySidebarPanelLight
+        return panel.withAlphaComponent(legacySidebarTintOpacity)
+    }
 
     // Neutral pills & secondary buttons: `ink` at 10% over whatever is behind (L-46, L-54; HARMONY 10.15)
     static let neutralPillFill = CassiniTokens.ink.opacity(0.10)
@@ -116,6 +257,16 @@ enum CassiniTheme {
     // Record & spectrogram roles (L-07, L-20; HARMONY 10.2, 10.3)
     static let nsRecord: NSColor = CassiniTokens.ns.record
     static let record = CassiniTokens.record
+    static let recordHover: Color = {
+        let base = CassiniTokens.recordEntry.resolvedNSColor(dark: false).usingColorSpace(.sRGB) ?? CassiniTokens.ns.record
+        let white = CassiniTokens.onRecordEntry.resolvedNSColor(dark: false).usingColorSpace(.sRGB) ?? NSColor.white
+        return Color(nsColor: base.blended(withFraction: 0.10, of: white) ?? base)
+    }()
+    static let recordPressed: Color = {
+        let base = CassiniTokens.recordEntry.resolvedNSColor(dark: false).usingColorSpace(.sRGB) ?? CassiniTokens.ns.record
+        let black = NSColor.black.usingColorSpace(.sRGB) ?? NSColor.black
+        return Color(nsColor: base.blended(withFraction: 0.12, of: black) ?? base)
+    }()
     static let nsRecordInk: NSColor = CassiniTokens.ns.recordInk
     static let recordInk = CassiniTokens.recordInk
     static let recordTint = CassiniTokens.recordTint
@@ -164,6 +315,17 @@ enum CassiniTheme {
     static let inverseAccent = CassiniTokens.inverseAccent
     static let scrim = CassiniTokens.scrim
     static let shadow = CassiniTokens.shadow
+    /// Floating sidebar right-edge-only shadow (D-1199 item 11: rgba(20,22,28,.16) light, rgba(0,0,0,.55) dark).
+    static let floatingSidebarRightShadow: Color = {
+        let light = CassiniTokens.inkEntry.resolvedNSColor(dark: false)
+            .blended(withFraction: 0.38, of: CassiniTokens.groundEntry.resolvedNSColor(dark: true))
+            ?? CassiniTokens.shadowEntry.resolvedNSColor(dark: false)
+        let dark = CassiniTokens.shadowEntry.resolvedNSColor(dark: true)
+        return Color(nsColor: adaptiveNS(
+            light: light.withAlphaComponent(0.16),
+            dark: dark.withAlphaComponent(0.55)
+        ))
+    }()
     static let toastUsesInverse = true
 
     // Speaker & avatar roles (L-14, L-41; HARMONY 10.10–10.12)

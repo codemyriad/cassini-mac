@@ -610,6 +610,111 @@
           "text": "Ainda não transcrito."
         }
       }
+    },
+    {
+      "id": "mac.library.starred.empty",
+      "en": "No starred meetings",
+      "l10n": {
+        "it": {
+          "text": "Nessuna riunione con stella"
+        },
+        "fr": {
+          "text": "Aucune réunion favorite"
+        },
+        "es": {
+          "text": "No hay reuniones destacadas"
+        },
+        "pt-BR": {
+          "text": "Nenhuma reunião com estrela"
+        },
+        "pt-PT": {
+          "text": "Sem reuniões com estrela"
+        }
+      }
+    },
+    {
+      "id": "mac.meeting.showMeetings",
+      "en": "Show Meetings",
+      "l10n": {
+        "it": {
+          "text": "Mostra riunioni"
+        },
+        "fr": {
+          "text": "Afficher les réunions"
+        },
+        "es": {
+          "text": "Mostrar reuniones"
+        },
+        "pt-BR": {
+          "text": "Mostrar reuniões"
+        },
+        "pt-PT": {
+          "text": "Mostrar reuniões"
+        }
+      }
+    },
+    {
+      "id": "mac.sidebar.show",
+      "en": "Show Sidebar",
+      "l10n": {
+        "it": {
+          "text": "Mostra barra laterale"
+        },
+        "fr": {
+          "text": "Afficher la barre latérale"
+        },
+        "es": {
+          "text": "Mostrar barra lateral"
+        },
+        "pt-BR": {
+          "text": "Mostrar barra lateral"
+        },
+        "pt-PT": {
+          "text": "Mostrar barra lateral"
+        }
+      }
+    },
+    {
+      "id": "mac.sidebar.hide",
+      "en": "Hide Sidebar",
+      "l10n": {
+        "it": {
+          "text": "Nascondi barra laterale"
+        },
+        "fr": {
+          "text": "Masquer la barre latérale"
+        },
+        "es": {
+          "text": "Ocultar barra lateral"
+        },
+        "pt-BR": {
+          "text": "Ocultar barra lateral"
+        },
+        "pt-PT": {
+          "text": "Ocultar barra lateral"
+        }
+      }
+    },
+    {
+      "id": "mac.search.searching",
+      "en": "Searching…",
+      "l10n": {
+        "it": {
+          "text": "Ricerca…"
+        },
+        "fr": {
+          "text": "Recherche…"
+        },
+        "es": {
+          "text": "Buscando…"
+        },
+        "pt-BR": {
+          "text": "Buscando…"
+        },
+        "pt-PT": {
+          "text": "A pesquisar…"
+        }
+      }
     }
   ]
 }

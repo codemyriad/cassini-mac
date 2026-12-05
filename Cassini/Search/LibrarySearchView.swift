@@ -109,8 +109,20 @@ struct LibrarySearchSidebarContent: View {
                         .accessibilityIdentifier("search-own")
                 }.padding(.horizontal,10).padding(.bottom,8)
             }.frame(height:36)
-            Text(model.count).font(.system(size:12,weight:.semibold)).foregroundStyle(CassiniTheme.ink2)
-                .padding(.horizontal,18).padding(.bottom,6).accessibilityIdentifier("search-count")
+            HStack(spacing: 6) {
+                if model.searching {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityIdentifier("search-searching")
+                }
+                Text(model.searching ? UXText.mac("search.searching") : model.count)
+                    .accessibilityIdentifier("search-count")
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(CassiniTheme.ink2)
+            .frame(minHeight: 16, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 6)
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
 
@@ -122,32 +134,31 @@ struct LibrarySearchSidebarContent: View {
             model.selectedID = hit.id
             onPickResult?()
         } label: {
-            MeetingCard(isSelected: selected) {
-                VStack(alignment:.leading,spacing:4) {
-                    HStack(spacing:10) {
-                        Text(meeting.title ?? UXText.text("library.untitled"))
-                            .font(.system(size:13,weight:.semibold))
-                            .foregroundStyle(CassiniTheme.ink)
-                            .lineLimit(1)
-                        Spacer(minLength:4)
-                        Text(format.searchDate(meeting.meetingTime))
-                            .font(.system(size:11.5))
-                            .foregroundStyle(CassiniTheme.ink2)
-                            .lineLimit(1)
-                    }
-                    (Text("“") + marked(excerpt.text,spans:excerpt.spans) + Text("”"))
-                        .font(.system(size:13))
+            VStack(alignment:.leading,spacing:4) {
+                HStack(spacing:10) {
+                    Text(meeting.title ?? UXText.text("library.untitled"))
+                        .font(.system(size:13,weight:.semibold))
                         .foregroundStyle(CassiniTheme.ink)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal:false,vertical:true)
-                    Text(UXText.text("search.result.meta",["name":name(hit.speaker,meeting:meeting),"position":compactTime]))
+                        .lineLimit(1)
+                    Spacer(minLength:4)
+                    Text(format.searchDate(meeting.meetingTime))
                         .font(.system(size:11.5))
-                        .monospacedDigit()
                         .foregroundStyle(CassiniTheme.ink2)
+                        .lineLimit(1)
                 }
+                (Text("“") + marked(excerpt.text,spans:excerpt.spans) + Text("”"))
+                    .font(.system(size:13))
+                    .foregroundStyle(CassiniTheme.ink)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal:false,vertical:true)
+                Text(UXText.text("search.result.meta",["name":name(hit.speaker,meeting:meeting),"position":compactTime]))
+                    .font(.system(size:11.5))
+                    .monospacedDigit()
+                    .foregroundStyle(CassiniTheme.ink2)
             }
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(model.searching).accessibilityIdentifier("search-hit-" + hit.id)
+        }.buttonStyle(SearchResultRowButtonStyle(isSelected: selected))
+            .disabled(model.searching)
+            .accessibilityIdentifier("search-hit-" + hit.id)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -250,6 +261,17 @@ struct LibrarySearchPreviewPane: View {
         return Text(AttributedString(value))
     }
 }
+private struct SearchResultRowButtonStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        MeetingCard(isSelected: isSelected, isPressed: configuration.isPressed) {
+            configuration.label
+        }
+        .contentShape(Rectangle())
+    }
+}
+
 private struct SearchChip: ViewModifier {
     let active: Bool
     func body(content: Content) -> some View {
@@ -271,46 +293,124 @@ struct LibrarySearchField: NSViewRepresentable {
     var onCancel: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> FocusableSearchField {
-        let field = FocusableSearchField(); field.delegate = context.coordinator; field.controlSize = large ? .large : .regular
+        let field = FocusableSearchField()
+        field.delegate = context.coordinator
+        context.coordinator.field = field
+        field.controlSize = large ? .large : .regular
         field.isBezeled = true; field.bezelStyle = .roundedBezel; field.drawsBackground = false
         field.isEditable = true; field.isSelectable = true
         field.focusRingType = .none
-        field.font = NSFont.systemFont(ofSize:13)
+        field.font = NSFont.systemFont(ofSize: 13.5)
         field.textColor = CassiniTheme.nsInk
         field.onClick = onClick
+        field.onCancelClick = { [weak coordinator = context.coordinator] in
+            coordinator?.cancel(nil)
+        }
         field.placeholderAttributedString = NSAttributedString(
             string: UXText.text("search.field.placeholder"),
-            attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: CassiniTheme.nsInk3]
+            attributes: [.font: NSFont.systemFont(ofSize: 13.5), .foregroundColor: CassiniTheme.nsInk3]
         )
         field.setAccessibilityLabel(UXText.text("search.field.a11y"))
         field.setAccessibilityIdentifier("library-search-field")
-        if let cell = field.cell as? NSSearchFieldCell { cell.cancelButtonCell?.target = context.coordinator; cell.cancelButtonCell?.action = #selector(Coordinator.cancel) }
+        field.sendsWholeSearchString = false
+        field.sendsSearchStringImmediately = true
+        bindCancelButton(of: field, to: context.coordinator)
         return field
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: FocusableSearchField, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width, height: 28)
     }
     func updateNSView(_ view: FocusableSearchField, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.field = view
         view.onClick = onClick
-        if view.stringValue != text { view.stringValue = text; view.needsDisplay = true }
+        view.onCancelClick = { [weak coordinator = context.coordinator] in
+            coordinator?.cancel(nil)
+        }
+        bindCancelButton(of: view, to: context.coordinator)
+        if view.stringValue != text {
+            view.stringValue = text
+            if let editor = view.currentEditor() as? NSTextView, editor.string != text {
+                editor.string = text
+            }
+            view.needsDisplay = true
+        }
         if focusRequest != context.coordinator.focused {
             context.coordinator.focused = focusRequest
             if focusRequest > 0 { view.requestFocus() }
         }
     }
+    private func bindCancelButton(of field: NSSearchField, to coordinator: Coordinator) {
+        if let cell = field.cell as? BrandedSearchFieldCell {
+            cell.onCancel = { [weak coordinator] in
+                coordinator?.cancel(nil)
+            }
+            cell.cancelTarget = coordinator
+            cell.cancelAction = #selector(Coordinator.cancel(_:))
+            cell.cancelButtonCell?.target = coordinator
+            cell.cancelButtonCell?.action = #selector(Coordinator.cancel(_:))
+        } else if let cell = field.cell as? NSSearchFieldCell {
+            cell.cancelButtonCell?.target = coordinator
+            cell.cancelButtonCell?.action = #selector(Coordinator.cancel(_:))
+        }
+    }
     final class BrandedSearchFieldCell: NSSearchFieldCell {
+        var onCancel: (() -> Void)?
+        weak var cancelTarget: AnyObject?
+        var cancelAction: Selector?
+        override func resetCancelButtonCell() {
+            super.resetCancelButtonCell()
+            if let cancelTarget, let cancelAction {
+                cancelButtonCell?.target = cancelTarget
+                cancelButtonCell?.action = cancelAction
+            }
+        }
+        private var hasText: Bool {
+            if !stringValue.isEmpty { return true }
+            if let editor = (controlView as? NSControl)?.currentEditor(), !editor.string.isEmpty {
+                return true
+            }
+            return false
+        }
+        override func cellSize(forBounds rect: NSRect) -> NSSize {
+            var size = super.cellSize(forBounds: rect)
+            size.height = max(size.height, 28)
+            return size
+        }
         override func searchButtonRect(forBounds rect: NSRect) -> NSRect {
             let base = super.searchButtonRect(forBounds: rect)
-            return NSRect(x: 8, y: base.minY, width: base.width, height: base.height)
+            let w: CGFloat = base.width > 0 ? base.width : 14
+            let h: CGFloat = base.height > 0 ? base.height : 14
+            // D-1199 item 27: centre the magnifier 14 pt from the leading rounded end.
+            let x = rect.minX + 14 - w / 2
+            let y = rect.minY + (rect.height - h) / 2
+            return NSRect(x: x, y: y, width: w, height: h)
         }
         override func cancelButtonRect(forBounds rect: NSRect) -> NSRect {
-            guard !stringValue.isEmpty else { return .zero }
+            guard hasText else { return .zero }
             let base = super.cancelButtonRect(forBounds: rect)
-            return NSRect(x: rect.maxX - base.width - 8, y: base.minY, width: base.width, height: base.height)
+            let w: CGFloat = base.width > 0 ? base.width : 14
+            let h: CGFloat = base.height > 0 ? base.height : 14
+            // D-1199 item 27: centre the × 14 pt from the trailing rounded end (7 pt clear around 14 pt ×).
+            let x = rect.maxX - 14 - w / 2
+            let y = rect.minY + (rect.height - h) / 2
+            return NSRect(x: x, y: y, width: w, height: h)
+        }
+        override func trackMouse(with event: NSEvent, in cellFrame: NSRect, of controlView: NSView, untilMouseUp flag: Bool) -> Bool {
+            let point = controlView.convert(event.locationInWindow, from: nil)
+            let cancelRect = cancelButtonRect(forBounds: cellFrame)
+            if !cancelRect.isEmpty, cancelRect.insetBy(dx: -3, dy: -3).contains(point) {
+                onCancel?()
+                return true
+            }
+            return super.trackMouse(with: event, in: cellFrame, of: controlView, untilMouseUp: flag)
         }
         override func searchTextRect(forBounds rect: NSRect) -> NSRect {
             let minX = searchButtonRect(forBounds: rect).maxX + 4
-            let cancel = cancelButtonRect(forBounds: rect)
-            let maxX = cancel.width > 0 ? cancel.minX - 4 : rect.maxX - 10
-            let h: CGFloat = 16
+            // Always reserve space for the × button (centred 14 pt from maxX, 14 pt wide + 7 pt gap)
+            // so macOS 15's field editor NSTextView never overlaps × when editing starts on an empty field.
+            let maxX = rect.maxX - 28
+            let h: CGFloat = 18
             return NSRect(x: minX, y: floor((rect.height - h) / 2), width: max(0, maxX - minX), height: h)
         }
         override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
@@ -349,7 +449,16 @@ struct LibrarySearchField: NSViewRepresentable {
             get { BrandedSearchFieldCell.self }
             set {}
         }
+        override var intrinsicContentSize: NSSize {
+            var size = super.intrinsicContentSize
+            size.height = 28
+            return size
+        }
         var onClick: (() -> Void)?
+        var onCancelClick: (() -> Void)?
+        override func cancelOperation(_ sender: Any?) {
+            onCancelClick?()
+        }
         override func viewDidChangeEffectiveAppearance() {
             super.viewDidChangeEffectiveAppearance()
             needsDisplay = true
@@ -367,8 +476,21 @@ struct LibrarySearchField: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             // Open the sidebar before AppKit installs a field editor for the toolbar.
             // Replacing an active field editor can drop keys from a single typing burst.
-            if let onClick { onClick() }
-            else { super.mouseDown(with:event) }
+            if let onClick {
+                onClick()
+                return
+            }
+            // D-1199 item 28: intercept clicks on the × button directly so AppKit's cell
+            // action reset / field editor lifecycle cannot leave the query uncleared.
+            if let cell = self.cell as? NSSearchFieldCell {
+                let point = convert(event.locationInWindow, from: nil)
+                let cancelRect = cell.cancelButtonRect(forBounds: bounds)
+                if !cancelRect.isEmpty, cancelRect.insetBy(dx: -3, dy: -3).contains(point) {
+                    onCancelClick?()
+                    return
+                }
+            }
+            super.mouseDown(with: event)
         }
         private var needsFocus = false
         func requestFocus() { needsFocus = true; applyFocus() }
@@ -397,9 +519,16 @@ struct LibrarySearchField: NSViewRepresentable {
         }
     }
     final class Coordinator: NSObject, NSSearchFieldDelegate {
-        var parent: LibrarySearchField; var focused = 0
+        var parent: LibrarySearchField
+        var focused = 0
+        weak var field: FocusableSearchField?
         init(_ parent: LibrarySearchField) { self.parent = parent }
         func controlTextDidBeginEditing(_ notification: Notification) {
+            if let searchField = notification.object as? NSSearchField,
+               let cell = searchField.cell as? NSSearchFieldCell {
+                cell.cancelButtonCell?.target = self
+                cell.cancelButtonCell?.action = #selector(cancel(_:))
+            }
             (notification.object as? NSView)?.needsDisplay = true
             parent.onBegin()
         }
@@ -408,12 +537,33 @@ struct LibrarySearchField: NSViewRepresentable {
         }
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSSearchField else { return }
-            parent.text = field.stringValue; parent.onChange()
+            if let cell = field.cell as? NSSearchFieldCell {
+                cell.cancelButtonCell?.target = self
+                cell.cancelButtonCell?.action = #selector(cancel(_:))
+            }
+            parent.text = field.stringValue
+            parent.onChange()
+        }
+        func searchFieldDidEndSearching(_ sender: NSSearchField) {
+            if sender.stringValue.isEmpty {
+                cancel(nil)
+            }
         }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)) { cancel(); return true }; return false
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) { cancel(nil); return true }
+            return false
         }
-        @objc func cancel() { parent.text = ""; parent.onCancel() }
+        @objc func cancel(_ sender: Any? = nil) {
+            if let field {
+                if let editor = field.currentEditor() as? NSTextView {
+                    editor.string = ""
+                }
+                field.stringValue = ""
+                field.needsDisplay = true
+            }
+            parent.text = ""
+            parent.onCancel()
+        }
     }
 }
 
