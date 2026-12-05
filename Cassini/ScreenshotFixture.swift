@@ -178,9 +178,14 @@ enum ScreenshotFixture {
         return arguments[index + 1]
     }
 
+    private nonisolated static let libraryScreenshotNames: Set<String> = [
+        "library", "first-run", "meeting", "voices-question", "record-first",
+        "test-recording-testing", "test-recording-result", "test-recording-refused",
+        "recording", "received", "export", "search"
+    ]
     private static var prepared = Set<ObjectIdentifier>()
     static func prepareLibrary(_ window: NSWindow) {
-        guard ["library", "first-run", "meeting", "voices-question", "record-first", "test-recording-testing", "test-recording-result", "test-recording-refused", "recording", "received", "export", "search"].contains(LibraryLaunchContext.argument("-CassiniScreenshot") ?? ""),
+        guard libraryScreenshotNames.contains(LibraryLaunchContext.argument("-CassiniScreenshot") ?? ""),
               ProcessInfo.processInfo.environment["CASSINI_HOSTED_SCREENSHOTS"] == "1" else { return }
         guard prepared.insert(ObjectIdentifier(window)).inserted else { return }
         prepare(window, sheet: false, boardSize: true)
@@ -191,7 +196,7 @@ enum ScreenshotFixture {
     /// automation. Renders only this app's fixture view, never the desktop.
     private static func localBoardRender(_ window: NSWindow) {
         guard ProcessInfo.processInfo.environment["CASSINI_LOCAL_WORKFLOW_TESTS"] == "1",
-              let name = LibraryLaunchContext.argument("-CassiniScreenshot"), ["library","first-run","record-first","test-recording-testing","test-recording-result","test-recording-refused","voices-question","meeting","recording","received","export","search"].contains(name),
+              let name = LibraryLaunchContext.argument("-CassiniScreenshot"), libraryScreenshotNames.contains(name),
               !RecordingFixture.enabled else { return }
         Task { @MainActor in
             @MainActor func ready() -> Bool {
@@ -263,6 +268,24 @@ enum ScreenshotFixture {
         guard prepared.insert(ObjectIdentifier(window)).inserted else { return }
         prepare(window, sheet: name == "sheet", boardSize: LibraryLaunchContext.argument("-CassiniScreenshotSize") == "1120x720")
     }
+    /// Initial frame requested for a hosted library screenshot launch, used by
+    /// `CassiniApp` and `LibraryView` so narrow launches collapse before Frame 1.
+    nonisolated static var requestedLibrarySize: NSSize? {
+        guard let name = LibraryLaunchContext.argument("-CassiniScreenshot"),
+              libraryScreenshotNames.contains(name) else { return nil }
+        return requestedSize
+    }
+
+    private nonisolated static var requestedSize: NSSize? {
+        guard ProcessInfo.processInfo.environment["CASSINI_HOSTED_SCREENSHOTS"] == "1",
+              LibraryLaunchContext.argument("-CassiniScreenshot") != nil,
+              let raw = LibraryLaunchContext.argument("-CassiniScreenshotSize") else { return nil }
+        if raw == "narrow" { return NSSize(width: 560, height: 720) }
+        let parts = raw.split(separator: "x")
+        guard parts.count == 2, let w = Double(parts[0]), let h = Double(parts[1]), w >= 320, h >= 320 else { return nil }
+        return NSSize(width: w, height: h)
+    }
+
     private static func prepare(_ window: NSWindow, sheet: Bool, boardSize: Bool) {
         if LibraryLaunchContext.screenshotDark { window.appearance = NSAppearance(named: .darkAqua) }
         window.setAccessibilityIdentifier("cassini-screenshot-window")
@@ -270,16 +293,10 @@ enum ScreenshotFixture {
         guard let screen = window.screen ?? NSScreen.main else { NSApp.terminate(nil); return }
         // The board-size job selects a larger display mode before launch. Keep
         // every edge on screen; never pass by clipping an offscreen window.
-        let requestedSize: NSSize? = {
-            guard let raw = LibraryLaunchContext.argument("-CassiniScreenshotSize") else { return nil }
-            if raw == "narrow" { return NSSize(width: 560, height: 720) }
-            let parts = raw.split(separator: "x")
-            guard parts.count == 2, let w = Double(parts[0]), let h = Double(parts[1]), w >= 320, h >= 320 else { return nil }
-            return NSSize(width: w, height: h)
-        }()
+        let size = requestedSize
         let frame = NSRect(x: screen.visibleFrame.minX + 24, y: screen.visibleFrame.minY + 16,
-                           width: requestedSize?.width ?? (boardSize ? 1120 : 960),
-                           height: requestedSize?.height ?? (boardSize ? 720 : 640))
+                           width: size?.width ?? (boardSize ? 1120 : 960),
+                           height: size?.height ?? (boardSize ? 720 : 640))
         guard screen.visibleFrame.contains(frame) else { NSApp.terminate(nil); return }
         window.setFrame(frame, display: true)
         window.makeKeyAndOrderFront(nil)

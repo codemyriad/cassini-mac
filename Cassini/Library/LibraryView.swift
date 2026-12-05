@@ -31,11 +31,20 @@ struct LibraryView: View {
     /// D-1199 item 7 (L-108): docked and floating sidebars share one `sidebarColumn`
     /// and one `LibrarySearchField` component so both presentations match identically.
     private static let usesNativeSidebarSearch = false
-    @State private var toolbarWidth: CGFloat = 1120
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var toolbarInSidebar = true
+    private static var initialWindowWidth: CGFloat {
+        #if DEBUG
+        if let width = ScreenshotFixture.requestedLibrarySize?.width {
+            return width
+        }
+        #endif
+        return 1120
+    }
+    private static var initialIsNarrow: Bool { initialWindowWidth < narrowSidebarThreshold }
+    @State private var toolbarWidth: CGFloat = Self.initialWindowWidth
+    @State private var columnVisibility: NavigationSplitViewVisibility = Self.initialIsNarrow ? .detailOnly : .all
+    @State private var toolbarInSidebar = !Self.initialIsNarrow
     @State private var userHidSidebar = false
-    @State private var autoCollapsedSidebar = false
+    @State private var autoCollapsedSidebar = Self.initialIsNarrow
     @State private var floatingSidebarOpen = false
     @State private var floatingSidebarMounted = false
     @State private var floatingSidebarVisualVisible = false
@@ -47,12 +56,16 @@ struct LibraryView: View {
     @State private var sidebarSearchPresented = false
     @State private var sidebarWidth: CGFloat = 390
     @State private var modernSidebarMounted = true
+    @State private var collapsedWithoutAnimation = Self.initialIsNarrow
     private static var isMacOS26Only: Bool {
         ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26
     }
     private static let macOS26FloatingCardInset: CGFloat = 8
     private static let macOS26FloatingCardCornerRadius: CGFloat = 16
     private static let standardTitlebarHeight: CGFloat = 52
+    private var shouldAnimateWidthTransition: Bool {
+        windowRef.window?.inLiveResize == true
+    }
     private var isNarrowWindow: Bool { toolbarWidth < Self.narrowSidebarThreshold }
     private var isFloatingSidebarVisible: Bool { isNarrowWindow && floatingSidebarOpen }
     private var isSidebarVisible: Bool { isNarrowWindow ? floatingSidebarOpen : (columnVisibility != .detailOnly) }
@@ -107,10 +120,15 @@ struct LibraryView: View {
                         RecordCoordinator.shared.request(parent: store.context.root)
                     }
                 }
-                else { split }
+                else {
+                    split
+                        .onAppear { handleWindowWidthChange(geometry.size.width, animate: false) }
+                }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onAppear { handleWindowWidthChange(geometry.size.width, animate: false) }
-                .onChange(of: geometry.size.width) { _, width in handleWindowWidthChange(width, animate: true) }
+                .onChange(of: geometry.size.width) { _, width in
+                    handleWindowWidthChange(width, animate: shouldAnimateWidthTransition)
+                }
         }
         .modifier(VoicesQuestionPresentation())
         .font(.system(size: 13))
@@ -161,6 +179,9 @@ struct LibraryView: View {
                         if let window {
                             removeModernSystemSidebarToggleIfNeeded(in: window)
                             LegacyDockedSidebarTitlebarChrome.update(window: window)
+                            if delayMs >= 450 {
+                                handOverLegacyToolbarIfNeeded()
+                            }
                         }
                     }
                 }
@@ -515,8 +536,8 @@ struct LibraryView: View {
                     if columnVisibility == .detailOnly {
                         modernSidebarMounted = false
                     }
-                    if columnVisibility == .detailOnly && toolbarInSidebar {
-                        toolbarInSidebar = false
+                    if sidebarWidth <= 1 {
+                        handOverLegacyToolbarIfNeeded()
                     }
                 }
                 .modifier(ModernSidebarToggleSuppressionModifier())
@@ -627,11 +648,9 @@ struct LibraryView: View {
                 floatingSidebarMounted = false
                 userHidSidebar = false
                 autoCollapsedSidebar = false
-                toolbarInSidebar = true
                 setDockedSidebarVisibility(.all, animate: animate)
             } else if !userHidSidebar && autoCollapsedSidebar {
                 autoCollapsedSidebar = false
-                toolbarInSidebar = true
                 setDockedSidebarVisibility(.all, animate: animate)
             }
         }
@@ -641,6 +660,7 @@ struct LibraryView: View {
     private func setDockedSidebarVisibility(_ visibility: NavigationSplitViewVisibility, animate: Bool) {
         if visibility == .detailOnly {
             if animate {
+                collapsedWithoutAnimation = false
                 if let window = windowRef.window {
                     MeetingTitlebarOverlayController.controller(for: window).noteTransition()
                 }
@@ -650,12 +670,26 @@ struct LibraryView: View {
                     handOverLegacyToolbarIfNeeded()
                 }
             } else {
-                columnVisibility = .detailOnly
-                handOverLegacyToolbarIfNeeded()
+                collapsedWithoutAnimation = true
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    columnVisibility = .detailOnly
+                    handOverLegacyToolbarIfNeeded()
+                }
             }
         } else {
-            toolbarInSidebar = true
-            if animate {
+            let needsPlainReveal: Bool = {
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *) {
+                    return collapsedWithoutAnimation
+                }
+                #endif
+                return false
+            }()
+            collapsedWithoutAnimation = false
+            if animate && !needsPlainReveal {
+                toolbarInSidebar = true
                 if let window = windowRef.window {
                     MeetingTitlebarOverlayController.controller(for: window).noteTransition()
                 }
@@ -663,7 +697,23 @@ struct LibraryView: View {
                     columnVisibility = visibility
                 }
             } else {
-                columnVisibility = visibility
+                toolbarInSidebar = true
+                if needsPlainReveal {
+                    // On macOS 26+, SwiftUI's `withAnimation` after an unanimated collapse
+                    // leaves the sidebar wrapper at width 0 (`x = -390`). Yield past the
+                    // current resize layout cycle and reveal cleanly without `withAnimation`.
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard !isNarrowWindow else { return }
+                        columnVisibility = visibility
+                    }
+                } else {
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        columnVisibility = visibility
+                    }
+                }
             }
         }
     }
