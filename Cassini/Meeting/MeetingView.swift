@@ -12,6 +12,15 @@ struct MeetingView: View {
     @State private var handScrolling = false
     @State private var expandedBackgroundRuns: Set<String> = []
     @State private var rename = MeetingRenameCoordinator.shared
+    @State private var scrollPosition = ScrollPosition(y: 0)
+    @State private var findBarHeight: CGFloat = 52
+    @State private var currentScrollOffset: CGFloat = 0
+    @State private var lastStableOffset: CGFloat = 0
+    @State private var maxScrollOffset: CGFloat = 0
+    @State private var findScrollRestoreTarget: CGFloat?
+    @State private var findRestoreToken = 0
+    @State private var lastObservedFindVisible = false
+    @State private var lastObservedFocusRequest = 0
     var showsCompanionSuggestion: Bool { !suggestionDismissed && !CaptureCollection.shared.connected }
     private var meeting: LibraryMeeting { model.meeting }
     private var isTranscribing: Bool {
@@ -250,10 +259,72 @@ struct MeetingView: View {
         .padding(.horizontal, 28)
         .padding(.bottom, 10)
     }
+    private struct TranscriptScrollMetrics: Equatable {
+        var offset: CGFloat
+        var maxOffset: CGFloat
+    }
+
+    private var canPreserveFindScroll: Bool {
+        !handScrolling &&
+        model.find.selected == nil &&
+        model.revealTurnID == nil &&
+        model.revealPositionMs == nil
+    }
+
+    private func updateCompactHeader(forOffset offset: CGFloat) {
+        // D-1199 item 25: fade in and rise 6 pt over the 30 pt in which the big title slides under the toolbar.
+        let progress = min(1, max(0, (offset - 18) / 30))
+        if abs(model.compactHeaderProgress - progress) > 0.002 {
+            model.compactHeaderProgress = progress
+        }
+        let shouldShowCompact = progress > 0.5
+        if model.compactHeader != shouldShowCompact {
+            model.compactHeader = shouldShowCompact
+        }
+    }
+
+    private func clearFindScrollLock() {
+        findScrollRestoreTarget = nil
+        findRestoreToken &+= 1
+    }
+
+    private func applyScrollOffsetWithoutAnimation(_ target: CGFloat) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            scrollPosition.scrollTo(y: target)
+        }
+    }
+
+    private func activateFindScrollLock(target: CGFloat) {
+        guard target > 1, canPreserveFindScroll else { return }
+        findRestoreToken &+= 1
+        let token = findRestoreToken
+        findScrollRestoreTarget = target
+        Task { @MainActor in
+            for delayMs in [0, 16, 50, 120] {
+                if delayMs > 0 {
+                    try? await Task.sleep(for: .milliseconds(delayMs))
+                } else {
+                    await Task.yield()
+                }
+                guard findRestoreToken == token,
+                      let activeTarget = findScrollRestoreTarget,
+                      canPreserveFindScroll else { return }
+                let effective = min(activeTarget, maxScrollOffset)
+                if abs(currentScrollOffset - effective) > 2 {
+                    applyScrollOffsetWithoutAnimation(effective)
+                }
+            }
+            guard findRestoreToken == token else { return }
+            findScrollRestoreTarget = nil
+        }
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             let scroll = ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     MeetingPaneHeader(model: model, format: format)
                     if hasMeetingNotices {
                         meetingNotices
@@ -264,31 +335,61 @@ struct MeetingView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 16)
             }
+            .scrollPosition($scrollPosition)
+            .safeAreaPadding(.top, model.find.visible ? findBarHeight : 0)
             .cassiniTopScrollEdge(fadeRampDistance: model.find.visible ? 18 : 30)
             .modifier(MeetingScrollEdgeModifier())
             .accessibilityIdentifier("meeting-transcript")
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if model.find.visible {
-                    MeetingFindBar(model: model.find) { model.tab = .transcript }
-                }
+            .onAppear {
+                lastObservedFindVisible = model.find.visible
+                lastObservedFocusRequest = model.find.focusRequest
             }
             .onScrollPhaseChange { _,phase in
                 handScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                if handScrolling { clearFindScrollLock() }
             }
-            .onScrollGeometryChange(for:CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
-                // D-1199 item 25: fade in and rise 6 pt over the 30 pt in which the big title slides under the toolbar.
-                let progress = min(1, max(0, (offset - 18) / 30))
-                if abs(model.compactHeaderProgress - progress) > 0.002 {
-                    model.compactHeaderProgress = progress
+            .onScrollGeometryChange(for: TranscriptScrollMetrics.self) { geometry in
+                let offset = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+                let maxOffset = max(
+                    0,
+                    geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height
+                )
+                return TranscriptScrollMetrics(offset: offset, maxOffset: maxOffset)
+            } action: { _, metrics in
+                maxScrollOffset = metrics.maxOffset
+                currentScrollOffset = metrics.offset
+                if model.find.visible != lastObservedFindVisible || model.find.focusRequest != lastObservedFocusRequest {
+                    lastObservedFindVisible = model.find.visible
+                    lastObservedFocusRequest = model.find.focusRequest
+                    activateFindScrollLock(target: lastStableOffset)
                 }
-                let shouldShowCompact = progress > 0.5
-                if model.compactHeader != shouldShowCompact {
-                    model.compactHeader = shouldShowCompact
+                if let target = findScrollRestoreTarget, canPreserveFindScroll {
+                    let clampedTarget = min(target, metrics.maxOffset)
+                    if abs(metrics.offset - clampedTarget) > 2 {
+                        applyScrollOffsetWithoutAnimation(clampedTarget)
+                        updateCompactHeader(forOffset: clampedTarget)
+                        return
+                    }
+                } else {
+                    lastStableOffset = metrics.offset
                 }
+                updateCompactHeader(forOffset: metrics.offset)
                 if handScrolling { model.handScrolledTranscript() }
             }
+            .onChange(of: model.find.visible) { _, visible in
+                lastObservedFindVisible = visible
+                activateFindScrollLock(target: lastStableOffset)
+            }
+            .onChange(of: model.find.focusRequest) { _, request in
+                lastObservedFocusRequest = request
+                activateFindScrollLock(target: lastStableOffset)
+            }
             .onChange(of: model.find.selected) { _, match in
-                if let match { model.handScrolledTranscript(); proxy.scrollTo(match.paragraph, anchor: .center) }
+                if let match {
+                    clearFindScrollLock()
+                    model.handScrolledTranscript()
+                    proxy.scrollTo(match.paragraph, anchor: .center)
+                }
             }
             .task(id: RevealRequest(tab: model.tab, revision: model.turnsRevision,
                                     turn: model.revealTurnID, position: model.revealPositionMs)) {
@@ -296,23 +397,31 @@ struct MeetingView: View {
                 // A tab switch inserts lazy transcript rows; reveal only after they mount.
                 await Task.yield()
                 guard !Task.isCancelled else { return }
-                if model.revealTurnID != nil || model.revealPositionMs != nil { revealSearchHit(in: proxy) }
-                else if let turn = model.listeningHost { proxy.scrollTo(turn, anchor: .center) }
+                if model.revealTurnID != nil || model.revealPositionMs != nil {
+                    clearFindScrollLock()
+                    revealSearchHit(in: proxy)
+                } else if let turn = model.listeningHost {
+                    clearFindScrollLock()
+                    proxy.scrollTo(turn, anchor: .center)
+                }
             }
             .onChange(of:model.followRevision) { _,_ in
                 if let host = model.listeningHost {
+                    clearFindScrollLock()
                     if reduceMotion { proxy.scrollTo(host,anchor:.center) }
                     else { withAnimation { proxy.scrollTo(host,anchor:.center) } }
                 }
             }
             .onChange(of:model.listen.turn?.index) { _,_ in
                 if model.canFollowTranscript, let host = model.listeningHost {
+                    clearFindScrollLock()
                     if reduceMotion { proxy.scrollTo(host,anchor:.center) }
                     else { withAnimation { proxy.scrollTo(host,anchor:.center) } }
                 }
             }
             .onChange(of: currentTurn) { _, turn in
                 if model.canFollowTranscript, let turn = model.transcriptListening.followHost(forReading:turn,listeningTo:model.listen.turn?.index) {
+                    clearFindScrollLock()
                     if reduceMotion { proxy.scrollTo(turn,anchor:.center) }
                     else { withAnimation { proxy.scrollTo(turn,anchor:.center) } }
                 }
@@ -336,6 +445,16 @@ struct MeetingView: View {
                 }
                 #endif
             }
+            .overlay(alignment: .top) {
+                if model.find.visible {
+                    MeetingFindBar(model: model.find) { model.tab = .transcript }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            if height > 1, abs(findBarHeight - height) > 0.5 {
+                                findBarHeight = height
+                            }
+                        }
+                }
+            }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration:0.16),value:model.listen.active)
         .font(.system(size: 13)).foregroundStyle(CassiniTheme.ink)
@@ -349,6 +468,9 @@ struct MeetingView: View {
             await model.find.search(turns: model.turns, meeting: meeting, language: UXText.language, locale: UXText.locale)
         }
         .onChange(of: meeting.libraryKey) { _, _ in
+            clearFindScrollLock()
+            currentScrollOffset = 0
+            lastStableOffset = 0
             expandedBackgroundRuns = []
             model.compactHeader = false
             model.compactHeaderProgress = 0
