@@ -7,13 +7,18 @@ import SwiftUI
 enum ScrollEdgeChrome {
     @MainActor
     static func configureUnifiedWindow(_ window: NSWindow) {
-        window.toolbarStyle = .unified
-        window.titlebarSeparatorStyle = .none
+        if window.toolbarStyle != .unified {
+            window.toolbarStyle = .unified
+        }
+        if window.titlebarSeparatorStyle != .none {
+            window.titlebarSeparatorStyle = .none
+        }
     }
 
     @MainActor
     static func suppressTitlebarHairline(_ window: NSWindow?) {
-        window?.titlebarSeparatorStyle = .none
+        guard let window, window.titlebarSeparatorStyle != .none else { return }
+        window.titlebarSeparatorStyle = .none
     }
 }
 
@@ -154,7 +159,8 @@ private struct ToolbarChromeWindowBridge: NSViewRepresentable {
         }
 
         private func apply() {
-            window?.titlebarAppearsTransparent = transparentTitlebar
+            guard let window, window.titlebarAppearsTransparent != transparentTitlebar else { return }
+            window.titlebarAppearsTransparent = transparentTitlebar
         }
     }
 

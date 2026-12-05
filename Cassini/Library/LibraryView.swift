@@ -46,14 +46,24 @@ struct LibraryView: View {
     @State private var floatingSidebarScrollState = LibrarySidebarScrollState()
     @State private var sidebarSearchPresented = false
     @State private var sidebarWidth: CGFloat = 390
-    #if compiler(>=6.2)
-    @State private var sampledMacOS26CardMetrics: ModernDockedSidebarCardMetrics?
-    @State private var sampledTitlebarHeight: CGFloat = 52
-    #endif
+    @State private var modernSidebarMounted = true
+    private static var isMacOS26Only: Bool {
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26
+    }
+    private static let macOS26FloatingCardInset: CGFloat = 8
+    private static let macOS26FloatingCardCornerRadius: CGFloat = 16
+    private static let standardTitlebarHeight: CGFloat = 52
     private var isNarrowWindow: Bool { toolbarWidth < Self.narrowSidebarThreshold }
     private var isFloatingSidebarVisible: Bool { isNarrowWindow && floatingSidebarOpen }
     private var isSidebarVisible: Bool { isNarrowWindow ? floatingSidebarOpen : (columnVisibility != .detailOnly) }
-    private var showsToolbarInSidebar: Bool { toolbarInSidebar || (!isNarrowWindow && columnVisibility != .detailOnly) }
+    private var showsToolbarInSidebar: Bool {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            return toolbarInSidebar || modernSidebarMounted || (!isNarrowWindow && columnVisibility != .detailOnly)
+        }
+        #endif
+        return toolbarInSidebar || (!isNarrowWindow && columnVisibility != .detailOnly)
+    }
     private var sidebarToggleLabel: String { UXText.mac(isSidebarVisible ? "sidebar.hide" : "sidebar.show") }
     private var floatingOverlayWidth: CGFloat { min(390, max(280, toolbarWidth - 60)) }
     private static let sidebarFadeDuration: TimeInterval = 0.45
@@ -99,8 +109,8 @@ struct LibraryView: View {
                 }
                 else { split }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onAppear { handleWindowWidthChange(geometry.size.width) }
-                .onChange(of: geometry.size.width) { _, width in handleWindowWidthChange(width) }
+                .onAppear { handleWindowWidthChange(geometry.size.width, animate: false) }
+                .onChange(of: geometry.size.width) { _, width in handleWindowWidthChange(width, animate: true) }
         }
         .modifier(VoicesQuestionPresentation())
         .font(.system(size: 13))
@@ -145,14 +155,12 @@ struct LibraryView: View {
                 removeModernSystemSidebarToggleIfNeeded(in: window)
                 LegacyDockedSidebarTitlebarChrome.update(window: window)
                 MeetingTitlebarOverlayController.controller(for: window).noteTransition()
-                refreshMacOS26CardMetricsIfNeeded(in: window)
                 Task { @MainActor [weak window] in
                     for delayMs in [200, 450, 700] {
                         try? await Task.sleep(for: .milliseconds(delayMs))
                         if let window {
                             removeModernSystemSidebarToggleIfNeeded(in: window)
                             LegacyDockedSidebarTitlebarChrome.update(window: window)
-                            refreshMacOS26CardMetricsIfNeeded(in: window)
                         }
                     }
                 }
@@ -161,7 +169,6 @@ struct LibraryView: View {
         .onChange(of: sidebarWidth) { _, _ in
             if let window = windowRef.window {
                 LegacyDockedSidebarTitlebarChrome.update(window: window)
-                refreshMacOS26CardMetricsIfNeeded(in: window)
             }
         }
         .onChange(of: floatingSidebarOpen) { _, _ in
@@ -223,19 +230,28 @@ struct LibraryView: View {
             .background(WindowAccessor { window in
                 guard let window else { return }
                 windowRef.window = window
-                window.setAccessibilityIdentifier("cassini-library-window")
-                window.backgroundColor = showsFirstRun ? NSColor(CassiniTheme.surface) : .windowBackgroundColor
+                if window.accessibilityIdentifier() != "cassini-library-window" {
+                    window.setAccessibilityIdentifier("cassini-library-window")
+                }
+                let targetBg = showsFirstRun ? NSColor(CassiniTheme.surface) : .windowBackgroundColor
+                if window.backgroundColor != targetBg {
+                    window.backgroundColor = targetBg
+                }
                 ScrollEdgeChrome.configureUnifiedWindow(window)
                 #if compiler(>=6.2)
                 if #available(macOS 26.0, *) {
                     removeModernSystemSidebarToggleIfNeeded(in: window)
-                } else {
+                } else if !window.titlebarAppearsTransparent {
                     window.titlebarAppearsTransparent = true
                 }
                 #else
-                window.titlebarAppearsTransparent = true
+                if !window.titlebarAppearsTransparent {
+                    window.titlebarAppearsTransparent = true
+                }
                 #endif
-                window.titleVisibility = .hidden
+                if window.titleVisibility != .hidden {
+                    window.titleVisibility = .hidden
+                }
                 LegacyDockedSidebarTitlebarChrome.update(window: window)
                 RecordingConfirmation.attach(to: window)
                 WindowClickAwayFocusController.attach(to: window) { endedControl in
@@ -249,17 +265,6 @@ struct LibraryView: View {
                 }
                 SpeakerEditorChrome.update(window,visible:rename.presentation == .speakers)
                 updateTitlebarOverlay(in: window, state: titlebarOverlayState)
-                refreshMacOS26CardMetricsIfNeeded(in: window)
-                #if compiler(>=6.2)
-                if #available(macOS 26.0, *), ModernDockedSidebarCardSampler.isMacOS26Only {
-                    Task { @MainActor [weak window] in
-                        await Task.yield()
-                        if let window {
-                            refreshMacOS26CardMetricsIfNeeded(in: window)
-                        }
-                    }
-                }
-                #endif
                 #if DEBUG
                 if store.loaded { ScreenshotFixture.prepareLibrary(window) }
                 #endif
@@ -272,7 +277,6 @@ struct LibraryView: View {
             .onChange(of: toolbarWidth) { _, _ in
                 if let window = windowRef.window {
                     MeetingTitlebarOverlayController.controller(for: window).layoutNow()
-                    refreshMacOS26CardMetricsIfNeeded(in: window)
                 }
             }
             .onChange(of: isNarrowWindow) { _, _ in
@@ -500,11 +504,17 @@ struct LibraryView: View {
                 .accessibilityHidden(isNarrowWindow || columnVisibility == .detailOnly)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebarWidth = $0 }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("library-split")).maxX } action: { maxX in
-                    if columnVisibility == .detailOnly && toolbarInSidebar && maxX <= 1 {
-                        toolbarInSidebar = false
+                    if maxX <= 1 {
+                        handOverLegacyToolbarIfNeeded()
                     }
                 }
+                .onAppear {
+                    modernSidebarMounted = true
+                }
                 .onDisappear {
+                    if columnVisibility == .detailOnly {
+                        modernSidebarMounted = false
+                    }
                     if columnVisibility == .detailOnly && toolbarInSidebar {
                         toolbarInSidebar = false
                     }
@@ -548,14 +558,8 @@ struct LibraryView: View {
             .accessibilityHidden(isFloatingSidebarVisible)
             .frame(minWidth: 520)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth in
-                if columnVisibility == .detailOnly && toolbarInSidebar && detailWidth >= toolbarWidth - 1 {
-                    #if compiler(>=6.2)
-                    if #available(macOS 26.0, *) {} else {
-                        toolbarInSidebar = false
-                    }
-                    #else
-                    toolbarInSidebar = false
-                    #endif
+                if detailWidth >= toolbarWidth - 1 {
+                    handOverLegacyToolbarIfNeeded()
                 }
             }
             .toolbar {
@@ -585,8 +589,7 @@ struct LibraryView: View {
         }
         userHidSidebar = presentation.userHidSidebar
         if presentation.showsSplitSidebar && !isNarrowWindow {
-            toolbarInSidebar = true
-            columnVisibility = .all
+            setDockedSidebarVisibility(.all, animate: true)
         }
         sidebarSearchPresented = presentation.sidebarSearchPresented
         if target == .nativeSearchField {
@@ -596,16 +599,26 @@ struct LibraryView: View {
         }
     }
 
-    private func handleWindowWidthChange(_ width: CGFloat) {
+    private func handOverLegacyToolbarIfNeeded() {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) { return }
+        #endif
+        if columnVisibility == .detailOnly && toolbarInSidebar {
+            toolbarInSidebar = false
+        }
+    }
+
+    private func handleWindowWidthChange(_ width: CGFloat, animate: Bool) {
         let wasNarrow = toolbarWidth < Self.narrowSidebarThreshold
         toolbarWidth = width
         let nowNarrow = width < Self.narrowSidebarThreshold
         if nowNarrow {
             if columnVisibility != .detailOnly {
                 autoCollapsedSidebar = true
-                columnVisibility = .detailOnly
+                setDockedSidebarVisibility(.detailOnly, animate: animate)
+            } else {
+                handOverLegacyToolbarIfNeeded()
             }
-            toolbarInSidebar = false
         } else if wasNarrow {
             if floatingSidebarOpen || floatingSidebarMounted {
                 floatingSidebarCloseToken &+= 1
@@ -615,14 +628,44 @@ struct LibraryView: View {
                 userHidSidebar = false
                 autoCollapsedSidebar = false
                 toolbarInSidebar = true
-                columnVisibility = .all
+                setDockedSidebarVisibility(.all, animate: animate)
             } else if !userHidSidebar && autoCollapsedSidebar {
                 autoCollapsedSidebar = false
                 toolbarInSidebar = true
-                columnVisibility = .all
+                setDockedSidebarVisibility(.all, animate: animate)
             }
         }
         LibrarySidebarState.shared.isVisible = isSidebarVisible
+    }
+
+    private func setDockedSidebarVisibility(_ visibility: NavigationSplitViewVisibility, animate: Bool) {
+        if visibility == .detailOnly {
+            if animate {
+                if let window = windowRef.window {
+                    MeetingTitlebarOverlayController.controller(for: window).noteTransition()
+                }
+                withAnimation(Self.sidebarSlideAnimation) {
+                    columnVisibility = .detailOnly
+                } completion: {
+                    handOverLegacyToolbarIfNeeded()
+                }
+            } else {
+                columnVisibility = .detailOnly
+                handOverLegacyToolbarIfNeeded()
+            }
+        } else {
+            toolbarInSidebar = true
+            if animate {
+                if let window = windowRef.window {
+                    MeetingTitlebarOverlayController.controller(for: window).noteTransition()
+                }
+                withAnimation(Self.sidebarSlideAnimation) {
+                    columnVisibility = visibility
+                }
+            } else {
+                columnVisibility = visibility
+            }
+        }
     }
 
     private func setFloatingSidebarOpen(_ open: Bool) {
@@ -630,7 +673,6 @@ struct LibraryView: View {
         let token = floatingSidebarCloseToken
         if open {
             guard isNarrowWindow else { return }
-            refreshMacOS26CardMetricsIfNeeded(in: windowRef.window)
             floatingSidebarOpen = true
             if !floatingSidebarMounted {
                 floatingSidebarVisualVisible = false
@@ -669,111 +711,72 @@ struct LibraryView: View {
         if isNarrowWindow {
             setFloatingSidebarOpen(!floatingSidebarOpen)
         } else if columnVisibility == .detailOnly {
-            toolbarInSidebar = true
-            withAnimation(Self.sidebarSlideAnimation) {
-                columnVisibility = .all
-            }
+            setDockedSidebarVisibility(.all, animate: true)
         } else {
-            withAnimation(Self.sidebarSlideAnimation) {
-                columnVisibility = .detailOnly
-            } completion: {
-                if columnVisibility == .detailOnly && toolbarInSidebar {
-                    toolbarInSidebar = false
-                }
-            }
+            setDockedSidebarVisibility(.detailOnly, animate: true)
         }
     }
-
-    private func refreshMacOS26CardMetricsIfNeeded(in window: NSWindow?) {
-        #if compiler(>=6.2)
-        guard #available(macOS 26.0, *), ModernDockedSidebarCardSampler.isMacOS26Only else { return }
-        if let window {
-            let titlebarHeight = window.frame.height - window.contentLayoutRect.maxY
-            if titlebarHeight >= 44, titlebarHeight <= 60, abs(sampledTitlebarHeight - titlebarHeight) > 0.25 {
-                sampledTitlebarHeight = titlebarHeight
-            }
-        }
-        if let next = ModernDockedSidebarCardSampler.shared.resolveMetrics(for: window),
-           sampledMacOS26CardMetrics != next {
-            sampledMacOS26CardMetrics = next
-        }
-        #endif
-    }
-
-    #if compiler(>=6.2)
-    @available(macOS 26.0, *)
-    private func macOS26FloatingCardWidth(for overlayWidth: CGFloat, metrics: ModernDockedSidebarCardMetrics) -> CGFloat {
-        max(260, overlayWidth - metrics.leftInset - metrics.rightInset)
-    }
-    #endif
 
     private func floatingSidebarExtentWidth(for panelWidth: CGFloat) -> CGFloat {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *),
-           ModernDockedSidebarCardSampler.isMacOS26Only,
-           let metrics = sampledMacOS26CardMetrics ?? ModernDockedSidebarCardSampler.shared.cachedMetrics {
-            return metrics.leftInset + macOS26FloatingCardWidth(for: panelWidth, metrics: metrics)
+        if Self.isMacOS26Only {
+            let inset = Self.macOS26FloatingCardInset
+            return inset + max(260, panelWidth - inset)
         }
-        #endif
         return panelWidth
     }
 
     @ViewBuilder
     private var floatingSidebarPanel: some View {
         let overlayWidth = floatingOverlayWidth
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *),
-           ModernDockedSidebarCardSampler.isMacOS26Only,
-           let metrics = sampledMacOS26CardMetrics ?? ModernDockedSidebarCardSampler.shared.cachedMetrics {
-            let cardWidth = macOS26FloatingCardWidth(for: overlayWidth, metrics: metrics)
-            let topContentPadding = max(0, sampledTitlebarHeight - metrics.topInset)
-            VStack(spacing: 0) {
-                sidebarColumn(isFloating: true)
-                    .padding(.top, topContentPadding)
-            }
-            .frame(width: cardWidth)
-            .frame(maxHeight: .infinity)
-            .modifier(ModernFloatingSidebarCardModifier(
-                metrics: metrics,
-                isPresented: floatingSidebarVisualVisible,
-                fadeDuration: Self.sidebarFadeDuration
-            ))
-            .onExitCommand {
-                setFloatingSidebarOpen(false)
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(floatingSidebarOpen ? "floating-sidebar" : "")
-            .padding(EdgeInsets(
-                top: metrics.topInset,
-                leading: metrics.leftInset,
-                bottom: metrics.bottomInset,
-                trailing: 0
-            ))
+        if Self.isMacOS26Only {
+            let inset = Self.macOS26FloatingCardInset
+            let cornerRadius = Self.macOS26FloatingCardCornerRadius
+            floatingSidebarPanelBody(
+                width: max(260, overlayWidth - inset),
+                topContentPadding: max(0, Self.standardTitlebarHeight - inset),
+                cornerRadius: cornerRadius,
+                usesCardShadow: true
+            )
+            .padding(EdgeInsets(top: inset, leading: inset, bottom: inset, trailing: 0))
         } else {
-            standardFloatingSidebarPanel(overlayWidth: overlayWidth)
+            floatingSidebarPanelBody(
+                width: overlayWidth,
+                topContentPadding: Self.standardTitlebarHeight,
+                cornerRadius: 0,
+                usesCardShadow: false
+            )
         }
-        #else
-        standardFloatingSidebarPanel(overlayWidth: overlayWidth)
-        #endif
     }
 
-    private func standardFloatingSidebarPanel(overlayWidth: CGFloat) -> some View {
+    private func floatingSidebarPanelBody(
+        width: CGFloat,
+        topContentPadding: CGFloat,
+        cornerRadius: CGFloat,
+        usesCardShadow: Bool
+    ) -> some View {
         VStack(spacing: 0) {
             sidebarColumn(isFloating: true)
-                .padding(.top, 52)
+                .padding(.top, topContentPadding)
         }
-        .frame(width: overlayWidth)
+        .frame(width: width)
         .frame(maxHeight: .infinity)
         .opacity(floatingSidebarVisualVisible ? 1 : 0)
         .animation(Self.sidebarSlideAnimation, value: floatingSidebarVisualVisible)
         .modifier(FloatingSidebarGlassModifier(
+            cornerRadius: cornerRadius,
             isPresented: floatingSidebarVisualVisible,
             fadeDuration: Self.sidebarFadeDuration
         ))
         .background(alignment: .trailing) {
-            FloatingSidebarRightShadow()
-                .opacity(floatingSidebarVisualVisible ? 1 : 0)
-                .animation(Self.sidebarSlideAnimation, value: floatingSidebarVisualVisible)
+            Group {
+                if usesCardShadow {
+                    FloatingSidebarCardShadow(cornerRadius: cornerRadius)
+                } else {
+                    FloatingSidebarRightShadow()
+                }
+            }
+            .opacity(floatingSidebarVisualVisible ? 1 : 0)
+            .animation(Self.sidebarSlideAnimation, value: floatingSidebarVisualVisible)
         }
         .onExitCommand {
             setFloatingSidebarOpen(false)
@@ -1185,7 +1188,7 @@ struct LibraryView: View {
               detail.compactHeaderProgress > 0.001 else {
             return MeetingTitlebarOverlayState(
                 mounted: false,
-                splitActive: showsSplit && !isNarrowWindow,
+                splitActive: showsSplit,
                 colorScheme: colorScheme
             )
         }
@@ -1198,7 +1201,7 @@ struct LibraryView: View {
         )
         return MeetingTitlebarOverlayState(
             mounted: true,
-            splitActive: showsSplit && !isNarrowWindow,
+            splitActive: showsSplit,
             meetingKey: detail.meeting.libraryKey,
             title: title,
             subtitle: subtitle,
