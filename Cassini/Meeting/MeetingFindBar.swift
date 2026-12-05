@@ -118,6 +118,13 @@ struct MeetingFindBar: View {
     }
 
     private func handleFocusRequest() {
-        if model.consumeFocusRequest() { focused = true }
+        if model.consumeFocusRequest() {
+            focused = true
+            DispatchQueue.main.async {
+                if model.visible && !focused {
+                    focused = true
+                }
+            }
+        }
     }
 }

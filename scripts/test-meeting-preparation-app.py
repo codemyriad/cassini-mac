@@ -54,7 +54,7 @@ assert all(report[name] is True for name in ('activeKeepsTranscriptPresentation'
     'brandTokensSynced','brandTokensRejectsDrift',
     'findDoesNotFocusOnInitialMount','findConsumesFocusOnce','findHandlesLaterFocusRequest',
     'findPreviewCompletesMatchingQuery','findPreviewCompletesNonmatchingQuery',
-    'meetingCardRestLightIsCardRest','meetingCardRestDarkIsCardRest','meetingCardSelectedDarkLiftsAboveRest',
+    'meetingCardRestLightIsWhite','meetingCardRestDarkIsGlass','meetingCardHoverDarkLifts','meetingCardSelectedActiveUsesAccentTint','meetingCardSelectedInactiveKeepsRestFill','meetingCardPressedDeepensAccentTint',
     'scrollEdgeWindowSuppressesTitlebarHairline','scrollEdgeLegacyFallbackHasNoHeaderHairline',
     'sessionPreparedOffMain','sessionMainActorProgressed','sessionSwitchCancelled',
     'sessionCachedSwitchSkipsPreparation','sessionSpeakerSlotsMatchFirstSpeech')),report

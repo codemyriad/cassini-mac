@@ -276,7 +276,12 @@ struct MeetingView: View {
                 handScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
             }
             .onScrollGeometryChange(for:CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
-                let shouldShowCompact = offset > 60
+                // D-1199 item 25: fade in and rise 6 pt over the 30 pt in which the big title slides under the toolbar.
+                let progress = min(1, max(0, (offset - 18) / 30))
+                if abs(model.compactHeaderProgress - progress) > 0.002 {
+                    model.compactHeaderProgress = progress
+                }
+                let shouldShowCompact = progress > 0.5
                 if model.compactHeader != shouldShowCompact {
                     model.compactHeader = shouldShowCompact
                 }
@@ -334,7 +339,7 @@ struct MeetingView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration:0.16),value:model.listen.active)
         .font(.system(size: 13)).foregroundStyle(CassiniTheme.ink)
-        .background(CassiniTheme.surface)
+        .background(CassiniTheme.meetingPageBackground)
         .accessibilityElement(children: .contain).accessibilityIdentifier("meeting-page")
         .focusedSceneValue(\.listeningMeeting,model)
         .task(id: FindRequest(query: model.find.query, revision: model.turnsRevision,
@@ -346,6 +351,7 @@ struct MeetingView: View {
         .onChange(of: meeting.libraryKey) { _, _ in
             expandedBackgroundRuns = []
             model.compactHeader = false
+            model.compactHeaderProgress = 0
         }
     }
     private func revealSearchHit(in proxy: ScrollViewProxy) {

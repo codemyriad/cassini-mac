@@ -108,7 +108,7 @@ struct RecordingPageView: View {
             .padding(.top, 12)
             .padding(.bottom, 40)
         }.cassiniTopScrollEdge()
-            .background(CassiniTheme.surface)
+            .background(CassiniTheme.meetingPageBackground)
             .accessibilityElement(children:.contain).accessibilityIdentifier("recording-page")
             .sheet(isPresented:$changingCapture) { WhatIsRecordedView(model:model) }
             .sheet(isPresented:$explainingFallback) {

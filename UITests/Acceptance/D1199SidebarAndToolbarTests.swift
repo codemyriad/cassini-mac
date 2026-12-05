@@ -3,8 +3,8 @@ import AppKit
 import XCTest
 
 final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
-    /// Items 5 and 6: Closed sidebar toolbar has no hittable Import, exactly one Record, no overflow (»),
-    /// and shows toolbar-live-pill (with no Record) while recording.
+    /// Items 20–22 (replacing items 5 and 6): Closed sidebar toolbar keeps sidebar toggle,
+    /// one Import, and one Record (no overflow »), and shows toolbar-live-pill (with no Record) while recording.
     @MainActor func testClosedSidebarToolbar() throws {
         var failures: [String] = []
 
@@ -19,9 +19,16 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             }
             _ = attachWindowScreenshot(window, name: "b19-item5-6-closed-\(size)-light")
 
+            let toggles = window.toolbars.buttons.matching(
+                NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+            ).allElementsBoundByIndex.filter(\.isHittable)
+            if toggles.isEmpty {
+                failures.append("Closed sidebar at \(size) had 0 hittable sidebar toggle buttons (expected at least 1)")
+            }
+
             let imports = window.buttons.matching(identifier: "toolbar-import").allElementsBoundByIndex.filter(\.isHittable)
-            if imports.count != 0 {
-                failures.append("Closed sidebar at \(size) had \(imports.count) hittable toolbar-import")
+            if imports.count != 1 {
+                failures.append("Closed sidebar at \(size) had \(imports.count) hittable toolbar-import (expected 1)")
             }
 
             let records = window.buttons.matching(identifier: "toolbar-record").allElementsBoundByIndex.filter(\.isHittable)
@@ -138,26 +145,86 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         XCTAssertTrue(failures.isEmpty, "[D-1199-item7] \(failures.joined(separator: "; "))")
     }
 
-    /// Item 13: Gap from Import circle right edge to Record (or live pill) left edge is 8 pt ±1.
+    /// Item 22 (Alex, 1 Dec / 4 Dec): Option E keeps Sidebar, Import, and Record as separate standard
+    /// toolbar buttons at macOS's own spacing. On macOS 15, gaps are measured from button frames; on
+    /// macOS 26+, macOS places its sidebar toggle trailing after Import and Record, so compare drawn
+    /// Import-to-Record against Import-to-live-pill ±1 pt.
+    private func drawnToolbarGap(in img: PixelImage, leading: XCUIElement, trailing: XCUIElement) -> CGFloat {
+        let leadingRect = img.windowRect(for: leading.frame)
+        let trailingRect = img.windowRect(for: trailing.frame)
+        let ground = img.color(atPoint: CGPoint(x: trailingRect.maxX + 12, y: leadingRect.midY))
+        let leadingRight = img.drawnHorizontalBounds(inPointRect: leadingRect, against: ground, threshold: 8)?.right ?? leadingRect.maxX
+        let trailingLeft = img.drawnHorizontalBounds(inPointRect: trailingRect, against: ground, threshold: 8)?.left ?? trailingRect.minX
+        return trailingLeft - leadingRight
+    }
+
     @MainActor func testImportRecordGap() throws {
-        let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
-        defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
-        let importBtn = window.buttons["toolbar-import"].firstMatch
-        let recordBtn = window.buttons["toolbar-record"].firstMatch
-        XCTAssertTrue(importBtn.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), app.debugDescription)
+        let isMacOS26OrLater = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
+        let importToRecordGap: CGFloat
+        do {
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            defer { app.terminate() }
+            let window = app.windows["cassini-library-window"]
+            let importBtn = window.buttons["toolbar-import"].firstMatch
+            let recordBtn = window.buttons["toolbar-record"].firstMatch
+            XCTAssertTrue(importBtn.waitForExistence(timeout: 20), app.debugDescription)
+            XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), app.debugDescription)
 
-        let shot = attachWindowScreenshot(window, name: "b19-item13-idle-light")
-        let img = try PixelImage(screenshot: shot, windowFrame: window.frame)
-        let impRect = img.windowRect(for: importBtn.frame)
-        let recRect = img.windowRect(for: recordBtn.frame)
-        let ground = img.color(atPoint: CGPoint(x: impRect.maxX + 4, y: impRect.midY))
-        let impBounds = img.drawnHorizontalBounds(inPointRect: impRect, against: ground, threshold: 8)
-        let impRight = impBounds?.right ?? impRect.maxX
-        let gap = recRect.minX - impRight
+            if isMacOS26OrLater {
+                let shot = attachWindowScreenshot(window, name: "b19-item13-idle-light")
+                let img = try PixelImage(screenshot: shot, windowFrame: window.frame)
+                importToRecordGap = drawnToolbarGap(in: img, leading: importBtn, trailing: recordBtn)
+                XCTAssertGreaterThanOrEqual(importToRecordGap, 0.0, "[D-1199-item22] Import and Record overlapped (\(importToRecordGap))")
+            } else {
+                let toggleBtn = window.toolbars.buttons.matching(
+                    NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+                ).firstMatch
+                XCTAssertTrue(toggleBtn.waitForExistence(timeout: 20), app.debugDescription)
+                let shot = attachWindowScreenshot(window, name: "b19-item13-idle-light")
+                let img = try PixelImage(screenshot: shot, windowFrame: window.frame)
+                let toggleRect = img.windowRect(for: toggleBtn.frame)
+                let impRect = img.windowRect(for: importBtn.frame)
+                let recRect = img.windowRect(for: recordBtn.frame)
+                let sidebarToImportGap = impRect.minX - toggleRect.maxX
+                importToRecordGap = recRect.minX - impRect.maxX
+                print("[D-1199-item22] macOS <26 frame gaps: sidebarToImport=\(sidebarToImportGap), importToRecord=\(importToRecordGap) (toggle=\(toggleRect), import=\(impRect), record=\(recRect))")
+                XCTAssertGreaterThanOrEqual(sidebarToImportGap, 0.0, "[D-1199-item22] Sidebar toggle and Import overlapped (\(sidebarToImportGap))")
+                XCTAssertGreaterThanOrEqual(importToRecordGap, 0.0, "[D-1199-item22] Import and Record overlapped (\(importToRecordGap))")
+                XCTAssertEqual(
+                    importToRecordGap,
+                    sidebarToImportGap,
+                    accuracy: 1.0,
+                    "[D-1199-item22] Import-to-Record frame gap (\(importToRecordGap)) must match Sidebar-to-Import (\(sidebarToImportGap)) ±1 pt"
+                )
+                return
+            }
+        }
 
-        XCTAssertEqual(gap, 8.0, accuracy: 1.0, "[D-1199-item13] Import-to-Record gap must be 8 pt ±1 (measured \(gap))")
+        // macOS 26+: compare Import-to-Record against Import-to-live-pill ±1 pt.
+        let recApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: seededRecordingArgs())
+        defer { recApp.terminate() }
+        let recWin = recApp.windows["cassini-library-window"]
+        let recImportBtn = recWin.buttons["toolbar-import"].firstMatch
+        let recRecordBtn = recWin.buttons["toolbar-record"].firstMatch
+        XCTAssertTrue(recRecordBtn.waitForExistence(timeout: 20), recApp.debugDescription)
+        XCTAssertTrue(recImportBtn.waitForExistence(timeout: 10), recApp.debugDescription)
+        recRecordBtn.click()
+        if recWin.sheets.buttons["record-first-start"].waitForExistence(timeout: 3) {
+            recWin.sheets.buttons["record-first-start"].click()
+        }
+        let pill = recWin.descendants(matching: .any)["toolbar-live-pill"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), recApp.debugDescription)
+        let pillShot = recWin.screenshot()
+        let pillImg = try PixelImage(screenshot: pillShot, windowFrame: recWin.frame)
+        let importToPillGap = drawnToolbarGap(in: pillImg, leading: recImportBtn, trailing: pill)
+        print("[D-1199-item22] macOS >=26 drawn gaps: importToRecord=\(importToRecordGap), importToPill=\(importToPillGap)")
+        XCTAssertGreaterThanOrEqual(importToPillGap, 0.0, "[D-1199-item22] Import and live pill overlapped (\(importToPillGap))")
+        XCTAssertEqual(
+            importToPillGap,
+            importToRecordGap,
+            accuracy: 1.0,
+            "[D-1199-item22] Import-to-live-pill drawn gap (\(importToPillGap)) must match Import-to-Record (\(importToRecordGap)) ±1 pt"
+        )
     }
 
     /// Item 14: Sidebar glass stays translucent when inactive (mean colour diff <= 4, variance not near zero).
@@ -254,6 +321,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
     /// Item 11 (live pill): toolbar-live-pill always appears reliably in sidebar toolbar across
     /// all 5 D-1195 scenarios x 5 iterations at 1120x720 and 920x720.
     @MainActor func testLivePillAlwaysInSidebarToolbar() throws {
+        let isMacOS26OrLater = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
         let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
         var failures: [String] = []
 
@@ -280,6 +348,13 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             let idleImportFrame = importBtn.frame
             let idleRecordFrame = recordBtn.frame
             let idleSidebarFrame = sidebarToggle.exists ? sidebarToggle.frame : nil
+            var idleImportToRecordGap: CGFloat?
+            if isMacOS26OrLater {
+                let idleShot = window.screenshot()
+                if let idleImg = try? PixelImage(screenshot: idleShot, windowFrame: window.frame) {
+                    idleImportToRecordGap = drawnToolbarGap(in: idleImg, leading: importBtn, trailing: recordBtn)
+                }
+            }
 
             func dismissRecordFirstSheetIfNeeded() {
                 if window.sheets.buttons["record-first-start"].waitForExistence(timeout: 2) {
@@ -320,18 +395,15 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 if pill.frame.width < 40.0 {
                     failures.append("toolbar-live-pill width \(pill.frame.width) < 40 (\(scenario) iter \(iteration) \(size))")
                 }
-                let gap = pill.frame.minX - importBtn.frame.maxX
-                if abs(gap - 8.0) > 1.0 {
-                    failures.append("Live pill gap \(gap) != 8 ±1 after Import (\(scenario) iter \(iteration) \(size))")
+                // Option E (Alex, 1 Dec): Sidebar toggle, Import, and Record/live pill stay leading
+                // next to the window buttons in every state. Import never moves; the live pill sits
+                // immediately after Import at macOS's toolbar spacing.
+                if pill.frame.minX < importBtn.frame.maxX - 1.0 {
+                    failures.append("Live pill overlapped Import (pill minX=\(pill.frame.minX), import maxX=\(importBtn.frame.maxX)) (\(scenario) iter \(iteration) \(size))")
                 }
-                // On macOS 15 the sidebar toolbar group stays leading-aligned (Import minX stays fixed).
-                // On macOS 26/27 (Liquid Glass) the sidebar toolbar group sits at the trailing edge next
-                // to the sidebar toggle (matching the approved mock), so the wider live pill shifts Import
-                // left by the pill's extra width while keeping the trailing edge anchored to idleRecordFrame.maxX.
-                let importStayedFixed = abs(importBtn.frame.minX - idleImportFrame.minX) <= 1.0
-                let trailingAnchored = abs(pill.frame.maxX - idleRecordFrame.maxX) <= 1.0
-                    && importBtn.frame.minX >= window.frame.minX + 76.0
-                if !importBtn.isHittable || abs(importBtn.frame.minY - idleImportFrame.minY) > 1.0 || (!importStayedFixed && !trailingAnchored) {
+                if !importBtn.isHittable
+                    || abs(importBtn.frame.minX - idleImportFrame.minX) > 1.0
+                    || abs(importBtn.frame.minY - idleImportFrame.minY) > 1.0 {
                     failures.append("Import button moved unexpectedly from idle frame \(idleImportFrame) to \(importBtn.frame) (pill \(pill.frame), idle record \(idleRecordFrame)) (\(scenario) iter \(iteration) \(size))")
                 }
                 if let expectedSidebar = idleSidebarFrame, sidebarToggle.exists {
@@ -348,7 +420,33 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                     dismissRecordFirstSheetIfNeeded()
                     checkLivePill(scenario: "start-stop-\(sub)", iteration: iteration)
                     if iteration == 1 && sub == 1 {
-                        _ = attachWindowScreenshot(window, name: "b19-item11-live-pill-\(size)-light")
+                        let pillShot = attachWindowScreenshot(window, name: "b19-item11-live-pill-\(size)-light")
+                        if let img = try? PixelImage(screenshot: pillShot, windowFrame: window.frame) {
+                            let pill = window.descendants(matching: .any)["toolbar-live-pill"].firstMatch
+                            if isMacOS26OrLater {
+                                let importToPill = drawnToolbarGap(in: img, leading: importBtn, trailing: pill)
+                                if let importToRecord = idleImportToRecordGap {
+                                    print("[D-1199-item11-live-pill] macOS >=26 (\(size)) drawn gaps: importToRecord=\(importToRecord), importToPill=\(importToPill)")
+                                    if abs(importToPill - importToRecord) > 1.0 {
+                                        failures.append("Live pill drawn gap (\(importToPill)) != Import-to-Record (\(importToRecord)) ±1 pt (\(size))")
+                                    }
+                                } else {
+                                    failures.append("Could not measure idle Import-to-Record drawn gap (\(size))")
+                                }
+                            } else if sidebarToggle.exists {
+                                let tRect = img.windowRect(for: sidebarToggle.frame)
+                                let iRect = img.windowRect(for: importBtn.frame)
+                                let pRect = img.windowRect(for: pill.frame)
+                                let sidebarToImport = iRect.minX - tRect.maxX
+                                let importToPill = pRect.minX - iRect.maxX
+                                print("[D-1199-item11-live-pill] macOS <26 (\(size)) frame gaps: sidebarToImport=\(sidebarToImport), importToPill=\(importToPill) (toggle=\(tRect), import=\(iRect), pill=\(pRect))")
+                                if abs(importToPill - sidebarToImport) > 1.0 {
+                                    failures.append("Live pill frame gap (\(importToPill)) != Sidebar-to-Import (\(sidebarToImport)) ±1 pt (\(size))")
+                                }
+                            } else {
+                                failures.append("Sidebar toggle missing while recording (\(size))")
+                            }
+                        }
                     }
                     stopRecording()
                 }
@@ -390,5 +488,236 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         }
 
         XCTAssertTrue(failures.isEmpty, "[D-1199-item11-live-pill] \(failures.joined(separator: "; "))")
+    }
+
+    /// Item 28: Clicking × in the sidebar search field clears the query, closes search results,
+    /// and restores the meeting list; Esc does the same.
+    @MainActor func testSearchCancelButtonClearsSearch() throws {
+        var failures: [String] = []
+
+        for dark in [false, true] {
+            let scheme = dark ? "dark" : "light"
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+            defer { app.terminate() }
+            let window = app.windows["cassini-library-window"]
+            XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
+
+            let field = sidebarSearchField(in: window)
+            XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+
+            // 1. Type query and click ×
+            field.click()
+            field.typeText("budget")
+            let hits = window.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH %@", "search-hit-")
+            )
+            if !waitFor({ hits.count > 0 }, timeout: 10) {
+                failures.append("Search hits did not appear after typing 'budget' (\(scheme))")
+                continue
+            }
+            _ = attachWindowScreenshot(window, name: "d1199-item28-before-cancel-\(scheme)")
+
+            let cancelBtn = field.buttons.matching(
+                NSPredicate(format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@ OR identifier CONTAINS[c] %@", "cancel", "cancel", "cancel")
+            ).firstMatch
+            if cancelBtn.exists && cancelBtn.isHittable {
+                cancelBtn.click()
+            } else {
+                // Click the × centre 14 pt from the trailing end of the 28 pt search field.
+                let dx = max(0.05, (field.frame.width - 14.0) / max(1.0, field.frame.width))
+                field.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5)).click()
+            }
+
+            if !waitFor({ (field.value as? String ?? "").isEmpty && hits.count == 0 }, timeout: 10) {
+                failures.append("Clicking × did not clear search field and close results (value='\(field.value as? String ?? "")', hits=\(hits.count), \(scheme))")
+            }
+            let cards = meetingCardRows(in: window)
+            if !waitFor({ cards.count > 0 }, timeout: 10) {
+                failures.append("Meeting list did not return after clicking × (\(scheme))")
+            }
+            _ = attachWindowScreenshot(window, name: "d1199-item28-after-cancel-\(scheme)")
+
+            // 2. Type query and press Esc
+            field.click()
+            field.typeText("budget")
+            if !waitFor({ hits.count > 0 }, timeout: 10) {
+                failures.append("Search hits did not appear before Esc (\(scheme))")
+                continue
+            }
+            window.typeKey(.escape, modifierFlags: [])
+            if !waitFor({ (field.value as? String ?? "").isEmpty && hits.count == 0 && cards.count > 0 }, timeout: 10) {
+                failures.append("Pressing Esc did not clear search field and restore meeting list (\(scheme))")
+            }
+        }
+
+        XCTAssertTrue(failures.isEmpty, "[D-1199-item28] \(failures.joined(separator: "; "))")
+    }
+
+    /// Step 1 visual proof (Option E): drives close & open transitions at 1120, 900, and 560 pt,
+    /// light and dark, idle and recording, recorded by Xcode's native UI-test screen recording
+    /// (`ScreenCaptureFormat = screenRecording`, `SystemAttachmentLifetime = keepAlways`).
+    @MainActor func testStep1SidebarTransitionRecordings() throws {
+        func exerciseTransitions(window: XCUIElement, toggle: XCUIElement) {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            toggle.click()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.0))
+            toggle.click()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+        }
+
+        for dark in [false, true] {
+            let scheme = dark ? "dark" : "light"
+            for size in ["1120x720", "900x720", "560x720"] {
+                let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+                defer { app.terminate() }
+                let window = app.windows["cassini-library-window"]
+                XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
+                let toggle = window.toolbars.buttons.matching(
+                    NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+                ).firstMatch
+                XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
+                if size == "1120x720" {
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+                    _ = attachWindowScreenshot(window, name: "item10-11-docked-1120-\(scheme)")
+                }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+                toggle.click()
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.0))
+                if size == "900x720" {
+                    _ = attachWindowScreenshot(window, name: "item10-11-floating-900-\(scheme)")
+                }
+                toggle.click()
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+            }
+
+            for size in ["1120x720", "900x720"] {
+                let recApp = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: seededRecordingArgs())
+                defer { recApp.terminate() }
+                let recWin = recApp.windows["cassini-library-window"]
+                XCTAssertTrue(recWin.waitForExistence(timeout: 20), recApp.debugDescription)
+                let recordBtn = recWin.buttons["toolbar-record"].firstMatch
+                XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), recApp.debugDescription)
+                recordBtn.click()
+                if recWin.sheets.buttons["record-first-start"].waitForExistence(timeout: 3) {
+                    recWin.sheets.buttons["record-first-start"].click()
+                }
+                _ = recWin.descendants(matching: .any)["toolbar-live-pill"].firstMatch.waitForExistence(timeout: 10)
+                let toggle = recWin.toolbars.buttons.matching(
+                    NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+                ).firstMatch
+                XCTAssertTrue(toggle.waitForExistence(timeout: 10), recApp.debugDescription)
+                exerciseTransitions(window: recWin, toggle: toggle)
+            }
+        }
+
+        // Visual proof (Alex, 4 Dec): Item 4 click opening a search result (docked + narrow).
+        do {
+            let searchApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            defer { searchApp.terminate() }
+            let searchWin = searchApp.windows["cassini-library-window"]
+            let field = sidebarSearchField(in: searchWin)
+            XCTAssertTrue(field.waitForExistence(timeout: 20), searchApp.debugDescription)
+            field.click()
+            field.typeText("budget")
+            let firstHit = searchWin.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "search-hit-")).firstMatch
+            XCTAssertTrue(firstHit.waitForExistence(timeout: 10), searchApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+            firstHit.click()
+            let openMeeting = searchWin.buttons["search-open-meeting"].firstMatch
+            XCTAssertTrue(openMeeting.waitForExistence(timeout: 5), searchApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+            _ = attachWindowScreenshot(searchWin, name: "item4-search-preview-light")
+            openMeeting.click()
+            XCTAssertTrue(searchWin.buttons["meeting-export"].firstMatch.waitForExistence(timeout: 5), searchApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+            _ = attachWindowScreenshot(searchWin, name: "item4-search-opened-light")
+        }
+
+        do {
+            let narrowSearchApp = try launchAcceptance("meeting", fixture: "main", size: "900x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            defer { narrowSearchApp.terminate() }
+            let narrowWin = narrowSearchApp.windows["cassini-library-window"]
+            XCTAssertTrue(narrowWin.waitForExistence(timeout: 20), narrowSearchApp.debugDescription)
+            openFloatingSidebar(in: narrowSearchApp, window: narrowWin)
+            let field = sidebarSearchField(in: narrowWin)
+            XCTAssertTrue(field.waitForExistence(timeout: 10), narrowSearchApp.debugDescription)
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+            narrowSearchApp.typeText("budget")
+            let firstHit = narrowWin.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "search-hit-")).firstMatch
+            XCTAssertTrue(firstHit.waitForExistence(timeout: 10), narrowSearchApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+            firstHit.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+            XCTAssertTrue(narrowWin.buttons["search-open-meeting"].firstMatch.waitForExistence(timeout: 5), narrowSearchApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+            _ = attachWindowScreenshot(narrowWin, name: "item4-search-narrow-preview-light")
+        }
+
+        // Visual proof (Alex, 4 Dec): Item 6 Record pill rest, hover, and press states (light & dark).
+        for dark in [false, true] {
+            let scheme = dark ? "dark" : "light"
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+            defer { app.terminate() }
+            let win = app.windows["cassini-library-window"]
+            let recordBtn = win.buttons["toolbar-record"].firstMatch
+            XCTAssertTrue(recordBtn.waitForExistence(timeout: 20), app.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+            _ = attachWindowScreenshot(win, name: "item6-record-rest-\(scheme)")
+            recordBtn.hover()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            _ = attachWindowScreenshot(win, name: "item6-record-hover-\(scheme)")
+            let awayCoord = win.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: recordBtn.frame.maxX + 60 - win.frame.minX, dy: recordBtn.frame.midY - win.frame.minY)
+            )
+            recordBtn.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.7, thenDragTo: awayCoord)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        }
+
+        // Visual proof (Alex, 4 Dec): Item 9 empty-selection line + "Show Meetings" at 1120 (light & dark).
+        for dark in [false, true] {
+            let scheme = dark ? "dark" : "light"
+            let emptyApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+            defer { emptyApp.terminate() }
+            let emptyWin = emptyApp.windows["cassini-library-window"]
+            let firstMeeting = emptyWin.outlines.staticTexts.matching(
+                NSPredicate(format: "identifier BEGINSWITH %@", "meeting-")
+            ).firstMatch
+            XCTAssertTrue(firstMeeting.waitForExistence(timeout: 20), emptyApp.debugDescription)
+            firstMeeting.click()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+            XCUIElement.perform(withKeyModifiers: .command) {
+                firstMeeting.click()
+            }
+            let emptyText = emptyWin.staticTexts["meeting-empty-selection"].firstMatch
+            if !emptyText.waitForExistence(timeout: 2) {
+                let starred = emptyWin.descendants(matching: .any).matching(
+                    NSPredicate(format: "label == %@", "Starred")
+                ).firstMatch
+                if starred.exists { starred.click() }
+                if let row = emptyWin.outlines.staticTexts.matching(
+                    NSPredicate(format: "identifier BEGINSWITH %@", "meeting-")
+                ).allElementsBoundByIndex.first {
+                    row.rightClick()
+                    let unstar = emptyWin.menuItems["library-star"].firstMatch
+                    if unstar.waitForExistence(timeout: 3) { unstar.click() }
+                }
+            }
+            XCTAssertTrue(emptyText.waitForExistence(timeout: 5), emptyApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            _ = attachWindowScreenshot(emptyWin, name: "item9-empty-open-\(scheme)")
+            let toggle = emptyWin.toolbars.buttons.matching(
+                NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+            ).firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5), emptyApp.debugDescription)
+            toggle.click()
+            let showBtn = emptyWin.buttons["meeting-show-meetings"].firstMatch
+            XCTAssertTrue(showBtn.waitForExistence(timeout: 5), emptyApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.7))
+            XCTAssertEqual(emptyText.frame.midX, showBtn.frame.midX, accuracy: 2.0, "Empty line and Show Meetings button must share centre X (\(scheme))")
+            _ = attachWindowScreenshot(emptyWin, name: "item9-empty-closed-\(scheme)")
+            showBtn.click()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.7))
+            XCTAssertFalse(showBtn.exists, "Show Meetings button must disappear when sidebar opens (\(scheme))")
+            _ = attachWindowScreenshot(emptyWin, name: "item9-empty-reopened-\(scheme)")
+        }
     }
 }
