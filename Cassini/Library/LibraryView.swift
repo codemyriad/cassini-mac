@@ -46,6 +46,10 @@ struct LibraryView: View {
     @State private var floatingSidebarScrollState = LibrarySidebarScrollState()
     @State private var sidebarSearchPresented = false
     @State private var sidebarWidth: CGFloat = 390
+    #if compiler(>=6.2)
+    @State private var sampledMacOS26CardMetrics: ModernDockedSidebarCardMetrics?
+    @State private var sampledTitlebarHeight: CGFloat = 52
+    #endif
     private var isNarrowWindow: Bool { toolbarWidth < Self.narrowSidebarThreshold }
     private var isFloatingSidebarVisible: Bool { isNarrowWindow && floatingSidebarOpen }
     private var isSidebarVisible: Bool { isNarrowWindow ? floatingSidebarOpen : (columnVisibility != .detailOnly) }
@@ -141,12 +145,14 @@ struct LibraryView: View {
                 removeModernSystemSidebarToggleIfNeeded(in: window)
                 LegacyDockedSidebarTitlebarChrome.update(window: window)
                 MeetingTitlebarOverlayController.controller(for: window).noteTransition()
+                refreshMacOS26CardMetricsIfNeeded(in: window)
                 Task { @MainActor [weak window] in
                     for delayMs in [200, 450, 700] {
                         try? await Task.sleep(for: .milliseconds(delayMs))
                         if let window {
                             removeModernSystemSidebarToggleIfNeeded(in: window)
                             LegacyDockedSidebarTitlebarChrome.update(window: window)
+                            refreshMacOS26CardMetricsIfNeeded(in: window)
                         }
                     }
                 }
@@ -155,6 +161,7 @@ struct LibraryView: View {
         .onChange(of: sidebarWidth) { _, _ in
             if let window = windowRef.window {
                 LegacyDockedSidebarTitlebarChrome.update(window: window)
+                refreshMacOS26CardMetricsIfNeeded(in: window)
             }
         }
         .onChange(of: floatingSidebarOpen) { _, _ in
@@ -242,6 +249,17 @@ struct LibraryView: View {
                 }
                 SpeakerEditorChrome.update(window,visible:rename.presentation == .speakers)
                 updateTitlebarOverlay(in: window, state: titlebarOverlayState)
+                refreshMacOS26CardMetricsIfNeeded(in: window)
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *), ModernDockedSidebarCardSampler.isMacOS26Only {
+                    Task { @MainActor [weak window] in
+                        await Task.yield()
+                        if let window {
+                            refreshMacOS26CardMetricsIfNeeded(in: window)
+                        }
+                    }
+                }
+                #endif
                 #if DEBUG
                 if store.loaded { ScreenshotFixture.prepareLibrary(window) }
                 #endif
@@ -254,6 +272,7 @@ struct LibraryView: View {
             .onChange(of: toolbarWidth) { _, _ in
                 if let window = windowRef.window {
                     MeetingTitlebarOverlayController.controller(for: window).layoutNow()
+                    refreshMacOS26CardMetricsIfNeeded(in: window)
                 }
             }
             .onChange(of: isNarrowWindow) { _, _ in
@@ -286,7 +305,7 @@ struct LibraryView: View {
 
                 if isNarrowWindow && floatingSidebarMounted {
                     let panelWidth = floatingOverlayWidth
-                    let clipWidth = min(max(1, toolbarWidth - 1), panelWidth + 44)
+                    let clipWidth = min(max(1, toolbarWidth - 1), floatingSidebarExtentWidth(for: panelWidth) + 44)
                     ZStack(alignment: .leading) {
                         floatingSidebarPanel
                     }
@@ -432,7 +451,7 @@ struct LibraryView: View {
         .overlay {
             let activeSidebarDropWidth: CGFloat? = {
                 if showsFirstRun { return nil }
-                if isFloatingSidebarVisible { return min(390, max(280, toolbarWidth - 60)) }
+                if isFloatingSidebarVisible { return floatingSidebarExtentWidth(for: floatingOverlayWidth) }
                 if columnVisibility == .detailOnly { return nil }
                 return sidebarWidth
             }()
@@ -611,6 +630,7 @@ struct LibraryView: View {
         let token = floatingSidebarCloseToken
         if open {
             guard isNarrowWindow else { return }
+            refreshMacOS26CardMetricsIfNeeded(in: windowRef.window)
             floatingSidebarOpen = true
             if !floatingSidebarMounted {
                 floatingSidebarVisualVisible = false
@@ -664,9 +684,81 @@ struct LibraryView: View {
         }
     }
 
+    private func refreshMacOS26CardMetricsIfNeeded(in window: NSWindow?) {
+        #if compiler(>=6.2)
+        guard #available(macOS 26.0, *), ModernDockedSidebarCardSampler.isMacOS26Only else { return }
+        if let window {
+            let titlebarHeight = window.frame.height - window.contentLayoutRect.maxY
+            if titlebarHeight >= 44, titlebarHeight <= 60, abs(sampledTitlebarHeight - titlebarHeight) > 0.25 {
+                sampledTitlebarHeight = titlebarHeight
+            }
+        }
+        if let next = ModernDockedSidebarCardSampler.shared.resolveMetrics(for: window),
+           sampledMacOS26CardMetrics != next {
+            sampledMacOS26CardMetrics = next
+        }
+        #endif
+    }
+
+    #if compiler(>=6.2)
+    @available(macOS 26.0, *)
+    private func macOS26FloatingCardWidth(for overlayWidth: CGFloat, metrics: ModernDockedSidebarCardMetrics) -> CGFloat {
+        max(260, overlayWidth - metrics.leftInset - metrics.rightInset)
+    }
+    #endif
+
+    private func floatingSidebarExtentWidth(for panelWidth: CGFloat) -> CGFloat {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *),
+           ModernDockedSidebarCardSampler.isMacOS26Only,
+           let metrics = sampledMacOS26CardMetrics ?? ModernDockedSidebarCardSampler.shared.cachedMetrics {
+            return metrics.leftInset + macOS26FloatingCardWidth(for: panelWidth, metrics: metrics)
+        }
+        #endif
+        return panelWidth
+    }
+
+    @ViewBuilder
     private var floatingSidebarPanel: some View {
         let overlayWidth = floatingOverlayWidth
-        return VStack(spacing: 0) {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *),
+           ModernDockedSidebarCardSampler.isMacOS26Only,
+           let metrics = sampledMacOS26CardMetrics ?? ModernDockedSidebarCardSampler.shared.cachedMetrics {
+            let cardWidth = macOS26FloatingCardWidth(for: overlayWidth, metrics: metrics)
+            let topContentPadding = max(0, sampledTitlebarHeight - metrics.topInset)
+            VStack(spacing: 0) {
+                sidebarColumn(isFloating: true)
+                    .padding(.top, topContentPadding)
+            }
+            .frame(width: cardWidth)
+            .frame(maxHeight: .infinity)
+            .modifier(ModernFloatingSidebarCardModifier(
+                metrics: metrics,
+                isPresented: floatingSidebarVisualVisible,
+                fadeDuration: Self.sidebarFadeDuration
+            ))
+            .onExitCommand {
+                setFloatingSidebarOpen(false)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(floatingSidebarOpen ? "floating-sidebar" : "")
+            .padding(EdgeInsets(
+                top: metrics.topInset,
+                leading: metrics.leftInset,
+                bottom: metrics.bottomInset,
+                trailing: 0
+            ))
+        } else {
+            standardFloatingSidebarPanel(overlayWidth: overlayWidth)
+        }
+        #else
+        standardFloatingSidebarPanel(overlayWidth: overlayWidth)
+        #endif
+    }
+
+    private func standardFloatingSidebarPanel(overlayWidth: CGFloat) -> some View {
+        VStack(spacing: 0) {
             sidebarColumn(isFloating: true)
                 .padding(.top, 52)
         }

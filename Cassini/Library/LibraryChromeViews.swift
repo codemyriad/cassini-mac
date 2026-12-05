@@ -383,6 +383,647 @@ struct MeetingWindowTitleView: View {
     }
 }
 
+#if compiler(>=6.2)
+struct ModernDockedSidebarCardMetrics: Equatable {
+    struct LayerShadow: Equatable {
+        var opacity: Float
+        var radius: CGFloat
+        var offset: CGSize
+        var color: CGColor?
+    }
+
+    struct LayerBorder: Equatable {
+        var width: CGFloat
+        var color: CGColor?
+    }
+
+    var topInset: CGFloat
+    var leftInset: CGFloat
+    var bottomInset: CGFloat
+    var rightInset: CGFloat
+    var topLeftRadius: CGFloat
+    var topRightRadius: CGFloat
+    var bottomLeftRadius: CGFloat
+    var bottomRightRadius: CGFloat
+    var glassStyleRaw: Int
+    var glassTintColor: NSColor?
+    var glassVariant: Int?
+    var useReducedShadowRadius: Bool?
+    var layerShadow: LayerShadow?
+    var layerBorder: LayerBorder?
+    var isProvisionalFallback: Bool = false
+
+    var uniformCornerRadius: CGFloat {
+        max(topLeftRadius, max(topRightRadius, max(bottomLeftRadius, bottomRightRadius)))
+    }
+
+    var cornerShape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: topLeftRadius,
+            bottomLeadingRadius: bottomLeftRadius,
+            bottomTrailingRadius: bottomRightRadius,
+            topTrailingRadius: topRightRadius,
+            style: .continuous
+        )
+    }
+}
+
+/// Samples the inset Liquid Glass sidebar card drawn by macOS 26 when docked
+/// (`NSSplitViewItem` -> `_NSSplitViewItemViewWrapper` -> `NSGlassEffectView`)
+/// so the floating panel on macOS 26 (`majorVersion == 26`) matches the docked card's
+/// top/left/bottom insets, corner radius, glass style/variant, edge, and shadow.
+@available(macOS 26.0, *)
+@MainActor final class ModernDockedSidebarCardSampler {
+    static let shared = ModernDockedSidebarCardSampler()
+    static var isMacOS26Only: Bool {
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26
+    }
+
+    private(set) var cachedMetrics: ModernDockedSidebarCardMetrics?
+
+    private init() {}
+
+    func resolveMetrics(for window: NSWindow?) -> ModernDockedSidebarCardMetrics? {
+        guard Self.isMacOS26Only else { return nil }
+        if let window, let live = sampleDockedCard(in: window) {
+            cachedMetrics = live
+            return live
+        }
+        if let cachedMetrics, !cachedMetrics.isProvisionalFallback {
+            return cachedMetrics
+        }
+        if let probed = probeOffscreenDockedCard(matching: window) {
+            cachedMetrics = probed
+            return probed
+        }
+        return cachedMetrics
+    }
+
+    func sampleDockedCard(in window: NSWindow) -> ModernDockedSidebarCardMetrics? {
+        guard Self.isMacOS26Only,
+              let themeFrame = window.contentView?.superview,
+              let (wrapper, contentView) = findDockedSidebarWrapper(in: themeFrame),
+              let glassView = findGlassEffectView(in: wrapper) else {
+            return nil
+        }
+        return extractMetrics(
+            wrapper: wrapper,
+            glassView: glassView,
+            sidebarContentView: contentView,
+            in: window,
+            allowConcentricFallback: false
+        )
+    }
+
+    private func probeOffscreenDockedCard(matching referenceWindow: NSWindow?) -> ModernDockedSidebarCardMetrics? {
+        let splitVC = NSSplitViewController()
+        let sidebarVC = NSViewController()
+        sidebarVC.view = NSView()
+        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarVC)
+        sidebarItem.minimumThickness = 390
+        sidebarItem.maximumThickness = 420
+
+        let detailVC = NSViewController()
+        detailVC.view = NSView()
+        detailVC.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 520).isActive = true
+        detailVC.view.heightAnchor.constraint(greaterThanOrEqualToConstant: 480).isActive = true
+        let detailItem = NSSplitViewItem(viewController: detailVC)
+
+        splitVC.addSplitViewItem(sidebarItem)
+        splitVC.addSplitViewItem(detailItem)
+
+        let probeSize = NSSize(width: 1120, height: 720)
+        let probeWindow = NSWindow(
+            contentRect: NSRect(x: -10000, y: -10000, width: probeSize.width, height: probeSize.height),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        probeWindow.isReleasedWhenClosed = false
+        probeWindow.appearance = referenceWindow?.appearance ?? NSApp.effectiveAppearance
+        probeWindow.titleVisibility = .hidden
+        probeWindow.titlebarAppearsTransparent = true
+        probeWindow.titlebarSeparatorStyle = .none
+        probeWindow.toolbar = NSToolbar(identifier: "cassini-docked-card-probe")
+        probeWindow.toolbarStyle = .unified
+        probeWindow.contentViewController = splitVC
+        probeWindow.setFrame(
+            NSRect(x: -10000, y: -10000, width: probeSize.width, height: probeSize.height),
+            display: false
+        )
+        probeWindow.layoutIfNeeded()
+        probeWindow.contentView?.superview?.layoutSubtreeIfNeeded()
+
+        defer {
+            probeWindow.contentViewController = nil
+            probeWindow.toolbar = nil
+            probeWindow.close()
+        }
+
+        guard let themeFrame = probeWindow.contentView?.superview,
+              let (wrapper, contentView) = findDockedSidebarWrapper(in: themeFrame),
+              let glassView = findGlassEffectView(in: wrapper) else {
+            return nil
+        }
+        themeFrame.wantsLayer = true
+        glassView.wantsLayer = true
+        glassView.layoutSubtreeIfNeeded()
+
+        if let sampled = extractMetrics(
+            wrapper: wrapper,
+            glassView: glassView,
+            sidebarContentView: contentView,
+            in: probeWindow,
+            allowConcentricFallback: true
+        ) {
+            return sampled
+        }
+
+        // Defensive pre-docked fallback only if an unshown window deferred inset geometry.
+        let topSidebarInset = Self.safeDoubleProperty(wrapper, selectorName: "topSidebarInset").flatMap { $0 > 0.5 ? CGFloat($0) : nil } ?? 8
+        let themeCorner = themeFrameCornerRadius(in: probeWindow) ?? 24
+        let concentricRadius = max(12, themeCorner - topSidebarInset)
+        let (shadow, border) = extractChromeLayerEffects(wrapper: wrapper, glassView: glassView, sidebarContentView: contentView)
+        return ModernDockedSidebarCardMetrics(
+            topInset: topSidebarInset,
+            leftInset: topSidebarInset,
+            bottomInset: topSidebarInset,
+            rightInset: 0,
+            topLeftRadius: concentricRadius,
+            topRightRadius: concentricRadius,
+            bottomLeftRadius: concentricRadius,
+            bottomRightRadius: concentricRadius,
+            glassStyleRaw: glassView.style.rawValue,
+            glassTintColor: glassView.tintColor,
+            glassVariant: Self.safeIntIvar(glassView, named: "_variant") ?? Self.safeIntProperty(wrapper, selectorName: "_glassVariant"),
+            useReducedShadowRadius: Self.safeBoolProperty(glassView, selectorName: "_useReducedShadowRadius"),
+            layerShadow: shadow,
+            layerBorder: border,
+            isProvisionalFallback: true
+        )
+    }
+
+    private func extractMetrics(
+        wrapper: NSView,
+        glassView: NSGlassEffectView,
+        sidebarContentView: NSView?,
+        in window: NSWindow,
+        allowConcentricFallback: Bool
+    ) -> ModernDockedSidebarCardMetrics? {
+        let winSize = window.frame.size
+        let wrapperRect = wrapper.convert(wrapper.bounds, to: nil)
+        let glassRect = glassView.convert(glassView.bounds, to: nil)
+        guard wrapperRect.width > 120,
+              glassRect.width > 120,
+              glassRect.height > 200,
+              winSize.height > 200 else {
+            return nil
+        }
+
+        let leftInset = max(0, glassRect.minX)
+        let bottomInset = max(0, glassRect.minY)
+        let topInset = max(0, winSize.height - glassRect.maxY)
+        let rightInset = max(0, wrapperRect.maxX - glassRect.maxX)
+        let hasInset = topInset > 0.5 || leftInset > 0.5 || bottomInset > 0.5
+        if allowConcentricFallback && !hasInset {
+            return nil
+        }
+
+        var radii = extractCornerRadii(glassView: glassView, wrapper: wrapper)
+        if radii == nil && hasInset {
+            let inset = max(topInset, leftInset)
+            let themeCorner = themeFrameCornerRadius(in: window) ?? (16 + min(topInset, leftInset))
+            let concentric = max(12, themeCorner - min(inset, max(0, themeCorner - 12)))
+            radii = (concentric, concentric, concentric, concentric)
+        }
+        let resolvedRadii = radii ?? (0, 0, 0, 0)
+        let (shadow, border) = extractChromeLayerEffects(wrapper: wrapper, glassView: glassView, sidebarContentView: sidebarContentView)
+
+        return ModernDockedSidebarCardMetrics(
+            topInset: topInset,
+            leftInset: leftInset,
+            bottomInset: bottomInset,
+            rightInset: rightInset,
+            topLeftRadius: resolvedRadii.0,
+            topRightRadius: resolvedRadii.1,
+            bottomLeftRadius: resolvedRadii.2,
+            bottomRightRadius: resolvedRadii.3,
+            glassStyleRaw: glassView.style.rawValue,
+            glassTintColor: glassView.tintColor,
+            glassVariant: Self.safeIntIvar(glassView, named: "_variant") ?? Self.safeIntProperty(wrapper, selectorName: "_glassVariant"),
+            useReducedShadowRadius: Self.safeBoolProperty(glassView, selectorName: "_useReducedShadowRadius"),
+            layerShadow: shadow,
+            layerBorder: border,
+            isProvisionalFallback: false
+        )
+    }
+
+    private func extractCornerRadii(glassView: NSGlassEffectView, wrapper: NSView) -> (CGFloat, CGFloat, CGFloat, CGFloat)? {
+        let effSel = NSSelectorFromString("effectiveCornerRadii")
+        if glassView.responds(to: effSel),
+           let effObj = glassView.value(forKey: "effectiveCornerRadii") as? NSObject,
+           let tl = Self.safeDoubleProperty(effObj, selectorName: "topLeft"),
+           let tr = Self.safeDoubleProperty(effObj, selectorName: "topRight"),
+           let bl = Self.safeDoubleProperty(effObj, selectorName: "bottomLeft"),
+           let br = Self.safeDoubleProperty(effObj, selectorName: "bottomRight") {
+            let maxR = max(tl, max(tr, max(bl, br)))
+            if maxR > 0.5 {
+                return (CGFloat(tl), CGFloat(tr), CGFloat(bl), CGFloat(br))
+            }
+        }
+
+        if glassView.cornerRadius > 0.5 {
+            let r = glassView.cornerRadius
+            return (r, r, r, r)
+        }
+
+        for key in ["cornerConfiguration", "_cornerConfiguration"] {
+            if glassView.responds(to: NSSelectorFromString(key)),
+               let cfg = glassView.value(forKey: key) as? NSObject {
+                let tl = Self.safeFixedCornerRadius(cfg, key: "_topLeftRadius")
+                let tr = Self.safeFixedCornerRadius(cfg, key: "_topRightRadius")
+                let bl = Self.safeFixedCornerRadius(cfg, key: "_bottomLeftRadius")
+                let br = Self.safeFixedCornerRadius(cfg, key: "_bottomRightRadius")
+                let resolved = [tl, tr, bl, br].compactMap { $0 }
+                if let fallback = resolved.first, resolved.max() ?? 0 > 0.5 {
+                    return (tl ?? fallback, tr ?? fallback, bl ?? fallback, br ?? fallback)
+                }
+            }
+        }
+
+        if let layerRadius = Self.maxGlassLayerCornerRadius(in: glassView.layer), layerRadius > 0.5 {
+            return (layerRadius, layerRadius, layerRadius, layerRadius)
+        }
+
+        if let wrapperRadius = Self.safeDoubleProperty(wrapper, selectorName: "cornerRadius"), wrapperRadius > 0.5 {
+            let r = CGFloat(wrapperRadius)
+            return (r, r, r, r)
+        }
+
+        return nil
+    }
+
+    private func themeFrameCornerRadius(in window: NSWindow) -> CGFloat? {
+        guard let themeFrame = window.contentView?.superview else { return nil }
+        let effSel = NSSelectorFromString("effectiveCornerRadii")
+        if themeFrame.responds(to: effSel),
+           let effObj = themeFrame.value(forKey: "effectiveCornerRadii") as? NSObject,
+           let tl = Self.safeDoubleProperty(effObj, selectorName: "topLeft"),
+           tl > 0.5 {
+            return CGFloat(tl)
+        }
+        if let cr = Self.safeDoubleProperty(themeFrame, selectorName: "cornerRadius"), cr > 0.5 {
+            return CGFloat(cr)
+        }
+        if let cr = Self.safeDoubleProperty(themeFrame, selectorName: "_cornerRadius"), cr > 0.5 {
+            return CGFloat(cr)
+        }
+        return nil
+    }
+
+    private func extractChromeLayerEffects(
+        wrapper: NSView,
+        glassView: NSGlassEffectView,
+        sidebarContentView: NSView?
+    ) -> (ModernDockedSidebarCardMetrics.LayerShadow?, ModernDockedSidebarCardMetrics.LayerBorder?) {
+        var foundShadow: ModernDockedSidebarCardMetrics.LayerShadow?
+        var foundBorder: ModernDockedSidebarCardMetrics.LayerBorder?
+
+        func recordEffects(from layer: CALayer) {
+            if foundShadow == nil && layer.shadowOpacity > 0.001 {
+                foundShadow = ModernDockedSidebarCardMetrics.LayerShadow(
+                    opacity: layer.shadowOpacity,
+                    radius: layer.shadowRadius,
+                    offset: layer.shadowOffset,
+                    color: layer.shadowColor
+                )
+            }
+            if foundBorder == nil && layer.borderWidth > 0.001 {
+                foundBorder = ModernDockedSidebarCardMetrics.LayerBorder(
+                    width: layer.borderWidth,
+                    color: layer.borderColor
+                )
+            }
+        }
+
+        func inspectLayer(_ layer: CALayer) {
+            let cls = NSStringFromClass(type(of: layer))
+            if cls.contains("ContentHolder") || cls.contains("Portal") || cls.contains("Hosting") {
+                return
+            }
+            if let contentLayer = sidebarContentView?.layer, layer === contentLayer {
+                return
+            }
+            recordEffects(from: layer)
+            for sub in layer.sublayers ?? [] {
+                inspectLayer(sub)
+            }
+        }
+
+        if let wrapperLayer = wrapper.layer {
+            recordEffects(from: wrapperLayer)
+        }
+
+        if let glassLayer = glassView.layer {
+            inspectLayer(glassLayer)
+        }
+
+        for sub in wrapper.subviews where sub !== glassView && sub !== sidebarContentView && sub !== glassView.contentView {
+            let cls = NSStringFromClass(type(of: sub))
+            if cls.contains("Alleyway") || cls.contains("Accessory") || cls.contains("VisualEffect") || cls.contains("Hosting") {
+                continue
+            }
+            if let sidebarContentView, sidebarContentView.isDescendant(of: sub) {
+                continue
+            }
+            if let l = sub.layer {
+                inspectLayer(l)
+            }
+        }
+
+        return (foundShadow, foundBorder)
+    }
+
+    private func findDockedSidebarWrapper(in root: NSView) -> (wrapper: NSView, contentView: NSView?)? {
+        guard let splitView = findSplitView(in: root) else { return nil }
+        if let splitController = splitView.delegate as? NSSplitViewController,
+           let sidebarItem = splitController.splitViewItems.first(where: { $0.behavior == .sidebar })
+            ?? splitController.splitViewItems.first {
+            guard !sidebarItem.isCollapsed else { return nil }
+            let content = sidebarItem.viewController.view
+            var candidate = content
+            while let parent = candidate.superview, parent !== splitView {
+                candidate = parent
+            }
+            if candidate.superview === splitView, !candidate.isHiddenOrHasHiddenAncestor {
+                return (candidate, content)
+            }
+        }
+
+        for sub in splitView.subviews where NSStringFromClass(type(of: sub)) == "_NSSplitViewItemViewWrapper" {
+            guard !sub.isHiddenOrHasHiddenAncestor else { continue }
+            if Self.safeBoolProperty(sub, selectorName: "isSidebar") == true {
+                return (sub, nil)
+            }
+        }
+        return nil
+    }
+
+    private func findSplitView(in root: NSView) -> NSSplitView? {
+        if let split = root as? NSSplitView { return split }
+        for sub in root.subviews {
+            if let found = findSplitView(in: sub) { return found }
+        }
+        return nil
+    }
+
+    private func findGlassEffectView(in wrapper: NSView) -> NSGlassEffectView? {
+        for sub in wrapper.subviews {
+            if let glass = sub as? NSGlassEffectView { return glass }
+            if let found = findGlassEffectView(in: sub) { return found }
+        }
+        return nil
+    }
+
+    private static func maxGlassLayerCornerRadius(in layer: CALayer?) -> CGFloat? {
+        guard let layer else { return nil }
+        var best: CGFloat = 0
+        func walk(_ l: CALayer) {
+            let cls = NSStringFromClass(type(of: l))
+            if cls == "CASDFElementLayer", l.cornerRadius > 0.5 {
+                best = max(best, l.cornerRadius)
+            } else if l.cornerRadius > 0.5, !cls.contains("ContentHolder") {
+                best = max(best, l.cornerRadius)
+            }
+            for s in l.sublayers ?? [] { walk(s) }
+        }
+        walk(layer)
+        return best > 0.5 ? best : nil
+    }
+
+    private static func safeFixedCornerRadius(_ config: NSObject, key: String) -> CGFloat? {
+        guard config.responds(to: NSSelectorFromString(key)),
+              let radiusObj = config.value(forKey: key) as? NSObject,
+              let val = safeDoubleProperty(radiusObj, selectorName: "_radius"),
+              val > 0.5 else {
+            return nil
+        }
+        return CGFloat(val)
+    }
+
+    private static func safeDoubleProperty(_ obj: NSObject, selectorName: String) -> Double? {
+        guard obj.responds(to: NSSelectorFromString(selectorName)) else { return nil }
+        return (obj.value(forKey: selectorName) as? NSNumber)?.doubleValue
+    }
+
+    private static func safeBoolProperty(_ obj: NSObject, selectorName: String) -> Bool? {
+        guard obj.responds(to: NSSelectorFromString(selectorName)) else { return nil }
+        return (obj.value(forKey: selectorName) as? NSNumber)?.boolValue
+    }
+
+    private static func safeIntProperty(_ obj: NSObject, selectorName: String) -> Int? {
+        guard obj.responds(to: NSSelectorFromString(selectorName)) else { return nil }
+        return (obj.value(forKey: selectorName) as? NSNumber)?.intValue
+    }
+
+    fileprivate static func safeIntIvar(_ obj: NSObject, named name: String) -> Int? {
+        var cls: AnyClass? = type(of: obj)
+        while let current = cls {
+            if let ivar = class_getInstanceVariable(current, name),
+               let enc = ivar_getTypeEncoding(ivar) {
+                let code = Int(enc.pointee)
+                // Scalar integer encodings only: 'B','c','i','l','q','s','I','L','Q'
+                if [66, 99, 105, 108, 113, 115, 73, 76, 81].contains(code) {
+                    return (obj.value(forKey: name) as? NSNumber)?.intValue
+                }
+                return nil
+            }
+            cls = class_getSuperclass(current)
+        }
+        return nil
+    }
+}
+
+/// Renders the macOS 26 floating sidebar card using `NSGlassEffectView` configured identically
+/// to macOS 26's docked card (glass style, tint, variant, corner radius, edge, and shadow),
+/// fading smoothly as one layer over `0.45 s` with zero mount flash.
+@available(macOS 26.0, *)
+struct ModernFloatingSidebarGlassCardBackground: NSViewRepresentable {
+    let metrics: ModernDockedSidebarCardMetrics
+    let isPresented: Bool
+    let fadeDuration: TimeInterval
+    @Environment(\.colorScheme) private var colorScheme
+
+    final class DockedGlassCardView: NSView {
+        private var glassView = NSGlassEffectView(frame: .zero)
+        private var appliedVariant: Int?
+        private var appliedStyleRaw: Int?
+        private var appliedColorScheme: ColorScheme?
+        private var lastIsVisible: Bool?
+        private var currentMetrics: ModernDockedSidebarCardMetrics?
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            canDrawSubviewsIntoLayer = false
+            layer?.masksToBounds = false
+            installGlassView()
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+
+        override func layout() {
+            super.layout()
+            glassView.frame = bounds
+            updateLayerEffects()
+        }
+
+        private func installGlassView() {
+            glassView.removeFromSuperview()
+            let next = NSGlassEffectView(frame: bounds)
+            next.wantsLayer = true
+            next.layer?.masksToBounds = false
+            next.autoresizingMask = [.width, .height]
+            addSubview(next)
+            glassView = next
+        }
+
+        private func updateLayerEffects() {
+            guard let layer, let metrics = currentMetrics else { return }
+            let r = metrics.uniformCornerRadius
+            if let shadow = metrics.layerShadow, shadow.opacity > 0.001 {
+                layer.masksToBounds = false
+                layer.shadowOpacity = shadow.opacity
+                layer.shadowRadius = shadow.radius
+                layer.shadowOffset = shadow.offset
+                layer.shadowColor = shadow.color
+                layer.shadowPath = CGPath(roundedRect: bounds, cornerWidth: r, cornerHeight: r, transform: nil)
+            } else {
+                layer.shadowOpacity = 0
+                layer.shadowPath = nil
+            }
+            if let border = metrics.layerBorder, border.width > 0.001 {
+                layer.borderWidth = border.width
+                layer.borderColor = border.color
+                layer.cornerRadius = r
+                layer.cornerCurve = .continuous
+            } else {
+                layer.borderWidth = 0
+                layer.borderColor = nil
+            }
+        }
+
+        func apply(
+            metrics: ModernDockedSidebarCardMetrics,
+            isVisible: Bool,
+            fadeDuration: TimeInterval,
+            colorScheme: ColorScheme
+        ) {
+            let needsRebuild = appliedVariant != metrics.glassVariant || appliedStyleRaw != metrics.glassStyleRaw
+            let metricsChanged = currentMetrics != metrics || needsRebuild
+            let schemeChanged = appliedColorScheme != colorScheme
+            currentMetrics = metrics
+
+            if schemeChanged {
+                appliedColorScheme = colorScheme
+                switch colorScheme {
+                case .dark: appearance = NSAppearance(named: .darkAqua)
+                case .light: appearance = NSAppearance(named: .aqua)
+                @unknown default: appearance = nil
+                }
+            }
+
+            if needsRebuild {
+                installGlassView()
+                appliedVariant = metrics.glassVariant
+                appliedStyleRaw = metrics.glassStyleRaw
+            }
+
+            if metricsChanged {
+                glassView.style = NSGlassEffectView.Style(rawValue: metrics.glassStyleRaw) ?? .regular
+                glassView.tintColor = metrics.glassTintColor
+                glassView.cornerRadius = metrics.uniformCornerRadius
+                if let variant = metrics.glassVariant,
+                   ModernDockedSidebarCardSampler.safeIntIvar(glassView, named: "_variant") != nil {
+                    glassView.setValue(variant, forKey: "_variant")
+                }
+                if let reduced = metrics.useReducedShadowRadius,
+                   glassView.responds(to: NSSelectorFromString("set_useReducedShadowRadius:")) {
+                    glassView.setValue(reduced, forKey: "_useReducedShadowRadius")
+                }
+                glassView.frame = bounds
+                updateLayerEffects()
+            }
+
+            let target: CGFloat = isVisible ? 1.0 : 0.0
+            if lastIsVisible == nil {
+                lastIsVisible = isVisible
+                if fadeDuration > 0 && isVisible {
+                    alphaValue = 0.0
+                    Task { @MainActor [weak self] in
+                        await Task.yield()
+                        guard let self, self.lastIsVisible == true else { return }
+                        self.animateOpacity(to: 1.0, duration: fadeDuration)
+                    }
+                } else {
+                    alphaValue = target
+                }
+                return
+            }
+            guard lastIsVisible != isVisible else { return }
+            lastIsVisible = isVisible
+            if fadeDuration > 0 {
+                animateOpacity(to: target, duration: fadeDuration)
+            } else {
+                alphaValue = target
+            }
+        }
+
+        private func animateOpacity(to target: CGFloat, duration: TimeInterval) {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = duration
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                animator().alphaValue = target
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> DockedGlassCardView {
+        let view = DockedGlassCardView(frame: .zero)
+        view.apply(metrics: metrics, isVisible: isPresented, fadeDuration: fadeDuration, colorScheme: colorScheme)
+        return view
+    }
+
+    func updateNSView(_ nsView: DockedGlassCardView, context: Context) {
+        nsView.apply(metrics: metrics, isVisible: isPresented, fadeDuration: fadeDuration, colorScheme: colorScheme)
+    }
+}
+
+@available(macOS 26.0, *)
+struct ModernFloatingSidebarCardModifier: ViewModifier {
+    let metrics: ModernDockedSidebarCardMetrics
+    let isPresented: Bool
+    let fadeDuration: TimeInterval
+
+    func body(content: Content) -> some View {
+        content
+            .clipShape(metrics.cornerShape)
+            .opacity(isPresented ? 1 : 0)
+            .animation(.easeInOut(duration: fadeDuration), value: isPresented)
+            .background {
+                ModernFloatingSidebarGlassCardBackground(
+                    metrics: metrics,
+                    isPresented: isPresented,
+                    fadeDuration: fadeDuration
+                )
+            }
+    }
+}
+#endif
+
 struct FloatingSidebarGlassModifier: ViewModifier {
     var isPresented: Bool = true
     var fadeDuration: TimeInterval = 0
