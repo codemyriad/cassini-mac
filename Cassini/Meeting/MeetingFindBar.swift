@@ -101,10 +101,6 @@ struct MeetingFindBar: View {
         .padding(.bottom, 14)
         .padding(.leading, 20)
         .padding(.trailing, 14)
-        .background(.bar)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(CassiniTheme.cardStroke).frame(height: 0.5)
-        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meeting-find-bar")
         .onChange(of: model.focusRequest) { _, _ in handleFocusRequest() }

@@ -264,7 +264,7 @@ struct MeetingView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 16)
             }
-            .cassiniTopScrollEdge()
+            .cassiniTopScrollEdge(fadeRampDistance: model.find.visible ? 18 : 30)
             .modifier(MeetingScrollEdgeModifier())
             .accessibilityIdentifier("meeting-transcript")
             .safeAreaInset(edge: .top, spacing: 0) {

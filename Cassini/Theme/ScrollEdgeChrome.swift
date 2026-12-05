@@ -44,6 +44,7 @@ private struct CassiniTopScrollEdgeModifier: ViewModifier {
     var pinnedHeaderActive = false
     var pinnedHeaderHeight: CGFloat = 44
     var headerApproaching = false
+    var fadeRampDistance: CGFloat = 30
     @State private var edgeState = CassiniTopScrollEdgeState()
     #if DEBUG
     @Environment(\.cassiniForceLegacyScrollEdge) private var forceLegacy
@@ -71,8 +72,9 @@ private struct CassiniTopScrollEdgeModifier: ViewModifier {
             .mask {
                 GeometryReader { proxy in
                     let height = max(1, proxy.size.height)
-                    // D-1199 item 26: no fade at the top of the page; ramps in smoothly over the first 30 pt.
-                    let fadeStrength = min(1, max(0, edgeState.scrollOffset / 30.0))
+                    // D-1199 item 26: no fade at the top of the page; ramps in smoothly over the first 30 pt
+                    // (or 18 pt while the Find bar is open so scrolled content clears the field completely).
+                    let fadeStrength = min(1, max(0, edgeState.scrollOffset / max(1, fadeRampDistance)))
                     if fadeStrength > 0.001 {
                         let headerEnd = min(height, edgeState.topInset + pinnedHeaderHeight)
                         let clearEnd = pinnedHeaderActive ? headerEnd : max(0, edgeState.topInset - 8)
@@ -290,8 +292,18 @@ private struct CassiniPinnedTopBarModifier<Bar: View>: ViewModifier {
 
 extension View {
     /// Applies the soft top scroll-edge fade (plus native macOS 26 soft pocket effect when available).
-    func cassiniTopScrollEdge(pinnedHeaderActive: Bool = false, pinnedHeaderHeight: CGFloat = 44, headerApproaching: Bool = false) -> some View {
-        modifier(CassiniTopScrollEdgeModifier(pinnedHeaderActive: pinnedHeaderActive, pinnedHeaderHeight: pinnedHeaderHeight, headerApproaching: headerApproaching))
+    func cassiniTopScrollEdge(
+        pinnedHeaderActive: Bool = false,
+        pinnedHeaderHeight: CGFloat = 44,
+        headerApproaching: Bool = false,
+        fadeRampDistance: CGFloat = 30
+    ) -> some View {
+        modifier(CassiniTopScrollEdgeModifier(
+            pinnedHeaderActive: pinnedHeaderActive,
+            pinnedHeaderHeight: pinnedHeaderHeight,
+            headerApproaching: headerApproaching,
+            fadeRampDistance: fadeRampDistance
+        ))
     }
 
     /// Suppresses the unified window toolbar's permanent thin-film separator on macOS 26+ while
