@@ -69,6 +69,15 @@ struct LibraryView: View {
     private var isNarrowWindow: Bool { toolbarWidth < Self.narrowSidebarThreshold }
     private var isFloatingSidebarVisible: Bool { isNarrowWindow && floatingSidebarOpen }
     private var isSidebarVisible: Bool { isNarrowWindow ? floatingSidebarOpen : (columnVisibility != .detailOnly) }
+    private var showsToolbarGlassCircles: Bool {
+        if isNarrowWindow {
+            return !floatingSidebarVisualVisible
+        }
+        return columnVisibility == .detailOnly
+    }
+    private var toolbarGlassCircleFadeAnimation: Animation? {
+        (isNarrowWindow || !collapsedWithoutAnimation) ? Self.sidebarSlideAnimation : nil
+    }
     private var showsToolbarInSidebar: Bool {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
@@ -917,9 +926,12 @@ struct LibraryView: View {
             toggleSidebar()
         } label: {
             Image(systemName: "sidebar.left")
-                .font(.system(size: 13.5, weight: .regular))
+                .imageScale(.large)
         }
-        .buttonStyle(ToolbarGlassCircleButtonStyle())
+        .buttonStyle(ToolbarGlassCircleButtonStyle(
+            showsGlassCircle: showsToolbarGlassCircles,
+            fadeAnimation: toolbarGlassCircleFadeAnimation
+        ))
         .help("\(sidebarToggleLabel) (⌃⌘S)")
         .accessibilityLabel(sidebarToggleLabel)
         .accessibilityIdentifier("toolbar-sidebar-toggle")
@@ -934,9 +946,12 @@ struct LibraryView: View {
             Button {
                 LegacyOpening.chooseDocuments()
             } label: {
-                ImportTrayIcon(size: 13.5, strokeWidth: 1.7)
+                ImportTrayIcon(size: 21, strokeWidth: 1.4)
             }
-            .buttonStyle(ToolbarGlassCircleButtonStyle())
+            .buttonStyle(ToolbarGlassCircleButtonStyle(
+                showsGlassCircle: showsToolbarGlassCircles,
+                fadeAnimation: toolbarGlassCircleFadeAnimation
+            ))
             .disabled(!enabled)
             .help(UXText.text("import.action"))
             .accessibilityLabel(UXText.text("import.action"))
@@ -1055,7 +1070,6 @@ struct LibraryView: View {
                 sidebarRecordToolbarButton
             }
         }
-        .padding(.leading, showsLiveToolbarPill ? 3 : 4)
         .background(alignment: .trailing) {
             ToolbarOverlayEdgeAnchor(role: .leadingEnd, window: windowRef.window)
                 .frame(width: 1, height: 1)
@@ -1063,28 +1077,33 @@ struct LibraryView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("")
     }
+
+    // Keep all three controls in one HStack(spacing: 8) matching ToolbarSpacer(.fixed)'s 8 pt
+    // item gap (6-7 pt visually between glass rims) so closed circles never touch on macOS 27.2+.
+    @available(macOS 26.0, *)
+    private var modernLeadingToolbarGroup: some View {
+        HStack(spacing: 8) {
+            sidebarToggleToolbarButton
+            sidebarImportButton
+            modernTrailingToolbarControl
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("")
+    }
     #endif
 
-    /// Option E (Alex, 3–4 Dec; D-1199 items 15–16, 20–22, Item 21):
+    /// Option E (Alex, 3–5 Dec; D-1199 items 15–16, 20–22, Item 21; D115 §1):
     /// On macOS 15, keep the system sidebar button and place Import + Record/live pill right after it.
-    /// On macOS 26+, hide the system sidebar toggle and keep Sidebar toggle (28 pt circle),
-    /// Import (28 pt circle), and Record (28 pt pill) / live pill (28 pt tall) in that order
-    /// next to the window buttons in every state (handed over at close completion).
+    /// On macOS 26+, hide the system sidebar toggle and keep Sidebar toggle (36 pt, native icon,
+    /// Mail-style glass circle only when closed), Import (36 pt, glass circle only when closed),
+    /// and Record (28 pt pill) / live pill (28 pt tall) in that order next to the window buttons.
     @ToolbarContentBuilder
     private var sidebarToolbar: some ToolbarContent {
         if showsToolbarInSidebar {
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 ToolbarItem(placement: .primaryAction) {
-                    sidebarToggleToolbarButton
-                }
-                .sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .primaryAction) {
-                    sidebarImportButton
-                }
-                .sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .primaryAction) {
-                    modernTrailingToolbarControl
+                    modernLeadingToolbarGroup
                 }
                 .sharedBackgroundVisibility(.hidden)
                 ToolbarSpacer(.flexible, placement: .primaryAction)
@@ -1115,15 +1134,7 @@ struct LibraryView: View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             ToolbarItem(placement: .navigation) {
-                sidebarToggleToolbarButton
-            }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .navigation) {
-                sidebarImportButton
-            }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .navigation) {
-                modernTrailingToolbarControl
+                modernLeadingToolbarGroup
             }
             .sharedBackgroundVisibility(.hidden)
         } else {
@@ -1852,30 +1863,52 @@ private enum ToolbarGlassPalette {
 
 @available(macOS 26.0, *)
 private struct ToolbarGlassCircleButtonStyle: ButtonStyle {
+    var showsGlassCircle: Bool = true
+    var fadeAnimation: Animation? = nil
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.appearsActive) private var appearsActive
     @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let overlayFill = ToolbarGlassPalette.interactionFill(
-            isEnabled: isEnabled,
-            appearsActive: appearsActive,
-            isPressed: configuration.isPressed,
-            isHovered: isHovered
-        )
-        configuration.label
-            .foregroundStyle(ToolbarGlassPalette.foreground(isEnabled: isEnabled, appearsActive: appearsActive))
-            .frame(width: 28, height: 28)
-            .contentShape(Circle())
-            .glassEffect(
-                isEnabled && appearsActive ? .regular.interactive() : .regular,
-                in: Circle()
+        let closedOverlayFill = showsGlassCircle
+            ? ToolbarGlassPalette.interactionFill(
+                isEnabled: isEnabled,
+                appearsActive: appearsActive,
+                isPressed: configuration.isPressed,
+                isHovered: isHovered
             )
-            .overlay {
-                Circle().fill(overlayFill).allowsHitTesting(false)
-            }
-            .animation(.easeInOut(duration: 0.1), value: isHovered)
-            .onHover { isHovered = $0 }
+            : .clear
+        let openHoverAlpha: Double = (!showsGlassCircle && isEnabled && appearsActive)
+            ? (configuration.isPressed ? 0.14 : (isHovered ? 0.08 : 0))
+            : 0
+
+        ZStack {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(CassiniTheme.ink.opacity(openHoverAlpha))
+                .frame(width: 33, height: 23)
+                .allowsHitTesting(false)
+
+            Circle()
+                .fill(.clear)
+                .frame(width: 36, height: 36)
+                .glassEffect(
+                    isEnabled && appearsActive ? .regular.interactive() : .regular,
+                    in: Circle()
+                )
+                .overlay {
+                    Circle().fill(closedOverlayFill).allowsHitTesting(false)
+                }
+                .opacity(showsGlassCircle ? 1 : 0)
+                .animation(fadeAnimation, value: showsGlassCircle)
+                .allowsHitTesting(false)
+
+            configuration.label
+                .foregroundStyle(ToolbarGlassPalette.foreground(isEnabled: isEnabled, appearsActive: appearsActive))
+        }
+        .frame(width: 36, height: 36)
+        .contentShape(Circle())
+        .animation(.easeInOut(duration: 0.1), value: isHovered)
+        .onHover { isHovered = $0 }
     }
 }
 
