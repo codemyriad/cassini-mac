@@ -1248,23 +1248,9 @@ struct LibraryView: View {
         .accessibilityLabel(UXText.text("common.moveToTrash"))
         .accessibilityIdentifier("meeting-trash")
 
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            starBtn.buttonStyle(ToolbarGlassSegmentButtonStyle())
-            exportBtn.buttonStyle(ToolbarGlassSegmentButtonStyle())
-            if allowTrash {
-                trashBtn.buttonStyle(ToolbarGlassSegmentButtonStyle())
-            }
-        } else {
-            starBtn
-            exportBtn
-            if allowTrash { trashBtn }
-        }
-        #else
         starBtn
         exportBtn
         if allowTrash { trashBtn }
-        #endif
     }
 
     private func updateTitlebarOverlay(in window: NSWindow, state: MeetingTitlebarOverlayState) {
@@ -1367,23 +1353,12 @@ struct LibraryView: View {
     @ToolbarContentBuilder
     private func detailFindToolbarItem(for target: LibraryDetailToolbarTarget) -> some ToolbarContent {
         if target.showsFindAction, let detail = navigation.savedDetail {
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .primaryAction) {
-                    detailFindButton(for: detail)
-                        .font(.system(size: 13.5, weight: .regular))
-                        .buttonStyle(ToolbarGlassCircleButtonStyle())
-                }
-                .sharedBackgroundVisibility(.hidden)
-                ToolbarSpacer(.fixed, placement: .primaryAction)
-            } else {
-                ToolbarItem(placement: .primaryAction) {
-                    detailFindButton(for: detail)
-                }
-            }
-            #else
             ToolbarItem(placement: .primaryAction) {
                 detailFindButton(for: detail)
+            }
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
             }
             #endif
         }
@@ -1432,31 +1407,6 @@ struct LibraryView: View {
     @ToolbarContentBuilder
     private func detailActionToolbarItem(for target: LibraryDetailToolbarTarget) -> some ToolbarContent {
         if let config = detailMeetingActionConfig(for: target) {
-            #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                ToolbarItem(placement: .primaryAction) {
-                    HStack(spacing: 0) {
-                        detailMeetingActionButtons(
-                            for: config.meeting,
-                            allowTrash: config.allowTrash,
-                            exportDisabled: config.exportDisabled
-                        )
-                    }
-                    .padding(.horizontal, 2)
-                    .frame(height: 28)
-                    .glassEffect(appearsActive ? .regular.interactive() : .regular, in: Capsule())
-                }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    detailMeetingActionButtons(
-                        for: config.meeting,
-                        allowTrash: config.allowTrash,
-                        exportDisabled: config.exportDisabled
-                    )
-                }
-            }
-            #else
             ToolbarItemGroup(placement: .primaryAction) {
                 detailMeetingActionButtons(
                     for: config.meeting,
@@ -1464,7 +1414,6 @@ struct LibraryView: View {
                     exportDisabled: config.exportDisabled
                 )
             }
-            #endif
         }
         if let meeting = recordingActionMeeting(for: target) {
             #if compiler(>=6.2)
@@ -1924,32 +1873,6 @@ private struct ToolbarGlassCircleButtonStyle: ButtonStyle {
             )
             .overlay {
                 Circle().fill(overlayFill).allowsHitTesting(false)
-            }
-            .animation(.easeInOut(duration: 0.1), value: isHovered)
-            .onHover { isHovered = $0 }
-    }
-}
-
-@available(macOS 26.0, *)
-private struct ToolbarGlassSegmentButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.appearsActive) private var appearsActive
-    @State private var isHovered = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        let overlayFill = ToolbarGlassPalette.interactionFill(
-            isEnabled: isEnabled,
-            appearsActive: appearsActive,
-            isPressed: configuration.isPressed,
-            isHovered: isHovered
-        )
-        configuration.label
-            .font(.system(size: 13.5, weight: .regular))
-            .foregroundStyle(ToolbarGlassPalette.foreground(isEnabled: isEnabled, appearsActive: appearsActive))
-            .frame(width: 30, height: 28)
-            .contentShape(Rectangle())
-            .background {
-                Capsule().fill(overlayFill).padding(2)
             }
             .animation(.easeInOut(duration: 0.1), value: isHovered)
             .onHover { isHovered = $0 }
