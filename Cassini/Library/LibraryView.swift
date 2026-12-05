@@ -718,6 +718,12 @@ struct LibraryView: View {
         }
     }
 
+    private func syncTitlebarOverlayNow() {
+        if let window = windowRef.window {
+            updateTitlebarOverlay(in: window, state: titlebarOverlayState)
+        }
+    }
+
     private func setFloatingSidebarOpen(_ open: Bool) {
         floatingSidebarCloseToken &+= 1
         let token = floatingSidebarCloseToken
@@ -727,27 +733,35 @@ struct LibraryView: View {
             if !floatingSidebarMounted {
                 floatingSidebarVisualVisible = false
                 floatingSidebarMounted = true
-                Task { @MainActor in
-                    await Task.yield()
-                    guard floatingSidebarCloseToken == token, floatingSidebarOpen else { return }
-                    withAnimation(Self.sidebarSlideAnimation) {
-                        floatingSidebarVisualVisible = true
-                    }
-                }
+                syncTitlebarOverlayNow()
             } else {
+                syncTitlebarOverlayNow()
+            }
+            Task { @MainActor in
+                await Task.yield()
+                guard floatingSidebarCloseToken == token, floatingSidebarOpen else { return }
                 withAnimation(Self.sidebarSlideAnimation) {
                     floatingSidebarVisualVisible = true
                 }
             }
         } else {
             floatingSidebarOpen = false
-            guard floatingSidebarMounted else { return }
-            withAnimation(Self.sidebarSlideAnimation) {
-                floatingSidebarVisualVisible = false
+            guard floatingSidebarMounted else {
+                syncTitlebarOverlayNow()
+                return
             }
+            syncTitlebarOverlayNow()
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(480))
-                guard floatingSidebarCloseToken == token, !floatingSidebarOpen else { return }
+                await Task.yield()
+                guard floatingSidebarCloseToken == token, !floatingSidebarOpen, floatingSidebarMounted else { return }
+                let wasVisible = floatingSidebarVisualVisible
+                if wasVisible {
+                    withAnimation(Self.sidebarSlideAnimation) {
+                        floatingSidebarVisualVisible = false
+                    }
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard floatingSidebarCloseToken == token, !floatingSidebarOpen else { return }
+                }
                 floatingSidebarMounted = false
             }
         }
@@ -789,13 +803,44 @@ struct LibraryView: View {
             )
             .padding(EdgeInsets(top: inset, leading: inset, bottom: inset, trailing: 0))
         } else {
-            floatingSidebarPanelBody(
-                width: overlayWidth,
-                topContentPadding: Self.standardTitlebarHeight,
-                cornerRadius: 0,
-                usesCardShadow: false
-            )
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                floatingSidebarPanelBody(
+                    width: overlayWidth,
+                    topContentPadding: Self.standardTitlebarHeight,
+                    cornerRadius: 0,
+                    usesCardShadow: false
+                )
+            } else {
+                legacyFloatingSidebarPanel(width: overlayWidth)
+            }
+            #else
+            legacyFloatingSidebarPanel(width: overlayWidth)
+            #endif
         }
+    }
+
+    private func legacyFloatingSidebarPanel(width: CGFloat) -> some View {
+        LegacyFloatingSidebarPanelView(
+            width: width,
+            topContentPadding: Self.standardTitlebarHeight,
+            isPresented: floatingSidebarVisualVisible,
+            isInteractive: floatingSidebarOpen,
+            fadeDuration: Self.sidebarFadeDuration,
+            onVisualVisibilityCommit: { visible in
+                if let window = windowRef.window {
+                    MeetingTitlebarOverlayController.controller(for: window)
+                        .setFloatingPanelVisualVisible(visible)
+                }
+            }
+        ) {
+            sidebarColumn(isFloating: true)
+                .onExitCommand {
+                    setFloatingSidebarOpen(false)
+                }
+        }
+        .frame(width: width + 36, alignment: .leading)
+        .frame(maxHeight: .infinity)
     }
 
     private func floatingSidebarPanelBody(
@@ -815,7 +860,13 @@ struct LibraryView: View {
         .modifier(FloatingSidebarGlassModifier(
             cornerRadius: cornerRadius,
             isPresented: floatingSidebarVisualVisible,
-            fadeDuration: Self.sidebarFadeDuration
+            fadeDuration: Self.sidebarFadeDuration,
+            onVisualVisibilityCommit: { visible in
+                if let window = windowRef.window {
+                    MeetingTitlebarOverlayController.controller(for: window)
+                        .setFloatingPanelVisualVisible(visible)
+                }
+            }
         ))
         .background(alignment: .trailing) {
             Group {
@@ -1223,6 +1274,9 @@ struct LibraryView: View {
                 if let meeting = navigation.savedDetail?.meeting {
                     rename.renameInline(meeting, to: newTitle)
                 }
+            },
+            onDismissFloatingSidebar: {
+                setFloatingSidebarOpen(false)
             }
         )
     }
@@ -1234,7 +1288,6 @@ struct LibraryView: View {
         let target = detailToolbarTarget
         guard target.showsCompactHeader,
               let detail = navigation.savedDetail,
-              !isFloatingSidebarVisible,
               detail.compactHeaderProgress > 0.001 else {
             return MeetingTitlebarOverlayState(
                 mounted: false,
@@ -1249,6 +1302,8 @@ struct LibraryView: View {
             received: detail.meeting.state.origin == .received,
             transcribedOnAnotherDevice: detail.meeting.transcribedOnAnotherDevice
         )
+        let isFloatingMounted = isNarrowWindow && floatingSidebarMounted
+        let isMacOS26Card = Self.isMacOS26Only
         return MeetingTitlebarOverlayState(
             mounted: true,
             splitActive: showsSplit,
@@ -1258,7 +1313,13 @@ struct LibraryView: View {
             canRename: rename.canRename(detail.meeting),
             progress: detail.compactHeaderProgress,
             modalOpen: rename.presentation == .speakers,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            floatingPanelOpen: isFloatingSidebarVisible,
+            floatingPanelMounted: isFloatingMounted,
+            floatingPanelWidth: isFloatingMounted ? floatingOverlayWidth : 0,
+            floatingCardInset: isMacOS26Card ? Self.macOS26FloatingCardInset : 0,
+            floatingCardCornerRadius: isMacOS26Card ? Self.macOS26FloatingCardCornerRadius : 0,
+            usesMacOS26UnderGlassStyle: isMacOS26Card
         )
     }
 

@@ -610,6 +610,36 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             }
         }
 
+        // Visual proof (Alex, 5 Dec): Scrolled meeting at 900 pt (long compact title visible across panel edge) opening & closing the floating panel.
+        for dark in [false, true] {
+            let scheme = dark ? "dark" : "light"
+            let scrolledApp = try launchAcceptance(
+                "meeting",
+                fixture: "main",
+                size: "900x720",
+                dark: dark,
+                extra: ["-CassiniLongMeetingFixture", "YES", "-CassiniFixtureActivity", "none"]
+            )
+            defer { scrolledApp.terminate() }
+            let win = scrolledApp.windows["cassini-library-window"]
+            XCTAssertTrue(win.waitForExistence(timeout: 20), scrolledApp.debugDescription)
+            let scroll = win.scrollViews["meeting-transcript"].firstMatch
+            XCTAssertTrue(scroll.waitForExistence(timeout: 15), scrolledApp.debugDescription)
+            scroll.scroll(byDeltaX: 0, deltaY: -1200)
+            let toggle = win.toolbars.buttons.matching(
+                NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+            ).firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 10), scrolledApp.debugDescription)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            _ = attachWindowScreenshot(win, name: "item10-scrolled-closed-900-\(scheme)")
+            toggle.click()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.0))
+            _ = attachWindowScreenshot(win, name: "item10-scrolled-floating-900-\(scheme)")
+            toggle.click()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+            _ = attachWindowScreenshot(win, name: "item10-scrolled-reclosed-900-\(scheme)")
+        }
+
         // Visual proof (Alex, 4 Dec): Item 4 click opening a search result (docked + narrow).
         do {
             let searchApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])

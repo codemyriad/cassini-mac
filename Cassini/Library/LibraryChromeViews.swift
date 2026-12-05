@@ -354,6 +354,7 @@ struct MeetingWindowTitleView: View {
     let subtitle: String
     let canRename: Bool
     var maxWidth: CGFloat = 280
+    var floatingPanelOpen: Bool = false
     let onCommit: (String) -> Void
     @State private var editing = false
 
@@ -380,6 +381,193 @@ struct MeetingWindowTitleView: View {
         .frame(maxWidth: maxWidth, alignment: .leading)
         .onChange(of: title) { _, _ in editing = false }
         .onChange(of: canRename) { _, allowed in if !allowed { editing = false } }
+        .onChange(of: floatingPanelOpen) { _, isOpen in if isOpen { editing = false } }
+    }
+}
+
+struct LegacyFloatingSidebarPanelView<Content: View>: NSViewRepresentable {
+    let width: CGFloat
+    let topContentPadding: CGFloat
+    let isPresented: Bool
+    let isInteractive: Bool
+    let fadeDuration: TimeInterval
+    let onVisualVisibilityCommit: (Bool) -> Void
+    let content: Content
+
+    init(
+        width: CGFloat,
+        topContentPadding: CGFloat,
+        isPresented: Bool,
+        isInteractive: Bool,
+        fadeDuration: TimeInterval,
+        onVisualVisibilityCommit: @escaping (Bool) -> Void,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.width = width
+        self.topContentPadding = topContentPadding
+        self.isPresented = isPresented
+        self.isInteractive = isInteractive
+        self.fadeDuration = fadeDuration
+        self.onVisualVisibilityCommit = onVisualVisibilityCommit
+        self.content = content()
+    }
+
+    final class PanelContainerView: NSView {
+        private let backdropView = LegacyTintedSidebarBackground.TintedBackdropView()
+        private let contentHost: NSHostingView<AnyView>
+        private var panelWidth: CGFloat
+        private var allowInteraction: Bool
+        private var lastIsPresented: Bool?
+
+        init(panelWidth: CGFloat, allowInteraction: Bool, rootView: AnyView) {
+            self.panelWidth = panelWidth
+            self.allowInteraction = allowInteraction
+            self.contentHost = NSHostingView(rootView: rootView)
+            super.init(frame: .zero)
+            wantsLayer = true
+            canDrawSubviewsIntoLayer = false
+
+            backdropView.apply(isVisible: true, fadeDuration: 0)
+            addSubview(backdropView)
+
+            // Outer SwiftUI ignores safe area; clear AppKit regions here so topContentPadding isn't doubled.
+            contentHost.safeAreaRegions = []
+            contentHost.autoresizingMask = [.width, .height]
+            addSubview(contentHost)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layout() {
+            super.layout()
+            backdropView.frame = NSRect(x: 0, y: 0, width: panelWidth, height: bounds.height)
+            contentHost.frame = bounds
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard allowInteraction, !isHidden, alphaValue > 0.01 else { return nil }
+            let local = convert(point, from: superview)
+            guard local.x >= 0, local.x <= panelWidth, bounds.contains(local) else { return nil }
+            return super.hitTest(point)
+        }
+
+        func update(
+            panelWidth: CGFloat,
+            isPresented: Bool,
+            isInteractive: Bool,
+            fadeDuration: TimeInterval,
+            rootView: AnyView,
+            onCommit: @escaping (Bool) -> Void
+        ) {
+            if abs(self.panelWidth - panelWidth) > 0.5 {
+                self.panelWidth = panelWidth
+                needsLayout = true
+            }
+            self.allowInteraction = isInteractive
+            contentHost.rootView = rootView
+
+            let target: CGFloat = isPresented ? 1.0 : 0.0
+            if lastIsPresented == nil {
+                lastIsPresented = isPresented
+                alphaValue = target
+                return
+            }
+            guard lastIsPresented != isPresented else { return }
+            lastIsPresented = isPresented
+            if fadeDuration > 0 {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = fadeDuration
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    animator().alphaValue = target
+                }
+            } else {
+                alphaValue = target
+            }
+            onCommit(isPresented)
+        }
+    }
+
+    private func makeHostedView(colorScheme: ColorScheme) -> AnyView {
+        AnyView(
+            VStack(spacing: 0) {
+                content
+                    .padding(.top, topContentPadding)
+            }
+            .frame(width: width)
+            .frame(maxHeight: .infinity)
+            .overlay(alignment: .trailing) {
+                Rectangle()
+                    .fill(CassiniTheme.cardStroke)
+                    .frame(width: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .background(alignment: .trailing) {
+                FloatingSidebarRightShadow()
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(isInteractive ? "floating-sidebar" : "")
+            .frame(width: width + 36, alignment: .leading)
+            .frame(maxHeight: .infinity)
+            .environment(\.colorScheme, colorScheme)
+            .font(.system(size: 13))
+        )
+    }
+
+    func makeNSView(context: Context) -> PanelContainerView {
+        let initialRoot = makeHostedView(colorScheme: context.environment.colorScheme)
+        let view = PanelContainerView(
+            panelWidth: width,
+            allowInteraction: isInteractive,
+            rootView: initialRoot
+        )
+        view.update(
+            panelWidth: width,
+            isPresented: isPresented,
+            isInteractive: isInteractive,
+            fadeDuration: fadeDuration,
+            rootView: initialRoot,
+            onCommit: onVisualVisibilityCommit
+        )
+        return view
+    }
+
+    func updateNSView(_ nsView: PanelContainerView, context: Context) {
+        nsView.update(
+            panelWidth: width,
+            isPresented: isPresented,
+            isInteractive: isInteractive,
+            fadeDuration: fadeDuration,
+            rootView: makeHostedView(colorScheme: context.environment.colorScheme),
+            onCommit: onVisualVisibilityCommit
+        )
+    }
+}
+
+private struct FloatingSidebarVisualCommitBridge: NSViewRepresentable {
+    var isVisible: Bool
+    var onCommit: ((Bool) -> Void)?
+
+    final class ProbeView: NSView {
+        var lastIsVisible: Bool?
+        var onCommit: ((Bool) -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+    }
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.lastIsVisible = isVisible
+        view.onCommit = onCommit
+        return view
+    }
+
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        nsView.onCommit = onCommit
+        guard nsView.lastIsVisible != isVisible else { return }
+        nsView.lastIsVisible = isVisible
+        onCommit?(isVisible)
     }
 }
 
@@ -387,6 +575,27 @@ struct FloatingSidebarGlassModifier: ViewModifier {
     var cornerRadius: CGFloat = 0
     var isPresented: Bool = true
     var fadeDuration: TimeInterval = 0
+    var onVisualVisibilityCommit: ((Bool) -> Void)? = nil
+
+    @ViewBuilder
+    private func legacyPanelContent(_ content: Content) -> some View {
+        content
+            .background(LegacyTintedSidebarBackground(
+                isVisible: isPresented,
+                fadeDuration: fadeDuration
+            ))
+            .background(FloatingSidebarVisualCommitBridge(isVisible: isPresented, onCommit: onVisualVisibilityCommit))
+            .clipShape(Rectangle())
+            .overlay(alignment: .trailing) {
+                Rectangle()
+                    .fill(CassiniTheme.cardStroke)
+                    .frame(width: 1)
+                    .opacity(isPresented ? 1 : 0)
+                    .animation(.easeInOut(duration: fadeDuration), value: isPresented)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+    }
 
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
@@ -398,40 +607,20 @@ struct FloatingSidebarGlassModifier: ViewModifier {
                     .glassEffect(.regular, in: shape)
                     .opacity(isPresented ? 1 : 0)
                     .animation(.easeInOut(duration: fadeDuration), value: isPresented)
+                    .background(FloatingSidebarVisualCommitBridge(isVisible: isPresented, onCommit: onVisualVisibilityCommit))
             } else {
                 content
                     .clipShape(Rectangle())
                     .glassEffect(.regular, in: Rectangle())
                     .opacity(isPresented ? 1 : 0)
                     .animation(.easeInOut(duration: fadeDuration), value: isPresented)
+                    .background(FloatingSidebarVisualCommitBridge(isVisible: isPresented, onCommit: onVisualVisibilityCommit))
             }
         } else {
-            content
-                .background(LegacyTintedSidebarBackground(isVisible: isPresented, fadeDuration: fadeDuration))
-                .clipShape(Rectangle())
-                .overlay(alignment: .trailing) {
-                    Rectangle()
-                        .fill(CassiniTheme.cardStroke)
-                        .frame(width: 1)
-                        .opacity(isPresented ? 1 : 0)
-                        .animation(.easeInOut(duration: fadeDuration), value: isPresented)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
+            legacyPanelContent(content)
         }
         #else
-        content
-            .background(LegacyTintedSidebarBackground(isVisible: isPresented, fadeDuration: fadeDuration))
-            .clipShape(Rectangle())
-            .overlay(alignment: .trailing) {
-                Rectangle()
-                    .fill(CassiniTheme.cardStroke)
-                    .frame(width: 1)
-                    .opacity(isPresented ? 1 : 0)
-                    .animation(.easeInOut(duration: fadeDuration), value: isPresented)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+        legacyPanelContent(content)
         #endif
     }
 }
@@ -1112,76 +1301,151 @@ struct MeetingTitlebarOverlayState: Equatable {
     var progress: CGFloat = 0
     var modalOpen: Bool = false
     var colorScheme: ColorScheme? = nil
+    var floatingPanelOpen: Bool = false
+    var floatingPanelMounted: Bool = false
+    var floatingPanelVisualVisible: Bool = false
+    var floatingPanelWidth: CGFloat = 0
+    var floatingCardInset: CGFloat = 0
+    var floatingCardCornerRadius: CGFloat = 0
+    var usesMacOS26UnderGlassStyle: Bool = false
+}
+
+@MainActor @Observable
+fileprivate final class MeetingTitlebarOverlayModel {
+    var visible: Bool = false
+    var meetingKey: String = ""
+    var title: String = ""
+    var subtitle: String = ""
+    var canRename: Bool = false
+    var maxWidth: CGFloat = 0
+    var progress: CGFloat = 0
+    var modalOpen: Bool = false
+    var colorScheme: ColorScheme? = nil
+    var floatingPanelOpen: Bool = false
 }
 
 /// Bridges `LibraryView` compact-header state into a per-window AppKit titlebar overlay
 /// hosted inside `NSToolbarView`. Positioning is recomputed synchronously on every split,
 /// toolbar, and window layout change plus a short vsync display link during sidebar slides,
 /// keeping the title anchored to `max(sidebarEdgeX + 12, leadingControlsMaxX + 12)` and
-/// truncating or hiding before trailing buttons can overflow.
+/// truncating or hiding before trailing buttons can overflow. When a floating sidebar panel
+/// covers the leading portion of the title, only the covered slice fades out/in synchronously
+/// with the panel via CoreAnimation while clicks on the uncovered slice dismiss the panel without renaming.
 @MainActor final class MeetingTitlebarOverlayController: NSObject {
     private static var associatedKey: UInt8 = 0
     private static let minReadableTitleWidth: CGFloat = 52
     private static let maxDesiredTitleWidth: CGFloat = 320
     private static let horizontalEdgeSpacing: CGFloat = 12
     private static let hoverBleed: CGFloat = 4
-
-    private struct HostedConfig: Equatable {
-        var visible: Bool = false
-        var meetingKey: String = ""
-        var title: String = ""
-        var subtitle: String = ""
-        var canRename: Bool = false
-        var maxWidth: CGFloat = 0
-        var progress: CGFloat = 0
-        var modalOpen: Bool = false
-        var colorScheme: ColorScheme? = nil
-    }
+    private static let coverFadeDuration: TimeInterval = 0.45
 
     private struct OverlayRootView: View {
-        let config: HostedConfig
+        let model: MeetingTitlebarOverlayModel
+        let blurRadius: CGFloat
         let onCommit: (String) -> Void
-        let onSizeChange: (CGSize) -> Void
+        let onSizeChange: ((CGSize) -> Void)?
 
         var body: some View {
             Group {
-                if config.visible && config.maxWidth > 0 {
-                    MeetingWindowTitleView(
-                        title: config.title,
-                        subtitle: config.subtitle,
-                        canRename: config.canRename,
-                        maxWidth: config.maxWidth,
+                if model.visible && model.maxWidth > 0 {
+                    let base = MeetingWindowTitleView(
+                        title: model.title,
+                        subtitle: model.subtitle,
+                        canRename: model.canRename,
+                        maxWidth: model.maxWidth,
+                        floatingPanelOpen: model.floatingPanelOpen,
                         onCommit: onCommit
                     )
-                    .id(config.meetingKey)
+                    .id(model.meetingKey)
                     .padding(MeetingTitlebarOverlayController.hoverBleed)
-                    .background {
-                        GeometryReader { proxy in
-                            Color.clear
-                                .onAppear { onSizeChange(proxy.size) }
-                                .onChange(of: proxy.size) { _, next in onSizeChange(next) }
+
+                    Group {
+                        if blurRadius > 0 {
+                            base
+                                .blur(radius: blurRadius)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        } else {
+                            base
+                                .background {
+                                    if let onSizeChange {
+                                        GeometryReader { proxy in
+                                            Color.clear
+                                                .onAppear { onSizeChange(proxy.size) }
+                                                .onChange(of: proxy.size) { _, next in onSizeChange(next) }
+                                        }
+                                    }
+                                }
+                                .allowsHitTesting(!model.modalOpen && !model.floatingPanelOpen && model.progress > 0.01)
+                                .accessibilityHidden(model.modalOpen || model.floatingPanelOpen || model.progress <= 0.01)
                         }
                     }
-                    .opacity(config.progress)
-                    .allowsHitTesting(!config.modalOpen && config.progress > 0.01)
-                    .accessibilityHidden(config.modalOpen || config.progress <= 0.01)
+                    .opacity(model.progress)
                 }
             }
-            .preferredColorScheme(config.colorScheme)
+            .preferredColorScheme(model.colorScheme)
         }
+    }
+
+    private class FlippedFalseHostView: NSView {
+        override var isFlipped: Bool { false }
+    }
+
+    private final class PassiveBlurHostView: FlippedFalseHostView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
     }
 
     private final class ContainerView: NSView {
         var allowsInteraction = false
+        var floatingPanelOpen = false
+        var coveredWindowRect: NSRect = .zero
+        var floatingCardCornerRadius: CGFloat = 0
         var onNeedsLayout: (() -> Void)?
+        var onDismissFloatingSidebar: (() -> Void)?
 
         override var isFlipped: Bool { false }
+
+        private func isCoveredWindowPoint(_ windowPoint: NSPoint) -> Bool {
+            guard coveredWindowRect.width > 0.5, coveredWindowRect.height > 0.5 else { return false }
+            guard coveredWindowRect.contains(windowPoint) else { return false }
+            guard floatingCardCornerRadius > 0 else { return true }
+            let path = CGPath(
+                roundedRect: coveredWindowRect,
+                cornerWidth: floatingCardCornerRadius,
+                cornerHeight: floatingCardCornerRadius,
+                transform: nil
+            )
+            return path.contains(windowPoint)
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             guard allowsInteraction, !isHidden, alphaValue > 0.01 else { return nil }
             let local = convert(point, from: superview)
             guard bounds.contains(local) else { return nil }
+            if floatingPanelOpen {
+                let windowPoint = convert(local, to: nil)
+                if isCoveredWindowPoint(windowPoint) {
+                    return nil
+                }
+                return self
+            }
             return super.hitTest(point)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            if floatingPanelOpen {
+                onDismissFloatingSidebar?()
+                return
+            }
+            super.mouseDown(with: event)
+        }
+
+        override func rightMouseDown(with event: NSEvent) {
+            if floatingPanelOpen {
+                return
+            }
+            super.rightMouseDown(with: event)
         }
 
         override func layout() {
@@ -1193,11 +1457,37 @@ struct MeetingTitlebarOverlayState: Equatable {
     private weak var window: NSWindow?
     private weak var toolbarView: NSView?
     private var containerView: ContainerView?
+    private var maskHostView: FlippedFalseHostView?
     private var hostingView: NSHostingView<OverlayRootView>?
+    private var blurMaskHostView: PassiveBlurHostView?
+    private var blurHostingView: NSHostingView<OverlayRootView>?
+    private let titleMaskRootLayer = CALayer()
+    private let coveredMaskLayer: CAShapeLayer = {
+        let layer = CAShapeLayer()
+        layer.fillColor = NSColor.black.cgColor
+        layer.opacity = 1.0
+        return layer
+    }()
+    private let uncoveredMaskLayer: CAShapeLayer = {
+        let layer = CAShapeLayer()
+        layer.fillColor = NSColor.black.cgColor
+        layer.fillRule = .evenOdd
+        layer.opacity = 1.0
+        return layer
+    }()
+    private let blurMaskLayer: CAShapeLayer = {
+        let layer = CAShapeLayer()
+        layer.fillColor = NSColor.black.cgColor
+        layer.opacity = 1.0
+        return layer
+    }()
+    private let overlayModel = MeetingTitlebarOverlayModel()
     private var state = MeetingTitlebarOverlayState()
-    private var renderedConfig = HostedConfig()
+    private var committedFloatingPanelVisualVisible = false
     private var measuredContentSize: CGSize = .zero
+    private var lastLayoutMeasureKey: String = ""
     private var onCommit: (String) -> Void = { _ in }
+    private var onDismissFloatingSidebar: () -> Void = {}
     private var anchors: [ToolbarOverlayEdgeAnchor.AnchorView] = []
     private var cachedLeadingControlsMaxX: CGFloat = 0
     private var observedViews: Set<ObjectIdentifier> = []
@@ -1213,6 +1503,8 @@ struct MeetingTitlebarOverlayState: Equatable {
     private init(window: NSWindow) {
         self.window = window
         super.init()
+        titleMaskRootLayer.addSublayer(coveredMaskLayer)
+        titleMaskRootLayer.addSublayer(uncoveredMaskLayer)
         installWindowObservers(window)
     }
 
@@ -1232,21 +1524,87 @@ struct MeetingTitlebarOverlayState: Equatable {
         return created
     }
 
-    func update(state: MeetingTitlebarOverlayState, onCommit: @escaping (String) -> Void) {
+    func update(
+        state: MeetingTitlebarOverlayState,
+        onCommit: @escaping (String) -> Void,
+        onDismissFloatingSidebar: @escaping () -> Void = {}
+    ) {
         self.onCommit = onCommit
+        self.onDismissFloatingSidebar = onDismissFloatingSidebar
         let splitChanged = self.state.splitActive != state.splitActive
         let mountedChanged = self.state.mounted != state.mounted
         if self.state.meetingKey != state.meetingKey || self.state.title != state.title || self.state.subtitle != state.subtitle {
             measuredContentSize = .zero
         }
-        self.state = state
-        if !state.splitActive || !state.mounted {
-            if !state.splitActive { cachedLeadingControlsMaxX = 0 }
+        if !state.floatingPanelMounted {
+            resetFloatingCutoutAnimations()
+        }
+        var syncedState = state
+        syncedState.floatingPanelVisualVisible = committedFloatingPanelVisualVisible
+        self.state = syncedState
+        if !syncedState.splitActive || !syncedState.mounted {
+            if !syncedState.splitActive { cachedLeadingControlsMaxX = 0 }
         }
         if splitChanged || mountedChanged {
             noteTransition(duration: 0.65)
         }
         layoutNow()
+    }
+
+    func setFloatingPanelVisualVisible(_ visible: Bool) {
+        guard state.floatingPanelMounted else {
+            resetFloatingCutoutAnimations()
+            return
+        }
+        guard committedFloatingPanelVisualVisible != visible else { return }
+        committedFloatingPanelVisualVisible = visible
+        state.floatingPanelVisualVisible = visible
+
+        let targetCover: Float = visible ? 0.0 : 1.0
+        let currentCover = coveredMaskLayer.presentation()?.opacity ?? coveredMaskLayer.opacity
+        let targetBlur: Float = (visible && state.usesMacOS26UnderGlassStyle) ? 0.18 : 0.0
+        let currentBlur = blurMaskHostView?.layer?.presentation()?.opacity ?? blurMaskHostView?.layer?.opacity ?? 0.0
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        coveredMaskLayer.opacity = targetCover
+        if let blurLayer = blurMaskHostView?.layer {
+            blurLayer.opacity = targetBlur
+        }
+        CATransaction.commit()
+
+        let coverAnim = CABasicAnimation(keyPath: "opacity")
+        coverAnim.fromValue = currentCover
+        coverAnim.toValue = targetCover
+        coverAnim.duration = Self.coverFadeDuration
+        coverAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        coveredMaskLayer.add(coverAnim, forKey: "coverOpacity")
+
+        if state.usesMacOS26UnderGlassStyle, let blurLayer = blurMaskHostView?.layer {
+            let blurAnim = CABasicAnimation(keyPath: "opacity")
+            blurAnim.fromValue = currentBlur
+            blurAnim.toValue = targetBlur
+            blurAnim.duration = Self.coverFadeDuration
+            blurAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            blurLayer.add(blurAnim, forKey: "coverBlurOpacity")
+        }
+    }
+
+    private func resetFloatingCutoutAnimations() {
+        committedFloatingPanelVisualVisible = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        coveredMaskLayer.removeAllAnimations()
+        coveredMaskLayer.opacity = 1.0
+        uncoveredMaskLayer.path = nil
+        maskHostView?.layer?.mask = nil
+        if let blurHost = blurMaskHostView {
+            blurHost.isHidden = true
+            blurHost.layer?.removeAllAnimations()
+            blurHost.layer?.opacity = 0.0
+        }
+        blurMaskLayer.path = nil
+        CATransaction.commit()
     }
 
     func noteTransition(duration: TimeInterval = 0.65) {
@@ -1393,21 +1751,30 @@ struct MeetingTitlebarOverlayState: Equatable {
         }
 
         let allowedWidth = min(Self.maxDesiredTitleWidth, availableWidth)
-        let nextConfig = HostedConfig(
-            visible: true,
-            meetingKey: state.meetingKey,
-            title: state.title,
-            subtitle: state.subtitle,
-            canRename: state.canRename,
-            maxWidth: allowedWidth,
-            progress: state.progress,
-            modalOpen: state.modalOpen,
-            colorScheme: state.colorScheme
-        )
+        let measureKey = "\(state.meetingKey)|\(state.title)|\(state.subtitle)|\(Int((allowedWidth * 10).rounded()))|\(String(describing: state.colorScheme))"
+        let needsMeasureLayout = !overlayModel.visible || lastLayoutMeasureKey != measureKey
+        lastLayoutMeasureKey = measureKey
 
-        if renderedConfig != nextConfig {
-            renderedConfig = nextConfig
-            hostingView.rootView = makeRootView(config: nextConfig)
+        var modelChanged = false
+        func setIfChanged<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<MeetingTitlebarOverlayModel, Value>, _ newValue: Value) {
+            if overlayModel[keyPath: keyPath] != newValue {
+                overlayModel[keyPath: keyPath] = newValue
+                modelChanged = true
+            }
+        }
+
+        setIfChanged(\.visible, true)
+        setIfChanged(\.meetingKey, state.meetingKey)
+        setIfChanged(\.title, state.title)
+        setIfChanged(\.subtitle, state.subtitle)
+        setIfChanged(\.canRename, state.canRename)
+        setIfChanged(\.maxWidth, allowedWidth)
+        setIfChanged(\.progress, state.progress)
+        setIfChanged(\.modalOpen, state.modalOpen)
+        setIfChanged(\.colorScheme, state.colorScheme)
+        setIfChanged(\.floatingPanelOpen, state.floatingPanelOpen)
+
+        if needsMeasureLayout {
             hostingView.invalidateIntrinsicContentSize()
             hostingView.layoutSubtreeIfNeeded()
         }
@@ -1423,36 +1790,128 @@ struct MeetingTitlebarOverlayState: Equatable {
         let riseOffset = (1 - state.progress) * 6
         let originY = toolbarView.isFlipped ? (centeredY + riseOffset) : (centeredY - riseOffset)
 
+        let cardWindowRect = floatingCardAppKitWindowRect(for: window)
         containerView.allowsInteraction = !state.modalOpen && state.progress > 0.01
+        containerView.floatingPanelOpen = state.floatingPanelOpen
+        containerView.coveredWindowRect = cardWindowRect
+        containerView.floatingCardCornerRadius = state.floatingCardCornerRadius
+        containerView.onDismissFloatingSidebar = { [weak self] in
+            self?.onDismissFloatingSidebar()
+        }
         containerView.isHidden = false
         containerView.alphaValue = 1
 
         let targetFrame = NSRect(x: titleOriginX, y: originY, width: clampedW, height: clampedH)
+        let hostBounds = NSRect(origin: .zero, size: targetFrame.size)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if containerView.frame != targetFrame {
             containerView.frame = targetFrame
         }
-        let hostBounds = NSRect(origin: .zero, size: targetFrame.size)
+        if let maskHostView, maskHostView.frame != hostBounds {
+            maskHostView.frame = hostBounds
+        }
         if hostingView.frame != hostBounds {
             hostingView.frame = hostBounds
         }
+        if let blurMaskHostView, blurMaskHostView.frame != hostBounds {
+            blurMaskHostView.frame = hostBounds
+        }
+        if let blurHostingView, blurHostingView.frame != hostBounds {
+            blurHostingView.frame = hostBounds
+        }
+        updateFloatingCutoutGeometry(hostBounds: hostBounds, cardWindowRect: cardWindowRect)
         CATransaction.commit()
+
+        if modelChanged {
+            hostingView.rootView = makeRootView()
+            if state.usesMacOS26UnderGlassStyle, let blurHostingView {
+                blurHostingView.rootView = makeBlurRootView()
+            }
+        }
+        if modelChanged && !needsMeasureLayout {
+            hostingView.layoutSubtreeIfNeeded()
+        }
+        if state.usesMacOS26UnderGlassStyle && state.floatingPanelMounted, let blurHostingView {
+            blurHostingView.layoutSubtreeIfNeeded()
+        }
+    }
+
+    private func updateFloatingCutoutGeometry(hostBounds: NSRect, cardWindowRect: NSRect) {
+        guard let maskHostView else { return }
+        let localCover = cardWindowRect.width > 0.5 && cardWindowRect.height > 0.5
+            ? maskHostView.convert(cardWindowRect, from: nil)
+            : .zero
+        if state.floatingPanelMounted && localCover.width > 0.5 && localCover.height > 0.5 {
+            titleMaskRootLayer.frame = hostBounds
+            coveredMaskLayer.frame = hostBounds
+            coveredMaskLayer.path = CGPath(rect: hostBounds, transform: nil)
+            uncoveredMaskLayer.frame = hostBounds
+            let uncoveredPath = CGMutablePath()
+            uncoveredPath.addRect(hostBounds)
+            let radius = min(state.floatingCardCornerRadius, min(localCover.width, localCover.height) / 2)
+            if radius > 0 {
+                uncoveredPath.addRoundedRect(in: localCover, cornerWidth: radius, cornerHeight: radius)
+            } else {
+                uncoveredPath.addRect(localCover)
+            }
+            uncoveredMaskLayer.path = uncoveredPath
+            if maskHostView.layer?.mask !== titleMaskRootLayer {
+                maskHostView.layer?.mask = titleMaskRootLayer
+            }
+            if state.usesMacOS26UnderGlassStyle, let blurMaskHostView {
+                blurMaskHostView.isHidden = false
+                blurMaskLayer.frame = hostBounds
+                let insetRect = localCover.insetBy(dx: 1, dy: 1)
+                if insetRect.width > 0.5 && insetRect.height > 0.5 {
+                    let blurR = min(max(0, state.floatingCardCornerRadius - 1), min(insetRect.width, insetRect.height) / 2)
+                    blurMaskLayer.path = blurR > 0
+                        ? CGPath(roundedRect: insetRect, cornerWidth: blurR, cornerHeight: blurR, transform: nil)
+                        : CGPath(rect: insetRect, transform: nil)
+                } else {
+                    blurMaskLayer.path = nil
+                }
+            } else {
+                blurMaskHostView?.isHidden = true
+            }
+        } else {
+            maskHostView.layer?.mask = nil
+            uncoveredMaskLayer.path = nil
+            blurMaskHostView?.isHidden = true
+            blurMaskLayer.path = nil
+        }
+    }
+
+    private func floatingCardAppKitWindowRect(for window: NSWindow) -> NSRect {
+        guard state.floatingPanelMounted, state.floatingPanelWidth > 0 else { return .zero }
+        let inset = state.floatingCardInset
+        let cardWidth = inset > 0 ? max(260, state.floatingPanelWidth - inset) : state.floatingPanelWidth
+        let cardHeight = max(0, window.frame.height - inset * 2)
+        return NSRect(x: inset, y: inset, width: cardWidth, height: cardHeight)
     }
 
     private func hideOverlay(containerView: ContainerView, hostingView: NSHostingView<OverlayRootView>) {
         containerView.allowsInteraction = false
+        containerView.floatingPanelOpen = false
+        containerView.coveredWindowRect = .zero
+        containerView.floatingCardCornerRadius = 0
         containerView.isHidden = true
-        let hiddenConfig = HostedConfig(visible: false, colorScheme: state.colorScheme)
-        if renderedConfig != hiddenConfig {
-            renderedConfig = hiddenConfig
-            hostingView.rootView = makeRootView(config: hiddenConfig)
+        lastLayoutMeasureKey = ""
+        resetFloatingCutoutAnimations()
+        var changed = false
+        if overlayModel.visible { overlayModel.visible = false; changed = true }
+        if overlayModel.colorScheme != state.colorScheme { overlayModel.colorScheme = state.colorScheme; changed = true }
+        if overlayModel.floatingPanelOpen { overlayModel.floatingPanelOpen = false; changed = true }
+        if changed {
+            hostingView.rootView = makeRootView()
+            hostingView.layoutSubtreeIfNeeded()
         }
     }
 
-    private func makeRootView(config: HostedConfig) -> OverlayRootView {
+    private func makeRootView() -> OverlayRootView {
         OverlayRootView(
-            config: config,
+            model: overlayModel,
+            blurRadius: 0,
             onCommit: { [weak self] newTitle in
                 self?.onCommit(newTitle)
             },
@@ -1466,19 +1925,48 @@ struct MeetingTitlebarOverlayState: Equatable {
         )
     }
 
+    private func makeBlurRootView() -> OverlayRootView {
+        OverlayRootView(
+            model: overlayModel,
+            blurRadius: 5,
+            onCommit: { _ in },
+            onSizeChange: nil
+        )
+    }
+
     private func ensureOverlayViews(attachedTo toolbarView: NSView) {
         if containerView == nil || hostingView == nil {
             let container = ContainerView(frame: .zero)
             container.identifier = NSUserInterfaceItemIdentifier("cassini-titlebar-overlay-container")
             container.wantsLayer = true
             container.isHidden = true
-            let root = makeRootView(config: HostedConfig(visible: false, colorScheme: state.colorScheme))
-            let host = NSHostingView(rootView: root)
+
+            let maskHost = FlippedFalseHostView(frame: .zero)
+            maskHost.wantsLayer = true
+            maskHost.autoresizingMask = [.width, .height]
+            let host = NSHostingView(rootView: makeRootView())
             host.translatesAutoresizingMaskIntoConstraints = true
             host.autoresizingMask = [.width, .height]
-            container.addSubview(host)
+            maskHost.addSubview(host)
+            container.addSubview(maskHost)
+
+            let blurHostContainer = PassiveBlurHostView(frame: .zero)
+            blurHostContainer.wantsLayer = true
+            blurHostContainer.layer?.opacity = 0.0
+            blurHostContainer.layer?.mask = blurMaskLayer
+            blurHostContainer.autoresizingMask = [.width, .height]
+            blurHostContainer.isHidden = true
+            let blurHost = NSHostingView(rootView: makeBlurRootView())
+            blurHost.translatesAutoresizingMaskIntoConstraints = true
+            blurHost.autoresizingMask = [.width, .height]
+            blurHostContainer.addSubview(blurHost)
+            container.addSubview(blurHostContainer)
+
             self.containerView = container
+            self.maskHostView = maskHost
             self.hostingView = host
+            self.blurMaskHostView = blurHostContainer
+            self.blurHostingView = blurHost
         }
         if let containerView,
            containerView.superview !== toolbarView || toolbarView.subviews.last !== containerView {
