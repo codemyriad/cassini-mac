@@ -250,7 +250,6 @@ struct MeetingView: View {
                 .id(entry.id)
             }
         }
-        .scrollTargetLayout()
     }
     private var bottomPlayerBar: some View {
         VStack(spacing: 8) {
