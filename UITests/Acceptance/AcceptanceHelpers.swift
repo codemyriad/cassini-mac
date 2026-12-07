@@ -281,7 +281,7 @@ class AcceptanceTestCase: XCTestCase {
         }
         app.launch()
         if extra.contains("--fixture-library-recording") || extra.contains("--fixture-library-rename"),
-           !app.windows.firstMatch.waitForExistence(timeout: 2) {
+           !waitForElement(app.windows.firstMatch, timeout: 2) {
             app.menuBars.menuBarItems["Window"].click()
             app.menuBars.menuBarItems["Window"].menus.menuItems["Cassini talk"].click()
         }
@@ -392,9 +392,26 @@ class AcceptanceTestCase: XCTestCase {
         return element.label
     }
 
+    /// Fast existence wait that checks `element.exists` immediately and polls at 50 ms
+    /// instead of XCTest's 1.0 s `waitForExistence` floor.
+    @MainActor func waitForElement(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        if element.exists { return true }
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            if element.exists { return true }
+        }
+        return element.exists
+    }
+
     func waitFor(_ predicate: @escaping () -> Bool, timeout: TimeInterval = 10) -> Bool {
-        let exp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in predicate() }, object: nil)
-        return XCTWaiter.wait(for: [exp], timeout: timeout) == .completed
+        if predicate() { return true }
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            if predicate() { return true }
+        }
+        return predicate()
     }
 
     func fixtureDirectory() throws -> URL {

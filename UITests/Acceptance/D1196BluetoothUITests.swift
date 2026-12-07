@@ -14,11 +14,11 @@ final class D1196BluetoothUITests: AcceptanceTestCase {
         defer { app.terminate() }
 
         let window = app.windows["cassini-library-window"]
-        XCTAssertTrue(window.buttons["first-run-record"].waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(waitForElement(window.buttons["first-run-record"], timeout: 20), app.debugDescription)
         window.buttons["first-run-record"].click()
-        XCTAssertTrue(window.sheets.buttons["record-first-start"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(waitForElement(window.sheets.buttons["record-first-start"], timeout: 10), app.debugDescription)
         window.sheets.buttons["record-first-start"].click()
-        XCTAssertTrue(window.buttons["recording-stop"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(waitForElement(window.buttons["recording-stop"], timeout: 10), app.debugDescription)
 
         // Wait for a few seconds of fixture speech to be recorded, then stop.
         let recorded = waitFor({
@@ -33,7 +33,7 @@ final class D1196BluetoothUITests: AcceptanceTestCase {
 
         // Observe transcription failure state, attach screenshot, then assert behavior.
         let retry = window.buttons["Try again"]
-        let retryAppeared = retry.waitForExistence(timeout: 20)
+        let retryAppeared = waitForElement(retry, timeout: 20)
 
         let settled = retryAppeared && waitFor({
             let needsAttention = window.staticTexts.matching(
