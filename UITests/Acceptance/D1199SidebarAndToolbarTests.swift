@@ -486,6 +486,27 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 app.typeKey("s", modifierFlags: [.command, .control])
                 app.typeKey("s", modifierFlags: [.command, .control])
                 XCTAssertTrue(waitForElement(importBtn, timeout: 10), "toolbar-import must reappear after reopening sidebar")
+                var prevImportFrame: CGRect?
+                var importStableTicks = 0
+                _ = waitFor({
+                    guard importBtn.exists, importBtn.isHittable else {
+                        prevImportFrame = nil
+                        importStableTicks = 0
+                        return false
+                    }
+                    let cur = importBtn.frame
+                    defer { prevImportFrame = cur }
+                    if let prev = prevImportFrame,
+                       abs(cur.minX - prev.minX) <= 0.05,
+                       abs(cur.minY - prev.minY) <= 0.05,
+                       abs(cur.width - prev.width) <= 0.05,
+                       abs(cur.height - prev.height) <= 0.05 {
+                        importStableTicks += 1
+                        return importStableTicks >= 2
+                    }
+                    importStableTicks = 0
+                    return false
+                }, timeout: 3)
                 checkLivePill(scenario: "sidebar-reopened", iteration: iteration)
                 stopRecording()
 
