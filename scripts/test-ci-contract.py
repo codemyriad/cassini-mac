@@ -155,6 +155,39 @@ class RunnerHygiene(unittest.TestCase):
                         f'{action}@{ref} uses deprecated Node 20 runtime; require >= v{min_major[base_action]}',
                     )
 
+    def test_ux_boards_removes_stale_xcresult_bundles_before_xcodebuild(self):
+        # D-1285: self-hosted GUI runners can retain a prior .xcresult bundle in build/,
+        # causing xcodebuild to fail immediately with exit 64 ("Existing file at -resultBundlePath").
+        body = (ROOT / '.github/workflows/ux-boards.yml').read_text()
+        steps = re.split(r'\n(?=    - )', body)
+        result_bundle_steps = [step for step in steps if '-resultBundlePath ' in step]
+        self.assertGreaterEqual(len(result_bundle_steps), 7)
+        seen_paths = set()
+        for step in result_bundle_steps:
+            name_match = re.search(r'^\s*- name:\s*(.+)$', step, re.M)
+            step_name = name_match.group(1).strip() if name_match else '<unnamed>'
+            for match in re.finditer(r'-resultBundlePath\s+("[^"]+"|\S+)', step):
+                bundle_arg = match.group(1)
+                bundle_path = bundle_arg.strip('"')
+                seen_paths.add(bundle_path)
+                with self.subTest(step=step_name, bundle=bundle_path):
+                    before_bundle = step[:match.start()]
+                    xcodebuild_matches = list(re.finditer(r'(?:"\$DEVELOPER_DIR/usr/bin/xcodebuild"|\bxcodebuild)\s+test-without-building\b', before_bundle))
+                    self.assertTrue(xcodebuild_matches, f'{step_name}: missing xcodebuild invocation before -resultBundlePath')
+                    before_xcodebuild = before_bundle[:xcodebuild_matches[-1].start()]
+                    rm_pattern = rf'(?m)^\s*rm\s+-rf\b[^\n]*\b{re.escape(bundle_path)}\b'
+                    self.assertRegex(
+                        before_xcodebuild,
+                        rm_pattern,
+                        f'{step_name}: must remove stale {bundle_path} with rm -rf before xcodebuild',
+                    )
+        self.assertIn('build/B19AcceptanceMacOS27.xcresult', seen_paths)
+        macos27_step = next(s for s in result_bundle_steps if 'build/B19AcceptanceMacOS27.xcresult' in s)
+        self.assertRegex(
+            macos27_step[:macos27_step.index('test-without-building')],
+            r'(?m)^\s*rm\s+-rf\b[^\n]*build/b19-acceptance-attachments-macos27\b',
+        )
+
 
 class NativeSpectrogramScheduling(unittest.TestCase):
     """Boards and native measurements need independent, bounded jobs."""

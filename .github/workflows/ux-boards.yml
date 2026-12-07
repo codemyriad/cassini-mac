@@ -61,6 +61,7 @@ jobs:
         set -o pipefail
         qa_failed=0
         for scheme in light dark; do
+          rm -rf "build/QA-$scheme.xcresult" "build/qa-attachments-$scheme"
           TEST_RUNNER_CASSINI_SCREENSHOT_SCHEME="$scheme" xcodebuild test-without-building \
             -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" \
             -destination 'platform=macOS' -parallel-testing-enabled NO \
@@ -94,6 +95,7 @@ jobs:
         TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
       run: |
         set -o pipefail
+        rm -rf build/B19Acceptance.xcresult build/b19-acceptance-attachments
         xcodebuild test-without-building \
           -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
@@ -180,6 +182,7 @@ jobs:
         TEST_RUNNER_CASSINI_LIBRARY_BOARDS: '1'
       run: |
         set -o pipefail
+        rm -rf build/UXBoards.xcresult build/ux-attachments
         xcodebuild test-without-building -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" \
           -destination 'platform=macOS' -parallel-testing-enabled NO -only-testing:CassiniWindowScreenshots/LibraryBoards \
           -skip-testing:CassiniWindowScreenshots/LibraryBoards/testQAConsecutiveRecordingsRetireLiveRows \
@@ -200,6 +203,7 @@ jobs:
       run: |
         set -o pipefail
         dark_start=$SECONDS
+        rm -rf build/UXBoardsDark.xcresult build/ux-attachments-dark
         xcodebuild test-without-building -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
           -only-testing:CassiniWindowScreenshots/LibraryBoards/testFrenchLibraryAndFirstRunFitAtBoardSize \
@@ -542,6 +546,7 @@ jobs:
         TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
       run: |
         set -euo pipefail
+        rm -rf build/B19AcceptanceMacOS27.xcresult build/b19-acceptance-attachments-macos27
         "$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building \
           -xctestrun "$(find "$RUNNER_TEMP/cassini-b19-macos27-derived-data/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
