@@ -8,7 +8,9 @@ struct LibraryToolbarAction: NSViewRepresentable {
     enum Style: Equatable { case back, record, stop, saving, capsule, bordered, more }
     let title: String, label: String, identifier: String
     let style: Style
+    var height: CGFloat = 34
     var enabled = true
+    var active = true
     var menu: (() -> NSMenu)? = nil
     #if DEBUG
     var fixtureOnLaidOut: ((String) -> Void)? = nil
@@ -69,6 +71,7 @@ final class LibraryToolbarActionView: NSView {
     }()
     private var action: (() -> Void)?, makeMenu: (() -> NSMenu)?
     private var currentStyle: LibraryToolbarAction.Style = .bordered
+    private var currentActive = true
     #if DEBUG
     private var fixtureOnLaidOut: ((String) -> Void)?
     #endif
@@ -95,6 +98,9 @@ final class LibraryToolbarActionView: NSView {
             let disabledRecord = currentStyle == .record && !button.isEnabled
             let fill: NSColor = disabledRecord ? CassiniTheme.nsChipFill : [.stop,.record].contains(currentStyle) ? CassiniTheme.nsRecord : [.saving,.capsule].contains(currentStyle) ? CassiniTheme.nsChipFill : .clear
             button.layer?.backgroundColor = fill.cgColor
+            if [.back, .more].contains(currentStyle) {
+                button.contentTintColor = currentActive ? CassiniTheme.nsInk : CassiniTheme.nsInk.withAlphaComponent(0.42)
+            }
         }
     }
     override func layout() {
@@ -107,7 +113,7 @@ final class LibraryToolbarActionView: NSView {
         #endif
     }
     func update(_ value: LibraryToolbarAction) {
-        action = value.action; makeMenu = value.menu; currentStyle = value.style
+        action = value.action; makeMenu = value.menu; currentStyle = value.style; currentActive = value.active
         #if DEBUG
         fixtureOnLaidOut = value.fixtureOnLaidOut
         #endif
@@ -125,13 +131,14 @@ final class LibraryToolbarActionView: NSView {
         let tint: NSColor = disabledRecord ? CassiniTheme.nsInk3 : [.stop,.record].contains(value.style) ? CassiniTheme.nsOnRecord : value.style == .saving ? CassiniTheme.nsInk2 : CassiniTheme.nsInk
         button.attributedTitle = NSAttributedString(string:value.title,attributes:[.font:font,.foregroundColor:tint])
         applyLayerFill()
-        size = NSSize(width:LibraryToolbarAction.width(title:value.title,style:value.style),height:34)
+        size = NSSize(width:LibraryToolbarAction.width(title:value.title,style:value.style),height:value.height)
         if value.style == .saving { spinner.isHidden = false; spinner.startAnimation(nil) }
         else { spinner.stopAnimation(nil); spinner.isHidden = true }
         switch value.style {
         case .back, .more:
             button.image = NSImage(systemSymbolName:value.style == .back ? "chevron.left" : "ellipsis",accessibilityDescription:nil)
-            button.imagePosition = .imageOnly; button.contentTintColor = CassiniTheme.nsInk
+            button.imagePosition = .imageOnly
+            button.contentTintColor = value.active ? CassiniTheme.nsInk : CassiniTheme.nsInk.withAlphaComponent(0.42)
         case .record:
             let dot = value.enabled ? CassiniTheme.nsOnRecord : CassiniTheme.nsInk3
             button.image = NSImage(size:NSSize(width:18,height:10),flipped:false) { _ in

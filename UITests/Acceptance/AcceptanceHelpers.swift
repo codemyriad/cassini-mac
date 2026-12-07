@@ -358,14 +358,19 @@ class AcceptanceTestCase: XCTestCase {
         let overlay = window.descendants(matching: .any)["floating-sidebar"].firstMatch
         if overlay.exists { return }
         app.typeKey("f", modifierFlags: [.command, .option])
-        if overlay.waitForExistence(timeout: 5) { return }
+        if overlay.waitForExistence(timeout: 5) {
+            _ = waitFor({ abs(overlay.frame.minX - (window.frame.minX + 8)) <= 2.0 }, timeout: 2)
+            return
+        }
         let editMenu = app.menuBars.menuBarItems["Edit"]
         if editMenu.exists {
             editMenu.click()
             let searchItem = editMenu.menus.menuItems["Search every meeting"]
             if searchItem.exists {
                 searchItem.click()
-                _ = overlay.waitForExistence(timeout: 5)
+                if overlay.waitForExistence(timeout: 5) {
+                    _ = waitFor({ abs(overlay.frame.minX - (window.frame.minX + 8)) <= 2.0 }, timeout: 2)
+                }
             } else {
                 app.typeKey(.escape, modifierFlags: [])
             }
