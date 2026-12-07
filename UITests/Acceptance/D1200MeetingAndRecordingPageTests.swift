@@ -585,15 +585,21 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
         XCTAssertTrue(prevButton.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(nextButton.waitForExistence(timeout: 5), app.debugDescription)
 
+        guard let firstMatchSnap = waitForSettledScroll(timeout: 10, matching: { !$0.locked }) else {
+            failures.append("Scroll state unavailable at first match (1 of \(totalMatches)): \(String(describing: currentScroll()))")
+            XCTAssertTrue(failures.isEmpty, "[D-1273-find-scroll] \(failures.joined(separator: "; "))")
+            return
+        }
+
         // Wrap from "1 of N" to "N of N" (last match at the bottom of the transcript).
         prevButton.click()
         XCTAssertTrue(waitFor({ self.visibleText(countLabel) == "\(totalMatches) of \(totalMatches)" }, timeout: 5),
                       "Expected '\(totalMatches) of \(totalMatches)', got '\(visibleText(countLabel))'")
         let bottomSnap = waitForSettledScroll(timeout: 10) { snap in
-            !snap.locked && snap.offset >= max(baselineOffset + 100, snap.maxOffset - 220)
+            !snap.locked && snap.offset >= max(firstMatchSnap.offset + 200, snap.maxOffset - 220)
         }
-        guard let bottomSnap, bottomSnap.offset >= max(baselineOffset + 100, bottomSnap.maxOffset - 220) else {
-            failures.append("Navigating to last match (\(totalMatches) of \(totalMatches)) did not scroll near bottom: \(String(describing: bottomSnap)) (baseline=\(baselineOffset))")
+        guard let bottomSnap else {
+            failures.append("Navigating to last match (\(totalMatches) of \(totalMatches)) did not scroll near bottom: actual=\(String(describing: currentScroll())) (firstMatch=\(firstMatchSnap), baseline=\(baselineOffset))")
             XCTAssertTrue(failures.isEmpty, "[D-1273-find-scroll] \(failures.joined(separator: "; "))")
             return
         }
@@ -607,7 +613,7 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
                 failures.append("Closing Find after bottom match jumped from \(expectedBottom) to \(afterBottomClose.offset)")
             }
         } else {
-            failures.append("Scroll state unavailable after closing Find at bottom match")
+            failures.append("Scroll state unavailable after closing Find at bottom match: \(String(describing: currentScroll()))")
         }
 
         // Reopen Find, search again, and verify forward navigation to match 1 scrolls back up cleanly.
@@ -619,8 +625,8 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
         let topMatchSnap = waitForSettledScroll(timeout: 10) { snap in
             !snap.locked && snap.offset < bottomSnap.offset - 200
         }
-        if topMatchSnap == nil || topMatchSnap!.offset >= bottomSnap.offset - 200 {
-            failures.append("Navigating to first match did not scroll up from bottom (\(bottomSnap.offset)): \(String(describing: topMatchSnap))")
+        if topMatchSnap == nil {
+            failures.append("Navigating to first match did not scroll up from bottom (\(bottomSnap.offset)): actual=\(String(describing: currentScroll()))")
         }
 
         XCTAssertTrue(failures.isEmpty, "[D-1273-find-scroll] \(failures.joined(separator: "; "))")
