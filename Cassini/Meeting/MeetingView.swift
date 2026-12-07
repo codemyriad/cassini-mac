@@ -81,7 +81,7 @@ struct MeetingView: View {
             turnHeader(turn, background: background)
             turnText(turn, background: background)
                 .frame(maxWidth:.infinity,alignment:.leading)
-        }.id(turn.id)
+        }
             .overlay(alignment:.leading) {
                 if !model.transcriptListening.words(in:turn.id,listeningTo:model.listen.turn?.index).isEmpty {
                     Rectangle().fill(CassiniTheme.accent).frame(width:3).padding(.leading,-8).accessibilityHidden(true)
@@ -239,14 +239,18 @@ struct MeetingView: View {
             }
             if !isTranscribing, showsCompanionSuggestion { companionCard }
             ForEach(model.displayEntries) { entry in
-                switch entry {
-                case .turn(let turnID):
-                    if model.turns.indices.contains(turnID) { turnRow(model.turns[turnID]) }
-                case .backgroundRun(let id, let turnIDs, let distinctVoiceCount):
-                    backgroundRunSection(id: id, turnIDs: turnIDs, distinctVoiceCount: distinctVoiceCount)
+                Group {
+                    switch entry {
+                    case .turn(let turnID):
+                        if model.turns.indices.contains(turnID) { turnRow(model.turns[turnID]) }
+                    case .backgroundRun(let id, let turnIDs, let distinctVoiceCount):
+                        backgroundRunSection(id: id, turnIDs: turnIDs, distinctVoiceCount: distinctVoiceCount)
+                    }
                 }
+                .id(entry.id)
             }
         }
+        .scrollTargetLayout()
     }
     private var bottomPlayerBar: some View {
         VStack(spacing: 8) {
@@ -292,9 +296,11 @@ struct MeetingView: View {
         let entryID = MeetingPresentation.TranscriptDisplayEntry.turn(turnID).id
         if animated {
             withAnimation {
+                scrollPosition.scrollTo(id: entryID, anchor: .center)
                 proxy.scrollTo(entryID, anchor: .center)
             }
         } else {
+            scrollPosition.scrollTo(id: entryID, anchor: .center)
             proxy.scrollTo(entryID, anchor: .center)
         }
     }
@@ -456,7 +462,7 @@ struct MeetingView: View {
             .overlay(alignment: .topLeading) {
                 #if DEBUG
                 if ProcessInfo.processInfo.environment["CASSINI_HOSTED_SCREENSHOTS"] == "1" {
-                    Text(verbatim: "offset=\(Int(currentScrollOffset.rounded()));max=\(Int(maxScrollOffset.rounded()));locked=\(findScrollRestoreTarget != nil ? "1" : "0")")
+                    Text(verbatim: "offset=\(Int(currentScrollOffset.rounded()));max=\(Int(maxScrollOffset.rounded()));locked=\(findScrollRestoreTarget != nil ? "1" : "0");sel=\(model.find.selected?.paragraph.description ?? "none")")
                         .font(.system(size: 1))
                         .opacity(0.001)
                         .frame(width: 1, height: 1)
