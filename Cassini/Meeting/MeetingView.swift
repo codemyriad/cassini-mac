@@ -445,6 +445,18 @@ struct MeetingView: View {
                 }
                 #endif
             }
+            .overlay(alignment: .topLeading) {
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["CASSINI_HOSTED_SCREENSHOTS"] == "1" {
+                    Text("offset=\(Int(currentScrollOffset.rounded()));max=\(Int(maxScrollOffset.rounded()));locked=\(findScrollRestoreTarget != nil ? "1" : "0")")
+                        .font(.system(size: 1))
+                        .opacity(0.001)
+                        .frame(width: 1, height: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("meeting-transcript-scroll-state")
+                }
+                #endif
+            }
             .overlay(alignment: .top) {
                 if model.find.visible {
                     MeetingFindBar(model: model.find) { model.tab = .transcript }
