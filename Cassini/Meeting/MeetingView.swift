@@ -288,6 +288,17 @@ struct MeetingView: View {
         findRestoreToken &+= 1
     }
 
+    private func scrollToTurn(_ turnID: Int, in proxy: ScrollViewProxy, animated: Bool = false) {
+        let entryID = MeetingPresentation.TranscriptDisplayEntry.turn(turnID).id
+        if animated {
+            withAnimation {
+                proxy.scrollTo(entryID, anchor: .center)
+            }
+        } else {
+            proxy.scrollTo(entryID, anchor: .center)
+        }
+    }
+
     private func applyScrollOffsetWithoutAnimation(_ target: CGFloat) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -388,7 +399,7 @@ struct MeetingView: View {
                 if let match {
                     clearFindScrollLock()
                     model.handScrolledTranscript()
-                    proxy.scrollTo(match.paragraph, anchor: .center)
+                    scrollToTurn(match.paragraph, in: proxy)
                 }
             }
             .task(id: RevealRequest(tab: model.tab, revision: model.turnsRevision,
@@ -402,28 +413,25 @@ struct MeetingView: View {
                     revealSearchHit(in: proxy)
                 } else if let turn = model.listeningHost {
                     clearFindScrollLock()
-                    proxy.scrollTo(turn, anchor: .center)
+                    scrollToTurn(turn, in: proxy)
                 }
             }
             .onChange(of:model.followRevision) { _,_ in
                 if let host = model.listeningHost {
                     clearFindScrollLock()
-                    if reduceMotion { proxy.scrollTo(host,anchor:.center) }
-                    else { withAnimation { proxy.scrollTo(host,anchor:.center) } }
+                    scrollToTurn(host, in: proxy, animated: !reduceMotion)
                 }
             }
             .onChange(of:model.listen.turn?.index) { _,_ in
                 if model.canFollowTranscript, let host = model.listeningHost {
                     clearFindScrollLock()
-                    if reduceMotion { proxy.scrollTo(host,anchor:.center) }
-                    else { withAnimation { proxy.scrollTo(host,anchor:.center) } }
+                    scrollToTurn(host, in: proxy, animated: !reduceMotion)
                 }
             }
             .onChange(of: currentTurn) { _, turn in
                 if model.canFollowTranscript, let turn = model.transcriptListening.followHost(forReading:turn,listeningTo:model.listen.turn?.index) {
                     clearFindScrollLock()
-                    if reduceMotion { proxy.scrollTo(turn,anchor:.center) }
-                    else { withAnimation { proxy.scrollTo(turn,anchor:.center) } }
+                    scrollToTurn(turn, in: proxy, animated: !reduceMotion)
                 }
             }
             Group {
@@ -494,7 +502,7 @@ struct MeetingView: View {
         let fallbackID = model.revealPositionMs.flatMap { MeetingPresentation.readingTurn(at: $0, in: model.turns, background: meeting.backgroundSpeakerIDs) }
         let fallback = fallbackID.flatMap { id in visibleTurns.first { $0.id == id } }
         guard let target = exact ?? fallback else { return }
-        proxy.scrollTo(target.id, anchor: .center)
+        scrollToTurn(target.id, in: proxy)
         model.revealTurnID = nil; model.revealPositionMs = nil
     }
     private struct RevealRequest: Equatable {
