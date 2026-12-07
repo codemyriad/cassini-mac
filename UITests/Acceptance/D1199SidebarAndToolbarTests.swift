@@ -356,9 +356,17 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 }
             }
 
+            var skippedRecordFirstSheet = false
             func dismissRecordFirstSheetIfNeeded() {
-                if window.sheets.buttons["record-first-start"].waitForExistence(timeout: 2) {
-                    window.sheets.buttons["record-first-start"].click()
+                guard !skippedRecordFirstSheet else { return }
+                let startBtn = window.sheets.buttons["record-first-start"].firstMatch
+                if waitForElement(startBtn, timeout: 3) {
+                    let dontShow = window.sheets.checkBoxes.firstMatch
+                    if dontShow.exists && dontShow.isHittable {
+                        dontShow.click()
+                        skippedRecordFirstSheet = true
+                    }
+                    startBtn.click()
                 }
             }
 
@@ -374,41 +382,44 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                     if pill.exists && pill.isHittable {
                         pill.click()
                     }
-                    if stopBtn.waitForExistence(timeout: 5) {
+                    if waitForElement(stopBtn, timeout: 5) {
                         stopBtn.click()
-                    } else if pageStopBtn.waitForExistence(timeout: 5) {
+                    } else if waitForElement(pageStopBtn, timeout: 5) {
                         pageStopBtn.click()
                     }
                 }
-                XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), "toolbar-record should return after stopping (\(size))")
+                XCTAssertTrue(waitForElement(recordBtn, timeout: 10), "toolbar-record should return after stopping (\(size))")
             }
 
             func checkLivePill(scenario: String, iteration: Int) {
                 let pill = window.descendants(matching: .any)["toolbar-live-pill"].firstMatch
-                if !pill.waitForExistence(timeout: 10) {
+                if !waitForElement(pill, timeout: 10) {
                     failures.append("toolbar-live-pill missing (\(scenario) iter \(iteration) \(size))")
                     return
                 }
                 if !pill.isHittable {
                     failures.append("toolbar-live-pill not hittable (\(scenario) iter \(iteration) \(size))")
                 }
-                if pill.frame.width < 40.0 {
-                    failures.append("toolbar-live-pill width \(pill.frame.width) < 40 (\(scenario) iter \(iteration) \(size))")
+                let pillFrame = pill.frame
+                if pillFrame.width < 40.0 {
+                    failures.append("toolbar-live-pill width \(pillFrame.width) < 40 (\(scenario) iter \(iteration) \(size))")
                 }
                 // Option E (Alex, 1 Dec): Sidebar toggle, Import, and Record/live pill stay leading
                 // next to the window buttons in every state. Import never moves; the live pill sits
                 // immediately after Import at macOS's toolbar spacing.
-                if pill.frame.minX < importBtn.frame.maxX - 1.0 {
-                    failures.append("Live pill overlapped Import (pill minX=\(pill.frame.minX), import maxX=\(importBtn.frame.maxX)) (\(scenario) iter \(iteration) \(size))")
+                let importFrame = importBtn.frame
+                if pillFrame.minX < importFrame.maxX - 1.0 {
+                    failures.append("Live pill overlapped Import (pill minX=\(pillFrame.minX), import maxX=\(importFrame.maxX)) (\(scenario) iter \(iteration) \(size))")
                 }
                 if !importBtn.isHittable
-                    || abs(importBtn.frame.minX - idleImportFrame.minX) > 1.0
-                    || abs(importBtn.frame.minY - idleImportFrame.minY) > 1.0 {
-                    failures.append("Import button moved unexpectedly from idle frame \(idleImportFrame) to \(importBtn.frame) (pill \(pill.frame), idle record \(idleRecordFrame)) (\(scenario) iter \(iteration) \(size))")
+                    || abs(importFrame.minX - idleImportFrame.minX) > 1.0
+                    || abs(importFrame.minY - idleImportFrame.minY) > 1.0 {
+                    failures.append("Import button moved unexpectedly from idle frame \(idleImportFrame) to \(importFrame) (pill \(pillFrame), idle record \(idleRecordFrame)) (\(scenario) iter \(iteration) \(size))")
                 }
                 if let expectedSidebar = idleSidebarFrame, sidebarToggle.exists {
-                    if abs(sidebarToggle.frame.minX - expectedSidebar.minX) > 1.0 || abs(sidebarToggle.frame.minY - expectedSidebar.minY) > 1.0 {
-                        failures.append("Sidebar button moved from idle frame \(expectedSidebar) to \(sidebarToggle.frame) (\(scenario) iter \(iteration) \(size))")
+                    let sidebarFrame = sidebarToggle.frame
+                    if abs(sidebarFrame.minX - expectedSidebar.minX) > 1.0 || abs(sidebarFrame.minY - expectedSidebar.minY) > 1.0 {
+                        failures.append("Sidebar button moved from idle frame \(expectedSidebar) to \(sidebarFrame) (\(scenario) iter \(iteration) \(size))")
                     }
                 }
             }
@@ -474,7 +485,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 checkLivePill(scenario: "sidebar-before-close", iteration: iteration)
                 app.typeKey("s", modifierFlags: [.command, .control])
                 app.typeKey("s", modifierFlags: [.command, .control])
-                XCTAssertTrue(importBtn.waitForExistence(timeout: 10), "toolbar-import must reappear after reopening sidebar")
+                XCTAssertTrue(waitForElement(importBtn, timeout: 10), "toolbar-import must reappear after reopening sidebar")
                 checkLivePill(scenario: "sidebar-reopened", iteration: iteration)
                 stopRecording()
 
