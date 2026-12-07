@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
 import CassiniLibrary
 import SwiftUI
 
@@ -13,11 +14,17 @@ struct MeetingView: View {
     @State private var expandedBackgroundRuns: Set<String> = []
     @State private var rename = MeetingRenameCoordinator.shared
     @State private var scrollPosition = ScrollPosition(y: 0)
+    @State private var scrollController = TranscriptScrollController()
     @State private var findBarHeight: CGFloat = 52
     @State private var currentScrollOffset: CGFloat = 0
     @State private var lastStableOffset: CGFloat = 0
+    @State private var currentRawOffset: CGFloat = 0
+    @State private var lastStableRawOffset: CGFloat = 0
+    @State private var currentTopInset: CGFloat = 0
+    @State private var closedTopInset: CGFloat?
     @State private var maxScrollOffset: CGFloat = 0
     @State private var findScrollRestoreTarget: CGFloat?
+    @State private var lastAppliedScrollOffset: CGFloat?
     @State private var findRestoreToken = 0
     @State private var lastObservedFindVisible = false
     @State private var lastObservedFocusRequest = 0
@@ -264,7 +271,19 @@ struct MeetingView: View {
     }
     private struct TranscriptScrollMetrics: Equatable {
         var offset: CGFloat
+        var rawOffset: CGFloat
+        var topInset: CGFloat
         var maxOffset: CGFloat
+    }
+
+    private enum FindLockReason {
+        case findStateChange
+        case insetAdjustment
+    }
+
+    private var expectedFindTopInset: CGFloat? {
+        guard let base = closedTopInset else { return nil }
+        return model.find.visible ? (base + findBarHeight) : base
     }
 
     private var canPreserveFindScroll: Bool {
@@ -288,23 +307,24 @@ struct MeetingView: View {
 
     private func clearFindScrollLock() {
         findScrollRestoreTarget = nil
+        lastAppliedScrollOffset = nil
         findRestoreToken &+= 1
     }
 
-    private func scrollToTurn(_ turnID: Int, in proxy: ScrollViewProxy, animated: Bool = false) {
+    private func scrollToTurn(_ turnID: Int, animated: Bool = false) {
+        lastAppliedScrollOffset = nil
         let entryID = MeetingPresentation.TranscriptDisplayEntry.turn(turnID).id
         if animated {
             withAnimation {
                 scrollPosition.scrollTo(id: entryID, anchor: .center)
-                proxy.scrollTo(entryID, anchor: .center)
             }
         } else {
             scrollPosition.scrollTo(id: entryID, anchor: .center)
-            proxy.scrollTo(entryID, anchor: .center)
         }
     }
 
     private func applyScrollOffsetWithoutAnimation(_ target: CGFloat) {
+        lastAppliedScrollOffset = target
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -312,24 +332,62 @@ struct MeetingView: View {
         }
     }
 
-    private func activateFindScrollLock(target: CGFloat) {
-        guard target > 1, canPreserveFindScroll else { return }
+    private func activateFindScrollLock(targetOffset: CGFloat, targetRaw: CGFloat, reason: FindLockReason = .findStateChange) {
+        guard targetOffset > 1, canPreserveFindScroll else { return }
         findRestoreToken &+= 1
         let token = findRestoreToken
-        findScrollRestoreTarget = target
+        findScrollRestoreTarget = targetRaw
         Task { @MainActor in
-            for delayMs in [0, 16, 50, 120] {
+            let isLegacy = TranscriptScrollPlatform.runsBeforeMacOS26
+            let delays = isLegacy ? [0, 16, 50, 120, 250, 500, 900, 200] : [0, 16, 50, 120, 250]
+            for delayMs in delays {
                 if delayMs > 0 {
                     try? await Task.sleep(for: .milliseconds(delayMs))
                 } else {
                     await Task.yield()
                 }
                 guard findRestoreToken == token,
-                      let activeTarget = findScrollRestoreTarget,
+                      let activeTargetRaw = findScrollRestoreTarget,
                       canPreserveFindScroll else { return }
-                let effective = min(activeTarget, maxScrollOffset)
-                if abs(currentScrollOffset - effective) > 2 {
-                    applyScrollOffsetWithoutAnimation(effective)
+                if isLegacy,
+                   reason == .findStateChange,
+                   let expectedTop = expectedFindTopInset,
+                   abs(currentTopInset - expectedTop) > 2 {
+                    scrollController.flushLayoutIfNeeded()
+                }
+                let effectiveOffset = min(max(0, activeTargetRaw + currentTopInset), maxScrollOffset)
+                let effectiveRaw = effectiveOffset - currentTopInset
+                let rawDrift = effectiveRaw - currentRawOffset
+                if abs(rawDrift) > 2 || abs(currentScrollOffset - effectiveOffset) > 2 {
+                    if isLegacy,
+                       let prev = lastAppliedScrollOffset,
+                       abs(prev - effectiveOffset) <= 0.5 {
+                        scrollController.adjustClipOriginBy(rawDeltaY: rawDrift)
+                    } else {
+                        applyScrollOffsetWithoutAnimation(effectiveOffset)
+                    }
+                }
+            }
+            // Wait for any delayed macOS 15 safeAreaPadding(.top) layout pass before unlocking.
+            if isLegacy {
+                for _ in 0..<8 {
+                    guard findRestoreToken == token,
+                          let activeTargetRaw = findScrollRestoreTarget,
+                          canPreserveFindScroll else { return }
+                    let insetPending = reason == .findStateChange && (expectedFindTopInset.map { abs(currentTopInset - $0) > 2 } ?? false)
+                    let effectiveOffset = min(max(0, activeTargetRaw + currentTopInset), maxScrollOffset)
+                    let effectiveRaw = effectiveOffset - currentTopInset
+                    let rawDrift = effectiveRaw - currentRawOffset
+                    let offsetPending = abs(rawDrift) > 2 || abs(currentScrollOffset - effectiveOffset) > 2
+                    if !insetPending && !offsetPending { break }
+                    if insetPending {
+                        scrollController.flushLayoutIfNeeded()
+                    }
+                    if offsetPending {
+                        scrollController.adjustClipOriginBy(rawDeltaY: rawDrift)
+                        applyScrollOffsetWithoutAnimation(effectiveOffset)
+                    }
+                    try? await Task.sleep(for: .milliseconds(50))
                 }
             }
             guard findRestoreToken == token else { return }
@@ -338,7 +396,7 @@ struct MeetingView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
+        Group {
             let scroll = ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     MeetingPaneHeader(model: model, format: format)
@@ -350,6 +408,15 @@ struct MeetingView: View {
                 .padding(.horizontal, 44)
                 .padding(.top, 12)
                 .padding(.bottom, 16)
+                .background(
+                    TranscriptScrollBridge(
+                        controller: scrollController,
+                        findVisible: model.find.visible,
+                        focusRequest: model.find.focusRequest,
+                        findBarHeight: findBarHeight,
+                        onUserLiveScroll: { clearFindScrollLock() }
+                    )
+                )
             }
             .scrollPosition($scrollPosition)
             .safeAreaPadding(.top, model.find.visible ? findBarHeight : 0)
@@ -365,46 +432,55 @@ struct MeetingView: View {
                 if handScrolling { clearFindScrollLock() }
             }
             .onScrollGeometryChange(for: TranscriptScrollMetrics.self) { geometry in
-                let offset = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
-                let maxOffset = max(
-                    0,
-                    geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height
-                )
-                return TranscriptScrollMetrics(offset: offset, maxOffset: maxOffset)
+                let topInset = geometry.contentInsets.top
+                let rawOffset = geometry.contentOffset.y
+                let offset = max(0, rawOffset + topInset)
+                let maxOffset = max(0, geometry.contentSize.height - geometry.containerSize.height)
+                return TranscriptScrollMetrics(offset: offset, rawOffset: rawOffset, topInset: topInset, maxOffset: maxOffset)
             } action: { _, metrics in
+                let insetChanged = abs(metrics.topInset - currentTopInset) > 0.5
                 maxScrollOffset = metrics.maxOffset
                 currentScrollOffset = metrics.offset
+                currentRawOffset = metrics.rawOffset
+                currentTopInset = metrics.topInset
+                if !model.find.visible, findScrollRestoreTarget == nil, metrics.topInset > 1 {
+                    closedTopInset = metrics.topInset
+                }
                 if model.find.visible != lastObservedFindVisible || model.find.focusRequest != lastObservedFocusRequest {
                     lastObservedFindVisible = model.find.visible
                     lastObservedFocusRequest = model.find.focusRequest
-                    activateFindScrollLock(target: lastStableOffset)
+                    activateFindScrollLock(targetOffset: lastStableOffset, targetRaw: lastStableRawOffset, reason: .findStateChange)
+                } else if insetChanged, lastStableOffset > 1, canPreserveFindScroll, findScrollRestoreTarget == nil {
+                    activateFindScrollLock(targetOffset: lastStableOffset, targetRaw: lastStableRawOffset, reason: .insetAdjustment)
                 }
-                if let target = findScrollRestoreTarget, canPreserveFindScroll {
-                    let clampedTarget = min(target, metrics.maxOffset)
-                    if abs(metrics.offset - clampedTarget) > 2 {
+                if let targetRaw = findScrollRestoreTarget, canPreserveFindScroll {
+                    let clampedTarget = min(max(0, targetRaw + metrics.topInset), metrics.maxOffset)
+                    let effectiveTargetRaw = clampedTarget - metrics.topInset
+                    if abs(metrics.rawOffset - effectiveTargetRaw) > 2 || abs(metrics.offset - clampedTarget) > 2 {
                         applyScrollOffsetWithoutAnimation(clampedTarget)
                         updateCompactHeader(forOffset: clampedTarget)
                         return
                     }
                 } else {
                     lastStableOffset = metrics.offset
+                    lastStableRawOffset = metrics.rawOffset
                 }
                 updateCompactHeader(forOffset: metrics.offset)
                 if handScrolling { model.handScrolledTranscript() }
             }
             .onChange(of: model.find.visible) { _, visible in
                 lastObservedFindVisible = visible
-                activateFindScrollLock(target: lastStableOffset)
+                activateFindScrollLock(targetOffset: lastStableOffset, targetRaw: lastStableRawOffset, reason: .findStateChange)
             }
             .onChange(of: model.find.focusRequest) { _, request in
                 lastObservedFocusRequest = request
-                activateFindScrollLock(target: lastStableOffset)
+                activateFindScrollLock(targetOffset: lastStableOffset, targetRaw: lastStableRawOffset, reason: .findStateChange)
             }
             .onChange(of: model.find.selected) { _, match in
                 if let match {
                     clearFindScrollLock()
                     model.handScrolledTranscript()
-                    scrollToTurn(match.paragraph, in: proxy)
+                    scrollToTurn(match.paragraph)
                 }
             }
             .task(id: RevealRequest(tab: model.tab, revision: model.turnsRevision,
@@ -415,28 +491,28 @@ struct MeetingView: View {
                 guard !Task.isCancelled else { return }
                 if model.revealTurnID != nil || model.revealPositionMs != nil {
                     clearFindScrollLock()
-                    revealSearchHit(in: proxy)
+                    revealSearchHit()
                 } else if let turn = model.listeningHost {
                     clearFindScrollLock()
-                    scrollToTurn(turn, in: proxy)
+                    scrollToTurn(turn)
                 }
             }
             .onChange(of:model.followRevision) { _,_ in
                 if let host = model.listeningHost {
                     clearFindScrollLock()
-                    scrollToTurn(host, in: proxy, animated: !reduceMotion)
+                    scrollToTurn(host, animated: !reduceMotion)
                 }
             }
             .onChange(of:model.listen.turn?.index) { _,_ in
                 if model.canFollowTranscript, let host = model.listeningHost {
                     clearFindScrollLock()
-                    scrollToTurn(host, in: proxy, animated: !reduceMotion)
+                    scrollToTurn(host, animated: !reduceMotion)
                 }
             }
             .onChange(of: currentTurn) { _, turn in
                 if model.canFollowTranscript, let turn = model.transcriptListening.followHost(forReading:turn,listeningTo:model.listen.turn?.index) {
                     clearFindScrollLock()
-                    scrollToTurn(turn, in: proxy, animated: !reduceMotion)
+                    scrollToTurn(turn, animated: !reduceMotion)
                 }
             }
             Group {
@@ -461,7 +537,7 @@ struct MeetingView: View {
             .overlay(alignment: .topLeading) {
                 #if DEBUG
                 if ProcessInfo.processInfo.environment["CASSINI_HOSTED_SCREENSHOTS"] == "1" {
-                    Text(verbatim: "offset=\(Int(currentScrollOffset.rounded()));max=\(Int(maxScrollOffset.rounded()));locked=\(findScrollRestoreTarget != nil ? "1" : "0");sel=\(model.find.selected?.paragraph.description ?? "none")")
+                    Text(verbatim: "offset=\(Int(currentScrollOffset.rounded()));max=\(Int(maxScrollOffset.rounded()));locked=\(findScrollRestoreTarget != nil ? "1" : "0");sel=\(model.find.selected?.paragraph.description ?? "none");rawY=\(Int(currentRawOffset.rounded()));inTop=\(Int(currentTopInset.rounded()))")
                         .font(.system(size: 1))
                         .opacity(0.001)
                         .frame(width: 1, height: 1)
@@ -496,18 +572,25 @@ struct MeetingView: View {
             clearFindScrollLock()
             currentScrollOffset = 0
             lastStableOffset = 0
+            currentRawOffset = 0
+            lastStableRawOffset = 0
+            currentTopInset = 0
+            closedTopInset = nil
+            maxScrollOffset = 0
+            lastObservedFindVisible = model.find.visible
+            lastObservedFocusRequest = model.find.focusRequest
             expandedBackgroundRuns = []
             model.compactHeader = false
             model.compactHeaderProgress = 0
         }
     }
-    private func revealSearchHit(in proxy: ScrollViewProxy) {
+    private func revealSearchHit() {
         guard model.tab == .transcript else { return }
         let exact = model.revealTurnID.flatMap { id in visibleTurns.first { $0.id == id } }
         let fallbackID = model.revealPositionMs.flatMap { MeetingPresentation.readingTurn(at: $0, in: model.turns, background: meeting.backgroundSpeakerIDs) }
         let fallback = fallbackID.flatMap { id in visibleTurns.first { $0.id == id } }
         guard let target = exact ?? fallback else { return }
-        scrollToTurn(target.id, in: proxy)
+        scrollToTurn(target.id)
         model.revealTurnID = nil; model.revealPositionMs = nil
     }
     private struct RevealRequest: Equatable {
@@ -629,6 +712,141 @@ struct MeetingView: View {
         .accessibilityLabel(UXText.text("player.a11y"))
     }
 
+}
+
+private enum TranscriptScrollPlatform {
+    static var runsBeforeMacOS26: Bool {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            return false
+        }
+        return true
+        #else
+        return true
+        #endif
+    }
+}
+
+@MainActor
+private final class TranscriptScrollController {
+    weak var scrollView: NSScrollView?
+    nonisolated(unsafe) private var liveScrollObserver: NSObjectProtocol?
+    private var onUserLiveScroll: (@MainActor () -> Void)?
+
+    deinit {
+        if let liveScrollObserver {
+            NotificationCenter.default.removeObserver(liveScrollObserver)
+        }
+    }
+
+    func attach(to scrollView: NSScrollView?, onUserLiveScroll: @escaping @MainActor () -> Void) {
+        self.onUserLiveScroll = onUserLiveScroll
+        guard self.scrollView !== scrollView else { return }
+        if let liveScrollObserver {
+            NotificationCenter.default.removeObserver(liveScrollObserver)
+            self.liveScrollObserver = nil
+        }
+        self.scrollView = scrollView
+        guard let scrollView else { return }
+        liveScrollObserver = NotificationCenter.default.addObserver(
+            forName: NSScrollView.willStartLiveScrollNotification,
+            object: scrollView,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.onUserLiveScroll?()
+            }
+        }
+    }
+
+    func detach() {
+        if let liveScrollObserver {
+            NotificationCenter.default.removeObserver(liveScrollObserver)
+            self.liveScrollObserver = nil
+        }
+        scrollView = nil
+    }
+
+    func flushLayoutIfNeeded() {
+        guard let scrollView else { return }
+        scrollView.needsLayout = true
+        scrollView.contentView.needsLayout = true
+        scrollView.superview?.layoutSubtreeIfNeeded()
+        scrollView.window?.layoutIfNeeded()
+        scrollView.tile()
+        scrollView.layoutSubtreeIfNeeded()
+    }
+
+    func adjustClipOriginBy(rawDeltaY: CGFloat) {
+        guard let scrollView, abs(rawDeltaY) > 0.5 else { return }
+        let clipView = scrollView.contentView
+        var nextRect = clipView.bounds
+        nextRect.origin.y += clipView.isFlipped ? rawDeltaY : -rawDeltaY
+        let constrained = clipView.constrainBoundsRect(nextRect).origin
+        clipView.setBoundsOrigin(constrained)
+        scrollView.reflectScrolledClipView(clipView)
+    }
+}
+
+private struct TranscriptScrollBridge: NSViewRepresentable {
+    let controller: TranscriptScrollController
+    let findVisible: Bool
+    let focusRequest: Int
+    let findBarHeight: CGFloat
+    let onUserLiveScroll: @MainActor () -> Void
+
+    final class ProbeView: NSView {
+        weak var controller: TranscriptScrollController?
+        var onUserLiveScroll: (@MainActor () -> Void)?
+        var lastFindVisible: Bool?
+        var lastFocusRequest: Int?
+        var lastFindBarHeight: CGFloat?
+
+        override var isOpaque: Bool { false }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            controller?.attach(to: enclosingScrollView) { [weak self] in
+                self?.onUserLiveScroll?()
+            }
+        }
+
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            controller?.attach(to: enclosingScrollView) { [weak self] in
+                self?.onUserLiveScroll?()
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.controller = controller
+        view.onUserLiveScroll = onUserLiveScroll
+        return view
+    }
+
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        nsView.controller = controller
+        nsView.onUserLiveScroll = onUserLiveScroll
+        controller.attach(to: nsView.enclosingScrollView, onUserLiveScroll: onUserLiveScroll)
+        let changed = nsView.lastFindVisible != findVisible
+            || nsView.lastFocusRequest != focusRequest
+            || abs((nsView.lastFindBarHeight ?? findBarHeight) - findBarHeight) > 0.5
+        nsView.lastFindVisible = findVisible
+        nsView.lastFocusRequest = focusRequest
+        nsView.lastFindBarHeight = findBarHeight
+        if changed, TranscriptScrollPlatform.runsBeforeMacOS26 {
+            Task { @MainActor in
+                controller.flushLayoutIfNeeded()
+            }
+        }
+    }
+
+    static func dismantleNSView(_ nsView: ProbeView, coordinator: ()) {
+        nsView.controller?.detach()
+    }
 }
 
 private struct MeetingScrollEdgeModifier: ViewModifier {

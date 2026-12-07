@@ -426,6 +426,9 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
         let offset: Int
         let maxOffset: Int
         let locked: Bool
+        let selectedTurn: Int?
+        let rawY: Int?
+        let inTop: Int?
 
         static func parse(_ raw: String) -> TranscriptScrollSnapshot? {
             var map: [String: String] = [:]
@@ -438,14 +441,25 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
             guard let offsetStr = map["offset"], let offset = Int(offsetStr),
                   let maxStr = map["max"], let maxOffset = Int(maxStr),
                   let lockedStr = map["locked"] else { return nil }
-            return TranscriptScrollSnapshot(offset: offset, maxOffset: maxOffset, locked: lockedStr == "1")
+            let selectedTurn = map["sel"].flatMap(Int.init)
+            let rawY = map["rawY"].flatMap(Int.init)
+            let inTop = map["inTop"].flatMap(Int.init)
+            return TranscriptScrollSnapshot(
+                offset: offset,
+                maxOffset: maxOffset,
+                locked: lockedStr == "1",
+                selectedTurn: selectedTurn,
+                rawY: rawY,
+                inTop: inTop
+            )
         }
     }
 
     /// D-1273 / D-1199: Scrolling deeply in a long meeting and repeatedly opening, closing,
     /// and refocusing Find (toolbar button, Done, Escape, repeated ⌘F) must preserve the
-    /// transcript reading position, while intentional match navigation (including near the
-    /// bottom of the transcript) scrolls to the match and stays there when Find closes.
+    /// transcript reading position (both contentOffset.y and the turn's on-screen y), while
+    /// intentional match navigation (including near the bottom of the transcript) scrolls to
+    /// the match and stays there when Find closes.
     @MainActor func testFindPreservesTranscriptScrollPosition() throws {
         let app = try launchAcceptance(
             "meeting",
@@ -485,6 +499,28 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
             return ok ? matched : nil
         }
 
+        func turnWindowRelY(_ turnID: String) -> CGFloat? {
+            let el = window.descendants(matching: .any)[turnID].firstMatch
+            guard el.exists else { return nil }
+            let f = el.frame
+            guard f.height > 0 else { return nil }
+            return f.minY - window.frame.minY
+        }
+
+        func visibleMidTurnID() -> String? {
+            let sFrame = scroll.frame
+            let turns = scroll.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH %@", "meeting-turn-")
+            )
+            for el in turns.allElementsBoundByIndex {
+                let f = el.frame
+                if f.height > 10, f.minY >= sFrame.minY + 60, f.maxY <= sFrame.maxY - 20 {
+                    return el.identifier
+                }
+            }
+            return nil
+        }
+
         // Dismiss optional companion card so scroll range is clean and consistent.
         if window.buttons["Not now"].exists && window.buttons["Not now"].isHittable {
             window.buttons["Not now"].click()
@@ -504,20 +540,38 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
             XCTFail("Failed to scroll deeply into transcript: \(String(describing: currentScroll()))")
             return
         }
-        let baselineOffset = baseline.offset
+        let baselineRawY = try XCTUnwrap(baseline.rawY, "Expected rawY in scroll probe: '\(visibleText(scrollProbe))'")
+        let midTurnID = try XCTUnwrap(visibleMidTurnID(), "Expected a visible mid-transcript turn")
+        let baselineTurnRelY = try XCTUnwrap(turnWindowRelY(midTurnID), "Expected baseline screen y for \(midTurnID)")
         let tolerance = 10
 
         let findField = window.textFields["meeting-find"].firstMatch
         let doneButton = window.buttons["meeting-find-done"].firstMatch
         var failures: [String] = []
+        var metricLines: [String] = [
+            "baseline: rawY=\(baselineRawY) offset=\(baseline.offset) max=\(baseline.maxOffset) inTop=\(baseline.inTop ?? -1) turn=\(midTurnID) winRelY=\(baselineTurnRelY)"
+        ]
 
         func checkPreserved(_ step: String) {
-            guard let settled = waitForSettledScroll(matching: { !$0.locked }) else {
+            guard let settled = waitForSettledScroll(matching: { !$0.locked }),
+                  let settledRawY = settled.rawY else {
                 failures.append("Scroll state unavailable after \(step)")
                 return
             }
-            if abs(settled.offset - baselineOffset) > tolerance {
-                failures.append("Transcript jumped after \(step): expected \(baselineOffset) ±\(tolerance), got \(settled.offset) (max=\(settled.maxOffset))")
+            guard let currentTurnRelY = turnWindowRelY(midTurnID) else {
+                failures.append("\(midTurnID) frame unavailable after \(step)")
+                return
+            }
+            let rawDelta = settledRawY - baselineRawY
+            let screenDy = currentTurnRelY - baselineTurnRelY
+            let line = "\(step): rawY=\(settledRawY) (rawDelta=\(rawDelta)) offset=\(settled.offset) max=\(settled.maxOffset) inTop=\(settled.inTop ?? -1) winRelY=\(currentTurnRelY) (dy=\(screenDy))"
+            metricLines.append(line)
+            NSLog("[D1273-METRICS] \(line)")
+            if abs(rawDelta) > tolerance {
+                failures.append("Transcript rawOffset jumped after \(step): expected rawY \(baselineRawY) ±\(tolerance), got \(settledRawY) (offset=\(settled.offset), max=\(settled.maxOffset))")
+            }
+            if abs(screenDy) > CGFloat(tolerance) {
+                failures.append("\(midTurnID) moved on screen after \(step): expected winRelY \(baselineTurnRelY) ±\(tolerance), got \(currentTurnRelY) (dy=\(screenDy))")
             }
         }
 
@@ -598,26 +652,51 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
         let bottomSnap = waitForSettledScroll(timeout: 10) { snap in
             !snap.locked && snap.offset >= max(firstMatchSnap.offset + 200, snap.maxOffset - 220)
         }
-        guard let bottomSnap else {
-            failures.append("Navigating to last match (\(totalMatches) of \(totalMatches)) did not scroll near bottom: actual=\(String(describing: currentScroll())) (firstMatch=\(firstMatchSnap), baseline=\(baselineOffset))")
+        guard let bottomSnap,
+              let bottomRawYBefore = bottomSnap.rawY,
+              let bottomSelected = bottomSnap.selectedTurn else {
+            failures.append("Navigating to last match (\(totalMatches) of \(totalMatches)) did not scroll near bottom: actual=\(String(describing: currentScroll())) (firstMatch=\(firstMatchSnap), baselineRawY=\(baselineRawY))")
             XCTAssertTrue(failures.isEmpty, "[D-1273-find-scroll] \(failures.joined(separator: "; "))")
             return
         }
+        let bottomTurnID = "meeting-turn-\(bottomSelected)"
+        var bottomTurnRelYBefore: CGFloat?
+        _ = waitFor({
+            bottomTurnRelYBefore = turnWindowRelY(bottomTurnID)
+            return bottomTurnRelYBefore != nil
+        }, timeout: 5)
+        let bottomRelBefore = try XCTUnwrap(bottomTurnRelYBefore, "Expected bottom match frame for \(bottomTurnID)")
 
         // Closing Find after navigating to the bottom match must keep the bottom reading position
-        // (removing the ~52 pt Find bar expands the viewport and can clamp the bottom offset by up to ~findBarHeight).
+        // (both rawOffset / contentOffset.y and the matched turn's on-screen y within 10 pt).
         doneButton.click()
         XCTAssertTrue(waitFor({ !findField.exists }, timeout: 5), "Done must close Find after bottom navigation")
-        if let afterBottomClose = waitForSettledScroll(matching: { !$0.locked }) {
-            let expectedBottom = min(bottomSnap.offset, afterBottomClose.maxOffset)
-            let bottomCloseTolerance = 60
-            if abs(afterBottomClose.offset - expectedBottom) > bottomCloseTolerance
+        if let afterBottomClose = waitForSettledScroll(matching: { !$0.locked }),
+           let bottomRawYAfter = afterBottomClose.rawY,
+           let bottomRelAfter = turnWindowRelY(bottomTurnID) {
+            let topInsetAfter = afterBottomClose.inTop ?? 52
+            let rawMaxAfter = max(0, afterBottomClose.maxOffset - topInsetAfter)
+            let expectedBottomRaw = min(bottomRawYBefore, rawMaxAfter)
+            let rawDelta = bottomRawYAfter - expectedBottomRaw
+            let screenDy = bottomRelAfter - bottomRelBefore
+            let line = "bottom-close (\(bottomTurnID)): rawY \(bottomRawYBefore)->\(bottomRawYAfter) (delta=\(rawDelta)) offset \(bottomSnap.offset)->\(afterBottomClose.offset) max \(bottomSnap.maxOffset)->\(afterBottomClose.maxOffset) inTop \(bottomSnap.inTop ?? -1)->\(topInsetAfter) winRelY \(bottomRelBefore)->\(bottomRelAfter) (dy=\(screenDy))"
+            metricLines.append(line)
+            NSLog("[D1273-METRICS] \(line)")
+            if abs(rawDelta) > tolerance
                 || afterBottomClose.offset < afterBottomClose.maxOffset - 240 {
-                failures.append("Closing Find after bottom match jumped from \(expectedBottom) to \(afterBottomClose.offset) (max=\(afterBottomClose.maxOffset))")
+                failures.append("Closing Find after bottom match jumped rawOffset from \(expectedBottomRaw) to \(bottomRawYAfter) (offset=\(afterBottomClose.offset), max=\(afterBottomClose.maxOffset))")
+            }
+            if abs(screenDy) > CGFloat(tolerance) {
+                failures.append("Closing Find after bottom match moved \(bottomTurnID) on screen from \(bottomRelBefore) to \(bottomRelAfter) (dy=\(screenDy))")
             }
         } else {
-            failures.append("Scroll state unavailable after closing Find at bottom match: \(String(describing: currentScroll()))")
+            failures.append("Scroll state or \(bottomTurnID) unavailable after closing Find at bottom match: \(String(describing: currentScroll()))")
         }
+
+        let metricsAttachment = XCTAttachment(string: metricLines.joined(separator: "\n"))
+        metricsAttachment.name = "d1273-find-scroll-metrics"
+        metricsAttachment.lifetime = .keepAlways
+        add(metricsAttachment)
 
         // Reopen Find, search again, and verify forward navigation to match 1 scrolls back up cleanly.
         app.typeKey("f", modifierFlags: .command)
