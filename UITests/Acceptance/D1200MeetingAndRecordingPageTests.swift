@@ -482,7 +482,7 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
                 }
                 return false
             }, timeout: timeout)
-            return ok ? matched : currentScroll()
+            return ok ? matched : nil
         }
 
         // Dismiss optional companion card so scroll range is clean and consistent.
@@ -492,7 +492,7 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
 
         // Scroll deeply into the long transcript (past the header and several turns, well away from both ends).
         guard let initial = waitForSettledScroll(matching: { !$0.locked && $0.maxOffset > 600 }) else {
-            XCTFail("Long meeting transcript did not produce scrollable content: \(String(describing: currentScroll()))")
+            XCTFail("Long meeting transcript did not produce scrollable content: raw='\(scrollProbe.exists ? visibleText(scrollProbe) : "<missing>")' parsed=\(String(describing: currentScroll()))")
             return
         }
         let targetMidOffset = min(max(450, initial.maxOffset / 2), initial.maxOffset - 250)

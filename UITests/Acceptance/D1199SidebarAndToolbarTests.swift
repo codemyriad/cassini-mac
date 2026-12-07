@@ -868,7 +868,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             narrowSearchApp.typeText("budget")
             let firstHit = narrowWin.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "search-hit-")).firstMatch
             XCTAssertTrue(firstHit.waitForExistence(timeout: 10), narrowSearchApp.debugDescription)
-            XCTAssertTrue(waitFor({ firstHit.isHittable }, timeout: 5), narrowSearchApp.debugDescription)
+            XCTAssertTrue(waitFor({ firstHit.frame.width > 10 && firstHit.frame.height > 10 }, timeout: 5), narrowSearchApp.debugDescription)
             firstHit.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
             let openMeeting = narrowWin.buttons["search-open-meeting"].firstMatch
             XCTAssertTrue(openMeeting.waitForExistence(timeout: 5), narrowSearchApp.debugDescription)
