@@ -18,6 +18,9 @@ private actor RecordingEdits {
             metadata["titleSource"] = title.isEmpty ? "meeting-window" : "user"
         }
     }
+    func markMoment(atMs: Int64) throws -> (moments: [MeetingMoment], added: Bool) {
+        try MeetingMoments.mark(atMs: atMs, in: directory, id: id)
+    }
 }
 @MainActor @Observable final class RecordingPageModel {
     private static var editors: [String:RecordingPageModel] = [:]
@@ -56,6 +59,7 @@ private actor RecordingEdits {
     }
     private(set) var meeting: LibraryMeeting
     var title: String
+    private(set) var markedMomentCount: Int = 0
     private var cachedVoiceCount: Int = 0
     var voiceCount: Int {
         if let owned { return owned.presentation.voiceCount }
@@ -76,6 +80,7 @@ private actor RecordingEdits {
     private init(_ meeting: LibraryMeeting, uptime: @escaping () -> TimeInterval) {
         self.uptime = uptime; liveAnchor = uptime()
         self.meeting = meeting; title = meeting.title ?? UXText.text("library.untitled")
+        self.markedMomentCount = meeting.moments.count
         edits = RecordingEdits(directory: meeting.folder, id: meeting.id)
         liveElapsed = meeting.state.liveMs ?? meeting.durationMs ?? 0
         #if DEBUG
@@ -93,6 +98,7 @@ private actor RecordingEdits {
         // uses the producer's recorded end, not time spent away from the view.
         let elapsed = meeting.state.lifecycle == .recording ? elapsedMs : (meeting.state.liveMs ?? meeting.durationMs ?? liveElapsed)
         self.meeting = meeting
+        self.markedMomentCount = max(self.markedMomentCount, meeting.moments.count)
         liveElapsed = meeting.state.lifecycle == .recording ? max(elapsed,meeting.state.liveMs ?? 0) : elapsed
         liveAnchor = uptime()
         if !frozen { refreshVoices() }
@@ -143,6 +149,32 @@ private actor RecordingEdits {
         return UXText.text(key)
     }
     func stop() { if owned != nil { CaptureCollection.shared.stop(meeting.id) } else if native { RecordingController.shared.stop() } }
+    var canMarkMoment: Bool {
+        !frozen && !discarded && !saving && meeting.state.lifecycle == .recording && !meeting.metadataReadOnly
+    }
+    func markMoment() {
+        guard canMarkMoment else { return }
+        let atMs = max(0, elapsedMs)
+        let folder = meeting.folder
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.edits.markMoment(atMs: atMs)
+                self.markedMomentCount = result.moments.count
+                if result.added {
+                    LibraryStore.shared.refresh(affected: folder)
+                    let position = LibraryFormat.compactPosition(atMs, durationMs: nil, locale: UXText.locale)
+                    let message = UXText.text("moments.markedAt.a11y", ["position": position])
+                    NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+                        .announcement: message,
+                        .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                    ])
+                }
+            } catch {
+                NSApp.presentError(error)
+            }
+        }
+    }
     var elapsedMs: Int64 {
         if let owned { return owned.elapsedMs }
         if native { return RecordingController.shared.elapsedMs }

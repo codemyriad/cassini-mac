@@ -57,6 +57,32 @@ struct RecordingPageView: View {
                                 .foregroundStyle(CassiniTheme.onRecord).background(CassiniTheme.record,in:Capsule())
                         }.buttonStyle(.plain).disabled(model.saving || meeting.state.lifecycle == .saving || (!model.canStop && !model.frozen))
                             .allowsHitTesting(!model.frozen).accessibilityIdentifier("recording-page-stop")
+                        Button { model.markMoment() } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "bookmark")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .accessibilityHidden(true)
+                                Text(UXText.text("moments.markDuringRecording"))
+                                    .font(.system(size: 12, weight: .semibold))
+                                if model.markedMomentCount > 0 {
+                                    Text(String(model.markedMomentCount))
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(CassiniTheme.ink2)
+                                        .monospacedDigit()
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: RecordingPaneMetrics.stopHeight)
+                            .foregroundStyle(CassiniTheme.ink)
+                            .background(CassiniTheme.controlFill, in: Capsule())
+                            .overlay { Capsule().stroke(CassiniTheme.cardStroke, lineWidth: 1) }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!model.canMarkMoment && !model.frozen)
+                        .allowsHitTesting(!model.frozen)
+                        .help(UXText.text("moments.markDuringRecording"))
+                        .accessibilityLabel(UXText.text("moments.markDuringRecording"))
+                        .accessibilityIdentifier("recording-mark-moment")
                     }
                 }
                 if captures.hasFailure {

@@ -23,3 +23,8 @@ ux-draft/listen-by-speaker at 998a1b0, also used by GNOME PR #241 at 6969850.
 - turns.json SHA256: 0c0d49a7f1d57f97b243d08c0558ab13506a39a93316a2e7506d228f21d75e29
 - README.md SHA256: 499612b72cee5c64cb449f1797d3932a19c44e32a94711ebd8eb25a8d76c354b
 The entirely synthetic English fixture is CC0-1.0; no real meeting content.
+
+D116 (D-1289): meeting.schema.json, library-v2/x-schema.json, and library-v2/MAPPING.md re-synced verbatim from cassini-ux 2cfb69fcb8a285bfed6971961d9e92786dc6b718:
+- meeting.schema.json b2d9270c65c7588ff2e4e527f35c19b6b121001ec7545a1d16a32cbb2c01db5f
+- x-schema.json 3b177ac0490a857b75dd8bfcb8a13217baf2cf754cbf8560f8fe61309d93418e
+- MAPPING.md 75c6383900eff4d8a985533366c62ddf3f7d7d423c8a85b5eef652d525c168ac
