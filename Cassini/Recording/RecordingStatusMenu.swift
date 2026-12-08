@@ -24,6 +24,7 @@ struct RecordingMenuPayload: Codable, Sendable {
             .init(label:UXText.text("common.theOthers"),value:RecordingOverview.levels["output",default:0],silent:false)
         ]
         actions = [
+            .init(id:"markMoment",title:UXText.text("moments.markDuringRecording"),shortcut:"⇧⌘M"),
             .init(id:"stop",title:UXText.text("hidden.menu.stopRecording"),shortcut:runtime.shortcut.registered ? RecordingShortcut.glyph : nil),
             .init(id:"open",title:UXText.text("hidden.openCassini"),shortcut:nil),
             .init(id:"settings",title:UXText.text("hidden.menu.settings"),shortcut:"⌘,"),
@@ -116,6 +117,7 @@ struct RecordingStatusMenu: View {
         let button = Button {
             dismiss()
             switch item.id {
+            case "markMoment": RecordingOverview.markMoment()
             case "stop": RecordingOverview.stop()
             case "settings": NSApp.activate(ignoringOtherApps:true); openSettings()
             case "quit": NSApp.activate(ignoringOtherApps:true); NSApp.terminate(nil)

@@ -18,8 +18,11 @@ struct AppMetadata: Decodable {
     let namePrefixSource: String?
     let startedAt: String?
     let startedAtSource: String?
+    /// D116 (D-1289): portable marked moments, sorted ascending by atMs.
+    let moments: [Moment]?
     /// D24/UX16: ordered merge history; resolved by SpeakerMerges when the meeting is read.
     let speakerMerges: [SpeakerMerge]?
+    struct Moment: Decodable { let id: String?; let atMs: Int64; let label: String? }
     struct SpeakerMerge: Decodable { let from: String; let into: String }
     struct Speaker: Decodable { let id: String; let name: String?; let provenance: NameProvenance; let colourIndex: Int; let label: String?; let nameCleared: Bool?; let background: Bool? }
     struct Transcript: Decodable { let status: TranscriptStatus; let reference: Reference?; let model: String?; let paused: Bool? }
@@ -59,6 +62,14 @@ struct AppMetadata: Decodable {
         try require((startedAt == nil) == (startedAtSource == nil))
         if let startedAt, let startedAtSource {
             try require(startedAtSource == "user" && MeetingTime.isValidStartedAt(startedAt))
+        }
+        if let moments {
+            try require(moments.count <= MeetingMoments.maxItems)
+            for moment in moments {
+                try require((0...Self.safe).contains(moment.atMs))
+                try require(moment.id == nil || (!moment.id!.isEmpty && moment.id!.unicodeScalars.count <= 256))
+                try require(moment.label == nil || moment.label!.unicodeScalars.count <= 500)
+            }
         }
     }
 }

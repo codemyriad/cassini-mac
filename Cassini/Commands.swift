@@ -24,6 +24,18 @@ struct AppCommands: Commands {
     }
     private var speakerDialog:Bool { MeetingRenameCoordinator.shared.presentation == .speakers }
     private var detail: MeetingDetailModel? { MeetingNavigation.shared.savedDetail }
+    private var isEditingText: Bool {
+        if detail?.find.focused == true { return true }
+        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        if (responder as? NSTextView)?.isEditable == true { return true }
+        if (responder as? NSTextField)?.isEditable == true { return true }
+        return false
+    }
+    private var canMarkMomentCommand: Bool {
+        guard !speakerDialog, !isEditingText else { return false }
+        if RecordingOverview.active { return true }
+        return detail?.canMarkMoment == true
+    }
     var body: some Commands {
         let _ = ApplicationWindows.install(window:openWindow,settings:openSettings)
         CommandGroup(after: .appInfo) {
@@ -50,6 +62,14 @@ struct AppCommands: Commands {
                 if RecordingConfirmation.active { RecordingConfirmation.stop() }
                 else { openWindow(id: "library"); RecordCoordinator.shared.request(parent: LibraryStore.shared.context.root) }
             }.keyboardShortcut("r", modifiers: .command).disabled(speakerDialog || !RecordingConfirmation.active && !RecordingOverview.canStart)
+            Button(UXText.text("moments.shortcut.label")) {
+                guard !isEditingText else { return }
+                if RecordingOverview.active {
+                    RecordingOverview.markMoment()
+                } else if let detail, detail.canMarkMoment {
+                    detail.markCurrentMoment()
+                }
+            }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(!canMarkMomentCommand)
         }
         CommandGroup(after: .newItem) {
             if let meeting = exportMeeting {

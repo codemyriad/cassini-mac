@@ -116,6 +116,18 @@ public struct LibraryScanner: Sendable {
         guard !received || metadata != nil else { return nil } // R1.4: import not committed.
         meeting.metadataRevision = metadata?.revision
         meeting.notes = metadata?.notes ?? []
+        if let rawMoments = metadata?.moments {
+            var decoded: [(Int, MeetingMoment)] = []
+            decoded.reserveCapacity(rawMoments.count)
+            for (offset, item) in rawMoments.enumerated() {
+                let id = (item.id?.isEmpty == false) ? item.id! : "missing-\(offset)-\(item.atMs)"
+                decoded.append((offset, MeetingMoment(id: id, atMs: item.atMs, label: MeetingMoments.normalizedLabel(item.label))))
+            }
+            decoded.sort { lhs, rhs in
+                lhs.1.atMs == rhs.1.atMs ? lhs.0 < rhs.0 : lhs.1.atMs < rhs.1.atMs
+            }
+            meeting.moments = decoded.map(\.1)
+        }
         if let value = metadata?.received {
             meeting.received = .init(originalName:value.originalName,originalFolderName:value.originalFolderName,sha256:value.sha256,importedAtMs:value.importedAtMs)
         }
@@ -154,6 +166,10 @@ public struct LibraryScanner: Sendable {
                             for entry in xSpeakers where entry["background"] == .bool(true) {
                                 if let speakerID = entry["id"]?.string { embeddedBackground.insert(speakerID) }
                             }
+                        }
+                        if metadata?.moments == nil,
+                           let embeddedMoments = MeetingMoments.read(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
+                            meeting.moments = MeetingMoments.decodedMoments(from: embeddedMoments)
                         }
                     }
                 }

@@ -13,7 +13,7 @@ enum CodemyriadNamespace {
     static let key = "codemyriad.io"
     /// meeting.json members placed in `meeting`; all other members (except the session
     /// link, notes and published) go to `passthrough`.
-    static let meetingMembers = ["version","title","titleSource","speakers","speakerMerges","transcript","etaMinutes","error","quoteOverride","received","recordingDetails","startedAt","startedAtSource"]
+    static let meetingMembers = ["version","title","titleSource","speakers","speakerMerges","transcript","etaMinutes","error","quoteOverride","received","recordingDetails","startedAt","startedAtSource","moments"]
     static let linkMembers: Set<String> = ["id","revision","notes","namePrefix","namePrefixSource","published"]
     /// Mac-local meeting.json member, never exported: for a received file carrying another
     /// writer's schema-1 namespace, the revision Mac last gave that namespace and a digest of
@@ -45,7 +45,15 @@ enum CodemyriadNamespace {
         let received = raw["received"]?.object != nil
         var inMeeting: [(String,JSON)] = [], passthrough: [(String,JSON)] = []
         for (name,value) in members where !linkMembers.contains(name) && name != baselineMember {
-            if meetingMembers.contains(name) { inMeeting.append((name,value)) } else { passthrough.append((name,value)) }
+            if name == "moments", let list = value.array {
+                if !list.isEmpty {
+                    inMeeting.append((name,.array(MeetingMoments.normalizedJSONArray(list))))
+                }
+            } else if meetingMembers.contains(name) {
+                inMeeting.append((name,value))
+            } else {
+                passthrough.append((name,value))
+            }
         }
         let session = received ? nil : Self.session(meeting)
         // namePrefix: chosen once and saved into meeting.json on first export (D55.1);
@@ -143,15 +151,31 @@ enum CodemyriadNamespace {
         /// The decision for meeting.json `raw` and the saved baseline; `save` is the new baseline.
         func decide(_ raw: JSON?, saved: (revision: Int, sha256: String)?) throws -> (namespace: JSON, notes: JSON?, save: [String:Any]?) {
             guard unchanged(raw,since:meeting) else { throw MetadataChanged() }
-            var (copy,changed) = edits(original["meeting"]!,raw:raw,importedTranscript:importedTranscript ?? ["status":"none","reference":NSNull()])
+            var baseNamespace = original
+            var passthroughMigrated = false
+            // D116: migrate pre-D116 passthrough.moments into meeting.moments and strip it from passthrough.
+            if let passthroughObj = baseNamespace["passthrough"]?.object,
+               let legacyMoments = baseNamespace["passthrough"]?["moments"]?.array {
+                let remaining = passthroughObj.filter { $0.0 != "moments" }
+                baseNamespace = try baseNamespace.setting("passthrough",to:remaining.isEmpty ? nil : .object(remaining))
+                if baseNamespace["meeting"]?["moments"] == nil {
+                    let normalized = MeetingMoments.normalizedJSONArray(legacyMoments)
+                    if !normalized.isEmpty, let meetingObj = baseNamespace["meeting"] {
+                        baseNamespace = try baseNamespace.setting("meeting",to:meetingObj.setting("moments",to:.array(normalized)))
+                    }
+                }
+                passthroughMigrated = true
+            }
+            var (copy,changed) = edits(baseNamespace["meeting"]!,raw:raw,importedTranscript:importedTranscript ?? ["status":"none","reference":NSNull()])
+            if passthroughMigrated { changed = true }
             if damaged, let marked = try? marking(.object([("meeting",copy)]),damaged:true)["meeting"], marked != copy { copy = marked; changed = true }
             let (notes,notesChanged) = exportNotes(local:localNotes(raw),original:originalNotes)
-            if !changed, !notesChanged, bodyMatchesOriginal, saved == nil { return (original,notes,nil) }
+            if !changed, !notesChanged, bodyMatchesOriginal, saved == nil { return (baseNamespace,notes,nil) }
             let digest = try Self.digest(copy,notes:notes,body:body)
-            if let saved, saved.sha256 == digest { return (try original.setting("meeting",to:copy).setting("revision",to:.number(String(saved.revision))),notes,nil) }
+            if let saved, saved.sha256 == digest { return (try baseNamespace.setting("meeting",to:copy).setting("revision",to:.number(String(saved.revision))),notes,nil) }
             let last = max(base,saved?.revision ?? base)
             guard last < maxRevision else { throw MeetingExportError.newerFormat }
-            return (try original.setting("meeting",to:copy).setting("revision",to:.number(String(last + 1))),notes,["revision":last + 1,"sha256":digest])
+            return (try baseNamespace.setting("meeting",to:copy).setting("revision",to:.number(String(last + 1))),notes,["revision":last + 1,"sha256":digest])
         }
         func baseline(_ value: JSON?) -> (revision: Int, sha256: String)? {
             guard let revision = value?["revision"]?.int, (0...maxRevision).contains(revision), let sha = value?["sha256"]?.string else { return nil }
@@ -256,6 +280,17 @@ enum CodemyriadNamespace {
         // D112 (L-87): a date and time the user set on Mac travels verbatim in x.meeting.
         if raw["startedAtSource"]?.string == "user", let startedAt = raw["startedAt"], startedAt.string != nil {
             set("startedAt",startedAt); set("startedAtSource",.string("user"))
+        }
+        // D116 (D-1289): portable marked moments travel in x.meeting.moments (never passthrough).
+        if let mineMoments = raw["moments"]?.array {
+            let normalized = MeetingMoments.normalizedJSONArray(mineMoments)
+            if normalized.isEmpty {
+                if copy["moments"] != nil, let next = try? copy.setting("moments",to:nil) {
+                    copy = next; changed = true
+                }
+            } else {
+                set("moments",.array(normalized))
+            }
         }
         // Transcription state Mac produced (the words travel in the file's own transcript).
         // A missing or null transcript (not schema-valid, but seen) gains Mac's state too.
