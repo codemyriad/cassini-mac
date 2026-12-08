@@ -164,6 +164,7 @@ struct MeetingView: View {
                 .padding(.bottom, 16)
             }
             .scrollPosition($scrollPosition)
+            .contentMargins(.top, model.find.visible ? findBarHeight : 0, for: .scrollIndicators)
             .cassiniTopScrollEdge(
                 fadeRampDistance: model.find.visible ? 18 : 30,
                 extraTopInset: model.find.visible ? findBarHeight : 0
