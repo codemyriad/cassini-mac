@@ -7,6 +7,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -154,6 +155,148 @@ class RunnerHygiene(unittest.TestCase):
                         min_major[base_action],
                         f'{action}@{ref} uses deprecated Node 20 runtime; require >= v{min_major[base_action]}',
                     )
+
+    @staticmethod
+    def _rm_rf_targets(shell_text):
+        targets = set()
+        joined = re.sub(r'\\\n', '', shell_text)
+        for line in joined.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith('#'):
+                continue
+            try:
+                lx = shlex.shlex(stripped, posix=True, punctuation_chars=True)
+                lx.whitespace_split = True
+                tokens = list(lx)
+            except ValueError:
+                continue
+            segments = []
+            current = []
+            for tok in tokens:
+                if tok in (';', '&&', '||', '|', '&'):
+                    if current:
+                        segments.append(current)
+                        current = []
+                else:
+                    current.append(tok)
+            if current:
+                segments.append(current)
+            for cmd in segments:
+                if cmd[0] != 'rm':
+                    continue
+                has_r = False
+                has_f = False
+                idx = 1
+                while idx < len(cmd):
+                    tok = cmd[idx]
+                    if tok == '--':
+                        idx += 1
+                        break
+                    if tok == '--recursive':
+                        has_r = True
+                    elif tok == '--force':
+                        has_f = True
+                    elif tok.startswith('-') and len(tok) > 1 and not tok.startswith('--'):
+                        flags = tok[1:]
+                        if 'r' in flags or 'R' in flags:
+                            has_r = True
+                        if 'f' in flags:
+                            has_f = True
+                    else:
+                        break
+                    idx += 1
+                if has_r and has_f:
+                    targets.update(cmd[idx:])
+        return targets
+
+    @staticmethod
+    def _xcresult_attachment_exports(body):
+        joined = re.sub(r'\\\n', '', body)
+        exports = {}
+        for export_match in re.finditer(r'\bxcrun\s+xcresulttool\s+export\s+attachments\b([^\n]+)', joined):
+            lx = shlex.shlex(export_match.group(1), posix=True, punctuation_chars=True)
+            lx.whitespace_split = True
+            tokens = list(lx)
+            path_arg = output_arg = None
+            for i, tok in enumerate(tokens):
+                if tok in (';', '&&', '||', '|', '&'):
+                    break
+                if tok == '--path' and i + 1 < len(tokens):
+                    path_arg = tokens[i + 1]
+                elif tok == '--output-path' and i + 1 < len(tokens):
+                    output_arg = tokens[i + 1]
+            if path_arg and output_arg:
+                exports[path_arg] = output_arg
+        return exports
+
+    def _assert_ux_boards_removes_stale_xcresult_bundles(self, body):
+        steps = re.split(r'\n(?=    - )', body)
+        result_bundle_steps = [step for step in steps if '-resultBundlePath ' in step]
+        self.assertGreaterEqual(len(result_bundle_steps), 7)
+        attachment_by_bundle = self._xcresult_attachment_exports(body)
+        seen_paths = set()
+        for step in result_bundle_steps:
+            name_match = re.search(r'^\s*- name:\s*(.+)$', step, re.M)
+            step_name = name_match.group(1).strip() if name_match else '<unnamed>'
+            for match in re.finditer(r'-resultBundlePath\s+("[^"]+"|\S+)', step):
+                bundle_path = match.group(1).strip('"')
+                seen_paths.add(bundle_path)
+                before_bundle = step[:match.start()]
+                xcodebuild_matches = list(re.finditer(r'(?:"\$DEVELOPER_DIR/usr/bin/xcodebuild"|\bxcodebuild)\s+test-without-building\b', before_bundle))
+                self.assertTrue(xcodebuild_matches, f'{step_name}: missing xcodebuild invocation before -resultBundlePath')
+                before_xcodebuild = before_bundle[:xcodebuild_matches[-1].start()]
+                removed_paths = self._rm_rf_targets(before_xcodebuild)
+                self.assertIn(
+                    bundle_path,
+                    removed_paths,
+                    f'{step_name}: must remove exact {bundle_path} token with rm -rf before xcodebuild',
+                )
+                self.assertIn(
+                    bundle_path,
+                    attachment_by_bundle,
+                    f'{step_name}: missing xcresulttool attachment export mapping for {bundle_path}',
+                )
+                attachment_path = attachment_by_bundle[bundle_path]
+                self.assertIn(
+                    attachment_path,
+                    removed_paths,
+                    f'{step_name}: must remove exact {attachment_path} token with rm -rf before xcodebuild',
+                )
+        self.assertIn('build/B19AcceptanceMacOS27.xcresult', seen_paths)
+        return seen_paths, attachment_by_bundle
+
+    def test_ux_boards_removes_stale_xcresult_bundles_before_xcodebuild(self):
+        # D-1285: self-hosted GUI runners can retain a prior .xcresult bundle in build/,
+        # causing xcodebuild to fail immediately with exit 64 ("Existing file at -resultBundlePath").
+        body = (ROOT / '.github/workflows/ux-boards.yml').read_text()
+        self._assert_ux_boards_removes_stale_xcresult_bundles(body)
+
+    def test_ux_boards_cleanup_contract_rejects_missing_or_mutated_paths(self):
+        body = (ROOT / '.github/workflows/ux-boards.yml').read_text()
+        seen_paths, attachment_by_bundle = self._assert_ux_boards_removes_stale_xcresult_bundles(body)
+        self.assertGreaterEqual(len(seen_paths), 7)
+        for bundle_path in sorted(seen_paths):
+            attachment_path = attachment_by_bundle[bundle_path]
+            for label, target_path in [('bundle', bundle_path), ('attachment', attachment_path)]:
+                # Mutate only the rm -rf line for this pair.
+                rm_line_re = re.compile(
+                    rf'(?m)^(\s*rm\s+-rf\b[^\n]*?\s)(["\']?){re.escape(target_path)}\2((?=$|\s)[^\n]*)$'
+                )
+                self.assertIsNotNone(rm_line_re.search(body), f'Missing rm -rf line for {target_path}')
+                removed_body, n_removed = rm_line_re.subn(r'\1\3', body, count=1)
+                self.assertEqual(n_removed, 1)
+                with self.subTest(bundle=bundle_path, kind=label, mutation='remove'):
+                    with self.assertRaises(AssertionError):
+                        self._assert_ux_boards_removes_stale_xcresult_bundles(removed_body)
+                suffixed_body, n_suffixed = rm_line_re.subn(
+                    lambda m: f'{m.group(1)}{m.group(2)}{target_path}.old{m.group(2)}{m.group(3)}',
+                    body,
+                    count=1,
+                )
+                self.assertEqual(n_suffixed, 1)
+                with self.subTest(bundle=bundle_path, kind=label, mutation='suffix'):
+                    with self.assertRaises(AssertionError):
+                        self._assert_ux_boards_removes_stale_xcresult_bundles(suffixed_body)
 
 
 class NativeSpectrogramScheduling(unittest.TestCase):
