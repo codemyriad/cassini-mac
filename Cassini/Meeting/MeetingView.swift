@@ -12,6 +12,7 @@ struct MeetingView: View {
     @State private var handScrolling = false
     @State private var expandedBackgroundRuns: Set<String> = []
     @State private var rename = MeetingRenameCoordinator.shared
+    @State private var scrollPosition = ScrollPosition(y: 0)
     @State private var findBarHeight: CGFloat = 52
     @State private var currentScrollOffset: CGFloat = 0
     @State private var currentRawOffset: CGFloat = 0
@@ -126,14 +127,14 @@ struct MeetingView: View {
         }
     }
 
-    private func scrollToTurn(_ turnID: Int, in proxy: ScrollViewProxy, animated: Bool = false) {
+    private func scrollToTurn(_ turnID: Int, animated: Bool = false) {
         let entryID = MeetingPresentation.TranscriptDisplayEntry.turn(turnID).id
         if animated {
             withAnimation {
-                proxy.scrollTo(entryID, anchor: .center)
+                scrollPosition.scrollTo(id: entryID, anchor: .center)
             }
         } else {
-            proxy.scrollTo(entryID, anchor: .center)
+            scrollPosition.scrollTo(id: entryID, anchor: .center)
         }
     }
 
@@ -149,7 +150,7 @@ struct MeetingView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
+        Group {
             let scroll = ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     MeetingPaneHeader(model: model, format: format)
@@ -162,6 +163,7 @@ struct MeetingView: View {
                 .padding(.top, 12 + topFindHeaderPadding)
                 .padding(.bottom, 16)
             }
+            .scrollPosition($scrollPosition)
             .cassiniTopScrollEdge(
                 fadeRampDistance: model.find.visible ? 18 : 30,
                 extraTopInset: model.find.visible ? findBarHeight : 0
@@ -207,7 +209,7 @@ struct MeetingView: View {
             .onChange(of: model.find.selected) { _, match in
                 if let match {
                     model.handScrolledTranscript()
-                    scrollToTurn(match.paragraph, in: proxy)
+                    scrollToTurn(match.paragraph)
                 }
             }
             .task(id: RevealRequest(tab: model.tab, revision: model.turnsRevision,
@@ -217,24 +219,24 @@ struct MeetingView: View {
                 await Task.yield()
                 guard !Task.isCancelled else { return }
                 if model.revealTurnID != nil || model.revealPositionMs != nil {
-                    revealSearchHit(in: proxy)
+                    revealSearchHit()
                 } else if let turn = model.listeningHost {
-                    scrollToTurn(turn, in: proxy)
+                    scrollToTurn(turn)
                 }
             }
             .onChange(of:model.followRevision) { _,_ in
                 if let host = model.listeningHost {
-                    scrollToTurn(host, in: proxy, animated: !reduceMotion)
+                    scrollToTurn(host, animated: !reduceMotion)
                 }
             }
             .onChange(of:model.listen.turn?.index) { _,_ in
                 if model.canFollowTranscript, let host = model.listeningHost {
-                    scrollToTurn(host, in: proxy, animated: !reduceMotion)
+                    scrollToTurn(host, animated: !reduceMotion)
                 }
             }
             .onChange(of: currentTurn) { _, turn in
                 if model.canFollowTranscript, let turn = model.transcriptListening.followHost(forReading:turn,listeningTo:model.listen.turn?.index) {
-                    scrollToTurn(turn, in: proxy, animated: !reduceMotion)
+                    scrollToTurn(turn, animated: !reduceMotion)
                 }
             }
             Group {
@@ -304,13 +306,13 @@ struct MeetingView: View {
             model.compactHeaderProgress = 0
         }
     }
-    private func revealSearchHit(in proxy: ScrollViewProxy) {
+    private func revealSearchHit() {
         guard model.tab == .transcript else { return }
         let exact = model.revealTurnID.flatMap { id in visibleTurns.first { $0.id == id } }
         let fallbackID = model.revealPositionMs.flatMap { MeetingPresentation.readingTurn(at: $0, in: model.turns, background: meeting.backgroundSpeakerIDs) }
         let fallback = fallbackID.flatMap { id in visibleTurns.first { $0.id == id } }
         guard let target = exact ?? fallback else { return }
-        scrollToTurn(target.id, in: proxy)
+        scrollToTurn(target.id)
         model.revealTurnID = nil; model.revealPositionMs = nil
     }
     private struct RevealRequest: Equatable {
