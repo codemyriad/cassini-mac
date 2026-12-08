@@ -179,7 +179,7 @@ import zlib
         let pin = try #require(JSONSerialization.jsonObject(with: pinData) as? [String: String])
         #expect(pin["repository"] == "cassini-ux")
         #expect(pin["path"] == "contract/import-types.json")
-        #expect(pin["commit"] == "e709094d283434fa59428544e0065e8deb49967b")
+        #expect(pin["commit"] == "2cfb69fcb8a285bfed6971961d9e92786dc6b718")
         #expect(pin["sha256"] == "a6934fd26f12697b35e7754ba3c15dab4f122a28d027a7ed17b9a25ef44aaf68")
 
         let appBytes = try Data(contentsOf: appUX.appendingPathComponent("import-types.json"))

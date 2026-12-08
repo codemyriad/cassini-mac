@@ -29,6 +29,7 @@ struct MeetingTranscriptText: NSViewRepresentable {
     var muted = false
     var listen: (Int) -> Void = { _ in }
     var playFromHere: () -> Void = {}
+    var markMoment: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> MeetingTurnTextView { Self.makeView() }
     static func makeView() -> MeetingTurnTextView {
@@ -47,7 +48,7 @@ struct MeetingTranscriptText: NSViewRepresentable {
     }
     func update(_ view: MeetingTurnTextView,isEnabled:Bool = true) {
         let canPlay = canPlay && isEnabled
-        view.seek = seek; view.listen = listen; view.playFromHere = playFromHere; view.canPlay = canPlay
+        view.seek = seek; view.listen = listen; view.playFromHere = playFromHere; view.markMoment = markMoment; view.canPlay = canPlay
         let input = MeetingTurnTextView.Input(items:items,asides:asides,words:listeningWords,canPlay:canPlay,language:UXText.language.rawValue,findRanges:findRanges,selectedFindRange:selectedFindRange,dark:dark,muted:muted)
         if view.input != input {
             view.input = input
@@ -196,6 +197,7 @@ final class MeetingTurnTextView: NSTextView {
     var seek: ((Int) -> Void)?
     var listen: ((Int) -> Void)?
     var playFromHere: (() -> Void)?
+    var markMoment: (() -> Void)?
     var canPlay = true
     private struct InlineName: Equatable { let row: Int; let range: NSRange; let name: String }
     private var inlineNames: [InlineName] = []
@@ -308,6 +310,21 @@ final class MeetingTurnTextView: NSTextView {
               layout.boundingRect(forGlyphRange: NSRange(location: glyph,length: 1), in: container).contains(local) else { return }
         let character = layout.characterIndexForGlyph(at: glyph)
         seekAtCharacter(character)
+    }
+    @objc private func invokeMarkMoment() {
+        markMoment?()
+    }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let base = super.menu(for: event)
+        guard markMoment != nil else { return base }
+        let menu = base ?? NSMenu()
+        let item = NSMenuItem(title: UXText.text("moments.markThisMoment"), action: #selector(invokeMarkMoment), keyEquivalent: "")
+        item.target = self
+        if !menu.items.isEmpty {
+            menu.insertItem(.separator(), at: 0)
+        }
+        menu.insertItem(item, at: 0)
+        return menu
     }
     /// Shared by mouse hit testing and the inert native regression fixture.
     func seekAtCharacter(_ character: Int) {

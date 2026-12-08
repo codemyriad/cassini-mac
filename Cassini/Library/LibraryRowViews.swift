@@ -22,6 +22,21 @@ struct LibraryMeetingRowView: View {
                         .foregroundStyle(CassiniTheme.ink)
                         .lineLimit(1)
                     Spacer(minLength: 2)
+                    if !meeting.moments.isEmpty {
+                        HStack(spacing: 2) {
+                            Image(systemName: "bookmark")
+                                .font(.system(size: 10))
+                                .accessibilityHidden(true)
+                            Text(String(meeting.moments.count))
+                                .font(.system(size: 11.5))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(CassiniTheme.ink2)
+                        .fixedSize()
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(UXText.text("moments.rowCount.a11y", ["count": String(meeting.moments.count)]))
+                        .accessibilityIdentifier("library-moments-" + meeting.libraryKey)
+                    }
                     if isStarred {
                         Image(systemName: "star.fill")
                             .font(.system(size: 10.5))

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
+import CassiniLibrary
 import Foundation
 
 /// An aggregate for global controls; each Recording page still addresses only
@@ -50,6 +52,28 @@ import Foundation
     // The Library already has the persistent Stop banner above its content.
     static var libraryDiskLine: String? { CaptureCollection.shared.diskStopped ? nil : diskLine }
     static func stop() { RecordingController.shared.stop(); CaptureCollection.shared.stopAll() }
+    static func markMoment() {
+        guard active, let folder = directory else { return }
+        let atMs = max(0, elapsedMs)
+        Task {
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try MeetingMoments.mark(atMs: atMs, in: folder)
+                }.value
+                if result.added {
+                    LibraryStore.shared.refresh(affected: folder)
+                    let position = LibraryFormat.compactPosition(atMs, durationMs: nil, locale: UXText.locale)
+                    let message = UXText.text("moments.markedAt.a11y", ["position": position])
+                    NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+                        .announcement: message,
+                        .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                    ])
+                }
+            } catch {
+                NSApp.presentError(error)
+            }
+        }
+    }
     static func stopAndWait() async {
         stop(); await RecordingController.shared.finishTask?.value
         await CaptureCollection.shared.stopAndWait()

@@ -60,6 +60,14 @@ struct ListeningBar: View {
                 }
             }.disabled(!MeetingRenameCoordinator.shared.canEditSpeakers(model.meeting) || model.meeting.speakers.count<2)
                 .accessibilityIdentifier("listen-merge")
+            if model.canMarkMoment {
+                Button { model.markCurrentMoment() } label: {
+                    Image(systemName: "bookmark").frame(width: 24, height: 28)
+                }
+                .help(UXText.text("moments.markThisMoment"))
+                .accessibilityLabel(UXText.text("moments.markThisMoment"))
+                .accessibilityIdentifier("listen-mark-moment")
+            }
         }.fixedSize()
     }
     private var stop: some View {
