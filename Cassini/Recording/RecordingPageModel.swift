@@ -221,4 +221,11 @@ enum RecordingPageFixture {
         false
         #endif
     }
+    static var liveTranscriptEnabled: Bool {
+        #if DEBUG
+        enabled && LibraryLaunchContext.argument("-CassiniLiveTranscriptFixture") == "YES"
+        #else
+        false
+        #endif
+    }
 }

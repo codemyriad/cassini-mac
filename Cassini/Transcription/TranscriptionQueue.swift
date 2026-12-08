@@ -55,18 +55,137 @@ private final class OffMainModelBox: @unchecked Sendable {
     @ObservationIgnored private var trashing = Set<String>()
     @ObservationIgnored private let warmCoordinator = WarmWorkerCoordinator<WarmSpeechWorker, SpeechModelController.JobModel?>()
     @ObservationIgnored private var activeRecordingFolder: URL?
+    @ObservationIgnored private let resourceProbe = LiveSystemResourceProbe()
+    @ObservationIgnored private var resourceMonitorTask: Task<Void, Never>?
+    @ObservationIgnored private var monitoredFolderPath: String?
+    @ObservationIgnored private var followerPausedByGuard = false
+    @ObservationIgnored private var followerControlTask: Task<Void, Never>?
+    @ObservationIgnored private var thermalObserver: NSObjectProtocol?
+    private(set) var livePausedByResources = false
     func isStopping(_ folder: URL) -> Bool { stoppingFolders.contains(folder.path) }
     func preemptFollowerForModelChange() {
+        if let folder = activeRecordingFolder {
+            LiveTranscriptFeed.shared.clear(folder: folder)
+        }
         preemptFollower()
     }
     private func preemptFollower() {
+        stopResourceMonitor()
+        followerControlTask?.cancel()
+        followerControlTask = nil
+        followerPausedByGuard = false
+        livePausedByResources = false
         warmCoordinator.preempt()
     }
     private func terminateWarmWorkerAndWait() async {
+        stopResourceMonitor()
+        followerControlTask?.cancel()
+        followerControlTask = nil
+        followerPausedByGuard = false
+        livePausedByResources = false
         await warmCoordinator.terminateAndWait()
     }
     private func waitForWorkerTeardown() async {
         await warmCoordinator.waitForTeardown()
+    }
+    private func stopResourceMonitor() {
+        resourceMonitorTask?.cancel()
+        resourceMonitorTask = nil
+        monitoredFolderPath = nil
+        if let observer = thermalObserver {
+            NotificationCenter.default.removeObserver(observer)
+            thermalObserver = nil
+        }
+    }
+    private func sendFollowerControl(_ action: String, to lease: WarmWorkerLease) {
+        let previous = followerControlTask
+        followerControlTask = Task { @MainActor [weak self] in
+            await previous?.value
+            guard !Task.isCancelled, lease.worker.isAlive else { return }
+            struct ControlRequest: Encodable { let id: String; let action: String }
+            guard let payload = try? JSONEncoder().encode(ControlRequest(id: UUID().uuidString, action: action)) else { return }
+            _ = try? await lease.worker.send(payload, timeout: 10)
+            if let self, !Task.isCancelled {
+                self.livePausedByResources = (action == "followPause")
+            }
+        }
+    }
+    private func ensureResourceMonitor(for folder: URL) {
+        let path = folder.path
+        if monitoredFolderPath == path, resourceMonitorTask != nil { return }
+        stopResourceMonitor()
+        monitoredFolderPath = path
+        followerPausedByGuard = false
+        livePausedByResources = false
+
+        thermalObserver = NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let level = LiveThermalLevel(ProcessInfo.processInfo.thermalState)
+                if level >= .serious,
+                   let lease = self.warmCoordinator.activeLease,
+                   lease.followingFolder.path == path,
+                   !self.followerPausedByGuard {
+                    self.followerPausedByGuard = true
+                    self.livePausedByResources = true
+                    self.sendFollowerControl("followPause", to: lease)
+                }
+            }
+        }
+
+        let probe = resourceProbe
+        resourceMonitorTask = Task { @MainActor [weak self] in
+            var gate = LiveTranscriptionGate()
+            while !Task.isCancelled {
+                guard let self,
+                      self.transcriptionMode == .transcribeWhileRecording,
+                      !self.closing, !self.paused, self.task == nil, self.pending.isEmpty,
+                      !self.trashing.contains(path), !self.stoppingFolders.contains(path),
+                      self.activeRecordingFolder?.path == path else {
+                    break
+                }
+                let childPID = self.warmCoordinator.activeLease?.worker.processIdentifier
+                let sample = await Task.detached(priority: .utility) {
+                    probe.sample(childPID: childPID)
+                }.value
+                guard !Task.isCancelled, self.monitoredFolderPath == path else { break }
+
+                let decision = gate.evaluate(sample)
+                switch decision {
+                case .allow:
+                    self.livePausedByResources = false
+                    if let lease = self.warmCoordinator.activeLease,
+                       lease.followingFolder.path == path,
+                       lease.worker.isAlive {
+                        if self.followerPausedByGuard {
+                            self.followerPausedByGuard = false
+                            self.sendFollowerControl("followResume", to: lease)
+                        }
+                    } else if !self.warmCoordinator.hasActiveOrStartingWorker {
+                        self.followerPausedByGuard = false
+                        self.ensureFollowing(folder: folder)
+                    }
+                case .pause:
+                    self.livePausedByResources = true
+                    if let lease = self.warmCoordinator.activeLease,
+                       lease.followingFolder.path == path,
+                       lease.worker.isAlive,
+                       !self.followerPausedByGuard {
+                        self.followerPausedByGuard = true
+                        self.sendFollowerControl("followPause", to: lease)
+                    }
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+            if let self, self.monitoredFolderPath == path {
+                self.monitoredFolderPath = nil
+                self.resourceMonitorTask = nil
+            }
+        }
     }
     private func ensureFollowing(folder: URL) {
         let path = folder.path
@@ -104,8 +223,12 @@ private final class OffMainModelBox: @unchecked Sendable {
                 let arguments: [String] = model.map { ["--model", $0.lease.directory.path] } ?? []
                 struct FollowRequest: Encodable { let id: String; let action: String; let meeting: String }
                 let requestData = try JSONEncoder().encode(FollowRequest(id: UUID().uuidString, action: "follow", meeting: path))
+                let canonicalPath = LiveTranscriptFeed.canonicalPath(folder)
+                let onEvent: @Sendable (Data) -> Void = { line in
+                    LiveTranscriptFeed.shared.ingest(eventData: line, for: canonicalPath)
+                }
                 let worker = try await Task.detached(priority: .utility) {
-                    try WarmSpeechWorker(executable: executable, arguments: arguments, environment: WhistleEnvironment.worker())
+                    try WarmSpeechWorker(executable: executable, arguments: arguments, environment: WhistleEnvironment.worker(), onEvent: onEvent)
                 }.value
                 if Task.isCancelled || !canContinue() {
                     await worker.terminateImmediatelyAsync(releasing: takeModel())
@@ -126,7 +249,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                     guard !Task.isCancelled, canContinue() else { return nil }
                     let whistleExe = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/cassini-whistle-worker")
                     let whistleWorker = try await Task.detached(priority: .utility) {
-                        try WarmSpeechWorker(executable: whistleExe, arguments: [], environment: WhistleEnvironment.worker())
+                        try WarmSpeechWorker(executable: whistleExe, arguments: [], environment: WhistleEnvironment.worker(), onEvent: onEvent)
                     }.value
                     if Task.isCancelled || !canContinue() {
                         await whistleWorker.terminateImmediatelyAsync()
@@ -172,6 +295,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         if following?.path == path || warmCoordinator.activeLease?.followingFolder.path == path {
             preemptFollower()
         }
+        LiveTranscriptFeed.shared.clear(folder: folder)
         let metadata = preparing?.folder.path == path ? preparing?.work : nil
         #if DEBUG
         let willWrite = fixtureOnStopMetadataWillWrite
@@ -213,6 +337,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         if following?.path == path || warmCoordinator.activeLease?.followingFolder.path == path {
             preemptFollower()
         }
+        LiveTranscriptFeed.shared.clear(folder: folder)
         await waitForWorkerTeardown()
         let metadata = preparing?.folder.path == path ? preparing?.work : nil
         let stopping = stoppingTasks[path]
@@ -229,6 +354,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         trashing.remove(folder.path); known.remove(folder.path); schedulingFailures.remove(folder.path)
         automaticPending.remove(folder.path); explicitRetries.remove(folder.path)
         userStoppedRevisions.removeValue(forKey:folder.path)
+        LiveTranscriptFeed.shared.clear(folder: folder)
     }
     var isBusy: Bool { task != nil || preparation != nil || !pending.isEmpty || !stoppingFolders.isEmpty || !stoppingTasks.isEmpty }
     func beginShutdown() {
@@ -317,12 +443,18 @@ private final class OffMainModelBox: @unchecked Sendable {
         }
         if mode == .transcribeWhileRecording {
             if task == nil, pending.isEmpty, let recording = recordingMeeting {
-                ensureFollowing(folder: recording.folder)
-            } else if recordingMeeting == nil, task == nil, pending.isEmpty, warmCoordinator.activeLease != nil {
+                ensureResourceMonitor(for: recording.folder)
+            } else {
+                stopResourceMonitor()
+                if recordingMeeting == nil, task == nil, pending.isEmpty, warmCoordinator.activeLease != nil {
+                    preemptFollower()
+                }
+            }
+        } else {
+            stopResourceMonitor()
+            if warmCoordinator.hasActiveOrStartingWorker {
                 preemptFollower()
             }
-        } else if warmCoordinator.hasActiveOrStartingWorker {
-            preemptFollower()
         }
     }
     func enqueue(_ meeting: LibraryMeeting, retry: Bool = false, automatic: Bool = false) {
@@ -446,8 +578,14 @@ private final class OffMainModelBox: @unchecked Sendable {
                         fixtureOverridesWorker = true
                     }
                     #endif
-                    // Warm handoff: if our single warm worker is already following this exact meeting
-                    // with the desired engine, dispatch `transcribeMeeting` onto that same worker.
+                    // Warm handoff: stop resource monitor and drain any in-flight pause/resume
+                    // command before claiming the warm worker for `transcribeMeeting`.
+                    stopResourceMonitor()
+                    await followerControlTask?.value
+                    followerControlTask = nil
+                    followerPausedByGuard = false
+                    livePausedByResources = false
+                    try Task.checkCancellation()
                     let handedOffWarm: WarmWorkerLease?
                     if !fixtureOverridesWorker,
                        let lease = warmCoordinator.claimForHandoff(folder: meeting.folder, desiredEngine: desiredEngine) {
@@ -600,10 +738,13 @@ private final class OffMainModelBox: @unchecked Sendable {
             }
             let finishedModel = activeModel ?? ""
             active = nil; activeModel = nil; task = nil
+            if !retryDeferred {
+                LiveTranscriptFeed.shared.clear(folder: meeting.folder)
+            }
             if retryDeferred || alreadySettled { known.remove(meeting.folder.path) }
             startNext()
             if task == nil, pending.isEmpty, transcriptionMode == .transcribeWhileRecording, let recording = activeRecordingFolder {
-                ensureFollowing(folder: recording)
+                ensureResourceMonitor(for: recording)
             }
             if retryDeferred, !closing, !trashing.contains(meeting.folder.path), !stoppingFolders.contains(meeting.folder.path) {
                 let folder = meeting.folder

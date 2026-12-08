@@ -90,10 +90,12 @@ public final class SessionFollower {
     public let modelIdentity: String
     private let makeDetector: () throws -> any SpeechProbabilityProvider
     private let recognize: ([Float]) throws -> WhistleTranscript
+    private let onSegment: (@Sendable (LiveTranscriptSegment) -> Void)?
     private let maxBlockFrames: Int
 
     private let condition = NSCondition()
     private var cancelled = false
+    private var paused = false
 
     private var tracks: [String: TrackState] = [:]
     private var cache: SegmentRecognitionCache.Store
@@ -104,7 +106,8 @@ public final class SessionFollower {
         modelIdentity: String,
         maxBlockFrames: Int = 8192,
         makeDetector: @escaping () throws -> any SpeechProbabilityProvider,
-        recognize: @escaping ([Float]) throws -> WhistleTranscript
+        recognize: @escaping ([Float]) throws -> WhistleTranscript,
+        onSegment: (@Sendable (LiveTranscriptSegment) -> Void)? = nil
     ) throws {
         var info = stat()
         guard lstat(inputDirectory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
@@ -117,6 +120,7 @@ public final class SessionFollower {
         self.maxBlockFrames = max(512, maxBlockFrames)
         self.makeDetector = makeDetector
         self.recognize = recognize
+        self.onSegment = onSegment
         self.cache = SegmentRecognitionCache.Store.load(directory: self.directory, modelIdentity: modelIdentity)
     }
 
@@ -126,6 +130,26 @@ public final class SessionFollower {
         return cancelled
     }
 
+    public var isPaused: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return paused
+    }
+
+    public func pause() {
+        condition.lock()
+        paused = true
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    public func resume() {
+        condition.lock()
+        paused = false
+        condition.broadcast()
+        condition.unlock()
+    }
+
     public func cancel() {
         condition.lock()
         cancelled = true
@@ -133,10 +157,18 @@ public final class SessionFollower {
         condition.unlock()
     }
 
-    /// Runs the follower loop until `cancel()` is called. Wakes immediately on cancellation.
+    /// Runs the follower loop until `cancel()` is called. Wakes immediately on cancellation or resume.
     public func runLoop(pollIntervalMs: Int = 100) {
         let interval = max(10, pollIntervalMs)
         while !isCancelled {
+            condition.lock()
+            while paused && !cancelled {
+                condition.wait()
+            }
+            let shouldExit = cancelled
+            condition.unlock()
+            if shouldExit { break }
+
             let didWork: Bool
             do {
                 didWork = try step()
@@ -148,7 +180,7 @@ public final class SessionFollower {
             }
             if !didWork {
                 condition.lock()
-                if !cancelled {
+                if !cancelled && !paused {
                     _ = condition.wait(until: Date().addingTimeInterval(Double(interval) / 1000.0))
                 }
                 condition.unlock()
@@ -157,10 +189,10 @@ public final class SessionFollower {
     }
 
     /// Performs one fair-scheduled block step across active tracks.
-    /// Returns `true` if a block was processed, `false` if all tracks are at their safe halo frontier.
+    /// Returns `true` if a block was processed, `false` if paused or all tracks are at their safe halo frontier.
     @discardableResult
     public func step() throws -> Bool {
-        if isCancelled { return false }
+        if isCancelled || isPaused { return false }
         refreshManifest()
         if isCancelled { return false }
 
@@ -212,10 +244,13 @@ public final class SessionFollower {
             stats.segmentsClosed += newlyClosed.count
 
             for segment in newlyClosed {
-                if isCancelled { break }
+                if isCancelled || isPaused { break }
                 let samples = try state.readSegmentSamples(segment)
-                if cache.lookup(samples: samples) != nil {
+                let startMs = Int64(((state.startOffsetMs ?? 0.0) + Double(segment.startSample) * 1000.0 / 16000.0).rounded())
+                let endMs = max(startMs, Int64(((state.startOffsetMs ?? 0.0) + Double(segment.endSample) * 1000.0 / 16000.0).rounded()))
+                if let cached = cache.lookup(samples: samples) {
                     stats.cacheHits += 1
+                    emitLiveSegment(key: cached.key, trackId: state.id, startMs: startMs, endMs: endMs, text: cached.entry.text)
                     continue
                 }
                 let transcript = try recognize(samples)
@@ -225,6 +260,7 @@ public final class SessionFollower {
                     cache.insert(key: key, entry: entry)
                     // Atomic write without `.transcription.lock`; failure is non-fatal for capture.
                     try? cache.saveAtomically(to: directory)
+                    emitLiveSegment(key: key, trackId: state.id, startMs: startMs, endMs: endMs, text: entry.text)
                 }
             }
         }
@@ -258,6 +294,19 @@ public final class SessionFollower {
         }
         tracks.removeAll()
         return result
+    }
+
+    private func emitLiveSegment(key: String, trackId: String, startMs: Int64, endMs: Int64, text: String) {
+        guard let onSegment else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onSegment(LiveTranscriptSegment(
+            key: key,
+            trackId: trackId,
+            startMs: max(0, startMs),
+            endMs: max(0, endMs),
+            text: trimmed
+        ))
     }
 
     private func refreshManifest() {
@@ -372,7 +421,8 @@ public final class SessionFollowerController: @unchecked Sendable {
         directory: URL,
         modelIdentity: String,
         makeDetector: @escaping @Sendable () throws -> any SpeechProbabilityProvider,
-        recognize: @escaping @Sendable ([Float]) throws -> WhistleTranscript
+        recognize: @escaping @Sendable ([Float]) throws -> WhistleTranscript,
+        onSegment: (@Sendable (LiveTranscriptSegment) -> Void)? = nil
     ) throws {
         stop(savePrefixes: false)
         savedPrefixes = nil
@@ -380,7 +430,8 @@ public final class SessionFollowerController: @unchecked Sendable {
             directory: directory,
             modelIdentity: modelIdentity,
             makeDetector: makeDetector,
-            recognize: recognize
+            recognize: recognize,
+            onSegment: onSegment
         )
         let box = RunnerBox(follower)
         let thread = Thread {
@@ -391,6 +442,14 @@ public final class SessionFollowerController: @unchecked Sendable {
         thread.name = "cassini.session-follower"
         active = (follower.directory.path, box)
         thread.start()
+    }
+
+    public func pause() {
+        active?.box.follower.pause()
+    }
+
+    public func resume() {
+        active?.box.follower.resume()
     }
 
     public func stop(savePrefixes: Bool) {

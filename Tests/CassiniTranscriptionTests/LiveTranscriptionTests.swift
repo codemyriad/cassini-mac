@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Foundation
+import Testing
+@testable import CassiniTranscription
+import CassiniLibrary
+import CassiniRecording
+import CassiniWhistle
+
+struct LiveTranscriptionTests {
+    private static let gib: UInt64 = 1024 * 1024 * 1024
+    private static let mib: UInt64 = 1024 * 1024
+
+    // MARK: - LiveTranscriptionGate
+
+    @Test func gateDefersOnSmallHostAndInitialBaselineSample() {
+        var gate = LiveTranscriptionGate()
+
+        // 2-core host never allows live transcription.
+        #expect(gate.evaluate(.init(thermal: .nominal, processorCount: 2, freeCPUs: 2.0, availableMemoryBytes: 8 * Self.gib)) == .pause)
+        // Baseline sample (freeCPUs == nil) defers until a real CPU delta is observed.
+        #expect(gate.evaluate(.init(thermal: .nominal, processorCount: 8, freeCPUs: nil, availableMemoryBytes: 8 * Self.gib)) == .pause)
+        // Low memory (< 1.5 GiB) defers start.
+        #expect(gate.evaluate(.init(thermal: .nominal, processorCount: 8, freeCPUs: 6.0, availableMemoryBytes: 1200 * Self.mib)) == .pause)
+        // Thermal serious defers start.
+        #expect(gate.evaluate(.init(thermal: .serious, processorCount: 8, freeCPUs: 6.0, availableMemoryBytes: 8 * Self.gib)) == .pause)
+        // Roomy sample allows initial start.
+        #expect(gate.evaluate(.init(thermal: .fair, processorCount: 8, freeCPUs: 3.5, availableMemoryBytes: 2 * Self.gib)) == .allow)
+    }
+
+    @Test func gateAppliesCPUBusyAndResumeHysteresis() {
+        var gate = LiveTranscriptionGate()
+        let roomy = SystemResourceSample(thermal: .nominal, processorCount: 8, freeCPUs: 4.5, availableMemoryBytes: 4 * Self.gib)
+        let busy = SystemResourceSample(thermal: .nominal, processorCount: 8, freeCPUs: 1.2, availableMemoryBytes: 4 * Self.gib)
+
+        #expect(gate.evaluate(roomy) == .allow)
+
+        // Single busy sample does not pause (hysteresis = 2).
+        #expect(gate.evaluate(busy) == .allow)
+        // Recovering resets busy streak.
+        #expect(gate.evaluate(roomy) == .allow)
+        // Two consecutive busy samples pause.
+        #expect(gate.evaluate(busy) == .allow)
+        #expect(gate.evaluate(busy) == .pause)
+
+        // Single roomy sample does not resume (roomySamplesToResume = 2).
+        #expect(gate.evaluate(roomy) == .pause)
+        // Second consecutive roomy sample resumes.
+        #expect(gate.evaluate(roomy) == .allow)
+    }
+
+    @Test func gatePausesImmediatelyOnThermalOrLowMemory() {
+        var gate = LiveTranscriptionGate()
+        let roomy = SystemResourceSample(thermal: .nominal, processorCount: 8, freeCPUs: 5.0, availableMemoryBytes: 4 * Self.gib)
+        #expect(gate.evaluate(roomy) == .allow)
+
+        // Thermal serious pauses immediately on a single sample.
+        #expect(gate.evaluate(.init(thermal: .serious, processorCount: 8, freeCPUs: 5.0, availableMemoryBytes: 4 * Self.gib)) == .pause)
+        // Resume requires two roomy samples.
+        #expect(gate.evaluate(roomy) == .pause)
+        #expect(gate.evaluate(roomy) == .allow)
+
+        // Memory below 768 MiB pauses immediately on a single sample.
+        #expect(gate.evaluate(.init(thermal: .nominal, processorCount: 8, freeCPUs: 5.0, availableMemoryBytes: 512 * Self.mib)) == .pause)
+        // Still paused between 768 MiB and 1.5 GiB.
+        #expect(gate.evaluate(.init(thermal: .nominal, processorCount: 8, freeCPUs: 5.0, availableMemoryBytes: 1024 * Self.mib)) == .pause)
+        #expect(gate.evaluate(.init(thermal: .nominal, processorCount: 8, freeCPUs: 5.0, availableMemoryBytes: 1024 * Self.mib)) == .pause)
+        // Resumes after two samples >= 1.5 GiB.
+        #expect(gate.evaluate(roomy) == .pause)
+        #expect(gate.evaluate(roomy) == .allow)
+    }
+
+    @Test func freeCPUsExcludesRecognitionChildUsage() {
+        // 8-core host at 75% busy (6.0 CPUs busy), child using 4.5 CPUs -> other busy = 1.5 -> 6.5 free.
+        let free = LiveTranscriptionGate.computeFreeCPUs(processorCount: 8, hostBusyFraction: 0.75, childCPUs: 4.5)
+        #expect(abs(free - 6.5) < 0.001)
+
+        // Child accounting can never push freeCPUs above processorCount.
+        let capped = LiveTranscriptionGate.computeFreeCPUs(processorCount: 8, hostBusyFraction: 0.25, childCPUs: 4.0)
+        #expect(abs(capped - 8.0) < 0.001)
+
+        // Saturated by other processes (child = 0) -> 0 free CPUs.
+        let saturated = LiveTranscriptionGate.computeFreeCPUs(processorCount: 4, hostBusyFraction: 1.0, childCPUs: 0.0)
+        #expect(abs(saturated - 0.0) < 0.001)
+    }
+
+    @Test func systemResourceProbeProducesValidSamples() {
+        let probe = LiveSystemResourceProbe()
+        let first = probe.sample(childPID: nil)
+        #expect(first.processorCount >= 1)
+        #expect(first.freeCPUs == nil)
+
+        // Second probe yields either nil (if ticks did not advance within the microsecond)
+        // or a finite value bounded within [0, processorCount].
+        let second = probe.sample(childPID: getpid())
+        #expect(second.processorCount >= 1)
+        if let free = second.freeCPUs {
+            #expect(free >= 0.0 && free <= Double(second.processorCount))
+        }
+    }
+
+    // MARK: - LiveTranscriptStore
+
+    @Test func storeOrdersBySessionTimeDeduplicatesAndCapsRecordings() {
+        let store = LiveTranscriptStore(maxRecordings: 4)
+        let rec = "/tmp/rec-a"
+
+        // Out-of-order arrivals across two tracks.
+        #expect(store.append(.init(key: "k2", trackId: "remote", startMs: 12_000, endMs: 15_000, text: "Second line"), for: rec))
+        #expect(store.append(.init(key: "k1", trackId: "mic", startMs: 3_000, endMs: 7_000, text: "  First line  "), for: rec))
+        #expect(store.append(.init(key: "k3", trackId: "mic", startMs: 8_000, endMs: 11_000, text: "Middle line"), for: rec))
+
+        // Duplicate (trackId, key) is ignored.
+        #expect(!store.append(.init(key: "k1", trackId: "mic", startMs: 3_000, endMs: 7_000, text: "First line"), for: rec))
+        // Blank text is ignored.
+        #expect(!store.append(.init(key: "k4", trackId: "mic", startMs: 16_000, endMs: 18_000, text: "   \n "), for: rec))
+
+        let snap = store.snapshot(for: rec)
+        #expect(snap.map(\.text) == ["First line", "Middle line", "Second line"])
+        #expect(snap.map(\.startMs) == [3_000, 8_000, 12_000])
+
+        // Adding 4 more recordings evicts the oldest-touched one (`rec-a`).
+        for idx in 1...4 {
+            store.append(.init(key: "s", trackId: "mic", startMs: 1000, endMs: 2000, text: "Rec \(idx)"), for: "/tmp/rec-\(idx)")
+        }
+        #expect(store.recordingCount == 4)
+        #expect(store.snapshot(for: rec).isEmpty)
+        #expect(store.snapshot(for: "/tmp/rec-4").count == 1)
+
+        // Clear removes only the requested recording.
+        store.clear(folderPath: "/tmp/rec-4")
+        #expect(store.snapshot(for: "/tmp/rec-4").isEmpty)
+        #expect(store.snapshot(for: "/tmp/rec-3").count == 1)
+    }
+
+    @Test func storeBoundedSnapshotReturnsNewest300OnTenThousandSegments() {
+        let store = LiveTranscriptStore()
+        let rec = "/tmp/long-meeting"
+        let total = 10_000
+        for i in 0..<total {
+            let startMs = Int64(i * 4_000)
+            store.append(
+                .init(key: "k\(i)", trackId: i % 2 == 0 ? "mic" : "remote", startMs: startMs, endMs: startMs + 3_000, text: "Line \(i)"),
+                for: rec
+            )
+        }
+        #expect(store.count(for: rec) == total)
+        let snap = store.snapshot(for: rec, limit: 300)
+        #expect(snap.count == 300)
+        #expect(snap.first?.text == "Line 9700")
+        #expect(snap.last?.text == "Line 9999")
+    }
+
+    // MARK: - SessionFollower pause/resume, live segment emission, and Stop-to-final reuse/fallback
+
+    private final class SimpleDetector: SpeechProbabilityProvider {
+        private var hpf = SileroInputHighPass()
+        func reset() { hpf = SileroInputHighPass() }
+        func probability(_ frame: [Float]) throws -> Float {
+            let filtered = hpf.process(frame)
+            var sumSq: Float = 0
+            for s in filtered { sumSq += s * s }
+            let rms = (sumSq / Float(filtered.count)).squareRoot()
+            return rms >= 0.05 ? 0.92 : 0.02
+        }
+    }
+
+    private static func pcm16Chunk(sampleRate: Int, seconds: Double, frequencyHz: Double?) -> Data {
+        let frames = Int((seconds * Double(sampleRate)).rounded())
+        var data = Data(count: frames * 2)
+        data.withUnsafeMutableBytes { raw in
+            let samples = raw.bindMemory(to: Int16.self)
+            for f in 0..<frames {
+                if let freq = frequencyHz {
+                    let s = sin(2.0 * .pi * freq * Double(f) / Double(sampleRate)) * 0.35
+                    samples[f] = Int16(max(-32767, min(32767, Int((s * 32767.0).rounded()))))
+                } else {
+                    samples[f] = 0
+                }
+            }
+        }
+        return data
+    }
+
+    private static func pureRecognize(tag: String) -> @Sendable ([Float]) -> WhistleTranscript {
+        return { samples in
+            let hash = SegmentRecognitionCache.pcmF32Sha256(samples) ?? "invalid"
+            let token = "\(tag)_\(hash.prefix(8))"
+            let dur = Double(samples.count) / 16000.0
+            return WhistleTranscript(
+                text: "\(token) hello",
+                language: "en",
+                words: [
+                    .init(word: token, start: 0.05, end: min(0.3, dur * 0.4), probability: 0.99),
+                    .init(word: "hello", start: min(0.35, dur * 0.5), end: min(dur, max(0.4, dur * 0.85)), probability: 0.99)
+                ]
+            )
+        }
+    }
+
+    private final class SegmentCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [LiveTranscriptSegment] = []
+        func append(_ segment: LiveTranscriptSegment) {
+            lock.lock()
+            items.append(segment)
+            lock.unlock()
+        }
+        var snapshot: [LiveTranscriptSegment] {
+            lock.lock()
+            defer { lock.unlock() }
+            return items
+        }
+    }
+
+    @Test func followerPauseStopsWorkUntilResumeAndStopReusesSegmentsWithFallbackOnModelChange() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("CassiniLiveTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let liveParent = root.appendingPathComponent("live", isDirectory: true)
+        let batchParent = root.appendingPathComponent("batch", isDirectory: true)
+        try FileManager.default.createDirectory(at: liveParent, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: batchParent, withIntermediateDirectories: true)
+
+        let sessionLive = try RecordingSession(parent: liveParent, title: "Live test", source: "macos")
+        let sessionBatch = try RecordingSession(parent: batchParent, title: "Live test", source: "macos")
+        try sessionLive.addTrack(id: "mic", label: "Me", kind: "microphone", sampleRate: 16000, channels: 1)
+        try sessionBatch.addTrack(id: "mic", label: "Me", kind: "microphone", sampleRate: 16000, channels: 1)
+
+        let dirLive = sessionLive.directory
+        let dirBatch = sessionBatch.directory
+
+        let seg1Audio = Self.pcm16Chunk(sampleRate: 16000, seconds: 0.4, frequencyHz: nil)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: 440)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: nil)
+        let seg2Audio = Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: 660)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: nil)
+
+        try sessionLive.appendNative(id: "mic", pcm: seg1Audio, offsetMs: 500)
+        try sessionBatch.appendNative(id: "mic", pcm: seg1Audio, offsetMs: 500)
+
+        let collector = SegmentCollector()
+        let recognizeWhistle = Self.pureRecognize(tag: "whistle")
+
+        let follower = try SessionFollower(
+            directory: dirLive,
+            modelIdentity: WhistleAssets.modelIdentity,
+            makeDetector: { SimpleDetector() },
+            recognize: recognizeWhistle,
+            onSegment: { seg in collector.append(seg) }
+        )
+
+        // Drain segment 1 while running.
+        while try follower.step() {}
+        let collected = collector.snapshot
+        #expect(follower.stats.segmentsRecognized == 1)
+        #expect(collected.count == 1)
+        #expect(collected[0].trackId == "mic")
+        #expect(collected[0].startMs >= 0 && collected[0].endMs > collected[0].startMs)
+        #expect(collected[0].text.contains("whistle_"))
+
+        // Pause follower: appending segment 2 must NOT be decoded or recognized while paused.
+        follower.pause()
+        #expect(follower.isPaused)
+        try sessionLive.appendNative(id: "mic", pcm: seg2Audio, offsetMs: 2900)
+        try sessionBatch.appendNative(id: "mic", pcm: seg2Audio, offsetMs: 2900)
+        #expect(try follower.step() == false)
+        #expect(follower.stats.segmentsRecognized == 1)
+
+        // Stop while paused -> hand off partial prefix (seg 1 cached, seg 2 unfollowed).
+        try sessionLive.finish()
+        try sessionBatch.finish()
+        try MeetingMetadataWriter(directory: dirLive, id: sessionLive.manifest.id).createIfNeeded()
+        try MeetingMetadataWriter(directory: dirBatch, id: sessionBatch.manifest.id).createIfNeeded()
+        follower.cancel()
+        let prefixes = follower.takeVerifiedPrefixes()
+        #expect(!prefixes.isEmpty)
+
+        // Copy batch directory (preserving its `Recording-<uuid>` folder name) before transcribing it
+        // so we have a clean unsettled directory for cache-hit and model-change fallback checks.
+        let restartParent = root.appendingPathComponent("restart", isDirectory: true)
+        try FileManager.default.createDirectory(at: restartParent, withIntermediateDirectories: true)
+        let dirRestart = restartParent.appendingPathComponent(dirBatch.lastPathComponent, isDirectory: true)
+        try FileManager.default.copyItem(at: dirBatch, to: dirRestart)
+
+        // Finalize live (with warm prefixes + cache) and batch (cold) with Whistle -> exact match!
+        try MeetingTranscriber.run(
+            directory: dirLive,
+            detector: SimpleDetector(),
+            model: "whistle",
+            modelIdentity: WhistleAssets.modelIdentity,
+            initialETA: 0.15,
+            initialLanguage: "en",
+            me: "Me",
+            others: "Others",
+            precomputedPrefixes: prefixes,
+            recognize: recognizeWhistle
+        )
+        try MeetingTranscriber.run(
+            directory: dirBatch,
+            detector: SimpleDetector(),
+            model: "whistle",
+            modelIdentity: WhistleAssets.modelIdentity,
+            initialETA: 0.15,
+            initialLanguage: "en",
+            me: "Me",
+            others: "Others",
+            recognize: recognizeWhistle
+        )
+
+        let liveTranscript = try Data(contentsOf: dirLive.appendingPathComponent("transcript.json"))
+        let batchTranscript = try Data(contentsOf: dirBatch.appendingPathComponent("transcript.json"))
+        #expect(liveTranscript == batchTranscript)
+
+        // Restarted follower on a directory that already has `.recognition-cache.json` emits cached segments too.
+        let primer = try SessionFollower(
+            directory: dirRestart,
+            modelIdentity: WhistleAssets.modelIdentity,
+            makeDetector: { SimpleDetector() },
+            recognize: recognizeWhistle
+        )
+        while try primer.step() {}
+        primer.cancel()
+
+        let cachedCollector = SegmentCollector()
+        let restarted = try SessionFollower(
+            directory: dirRestart,
+            modelIdentity: WhistleAssets.modelIdentity,
+            makeDetector: { SimpleDetector() },
+            recognize: recognizeWhistle,
+            onSegment: { seg in cachedCollector.append(seg) }
+        )
+        while try restarted.step() {}
+        #expect(restarted.stats.cacheHits >= 1)
+        #expect(!cachedCollector.snapshot.isEmpty)
+
+        // Fallback on model change: run MeetingTranscriber with a different model identity (Parakeet)
+        // on a folder whose cache was written by Whistle -> cleanly re-recognizes with Parakeet.
+        let parakeetID = "parakeet-ultra-0.6b-int8-v2@test"
+        try MeetingTranscriber.run(
+            directory: dirRestart,
+            detector: SimpleDetector(),
+            model: parakeetID,
+            modelIdentity: parakeetID,
+            initialETA: 0.3,
+            initialLanguage: "en",
+            me: "Me",
+            others: "Others",
+            recognize: Self.pureRecognize(tag: "parakeet")
+        )
+        let fallbackText = try String(contentsOf: dirRestart.appendingPathComponent("transcript.json"), encoding: .utf8)
+        #expect(fallbackText.contains("parakeet_"))
+        #expect(!fallbackText.contains("whistle_"))
+    }
+}

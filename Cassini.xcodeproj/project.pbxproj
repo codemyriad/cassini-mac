@@ -23,6 +23,7 @@
 		1C57C608B655DF2546FF4CEF /* SavedVoicesFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDD767A4EE78D305D477D1A1 /* SavedVoicesFixture.swift */; };
 		1D01F0FC29FED44F688C1508 /* CassiniWhistle in Frameworks */ = {isa = PBXBuildFile; productRef = 6DC84AF01711048FD74E3E5D /* CassiniWhistle */; };
 		1DD201913F05E4F9B99EB3FE /* SavedVoicesController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4888227EC3BD2F85C8FFEBD /* SavedVoicesController.swift */; };
+		1E7E5FE05B163A40B3E99944 /* LiveTranscriptSectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A97BF4794D15745D698B8252 /* LiveTranscriptSectionView.swift */; };
 		1EEAD6E0D3422512F62D7200 /* TrashSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18471E0D1FE5E9C8D968ECB5 /* TrashSelfTest.swift */; };
 		1EF5EE8DD217C7B2C937D7A2 /* DocumentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0E7443641B578BD53031A57 /* DocumentView.swift */; };
 		1F5029B7E3EA531CA10D2756 /* CassiniTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 939FFE6582BA0ADDF5FEFBFE /* CassiniTheme.swift */; };
@@ -183,6 +184,7 @@
 		ECF1884477A253784A867E2C /* MeetingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F5113D3C4C431936150BE52 /* MeetingView.swift */; };
 		ED4C813AEF17E27AD01C0D57 /* Service.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1306467A5EEEC9D698F5B4E9 /* Service.swift */; };
 		ED5162CC4576829212ED5CDA /* LiveFolderSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 398B916BA60017DC5A45A118 /* LiveFolderSelfTest.swift */; };
+		EE975A484BE81C6423AD39B9 /* LiveTranscriptFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = B524F6D387869089EDF9A8DB /* LiveTranscriptFeed.swift */; };
 		EFE62DD40AF7F90F7E55A0EF /* MeetingFindBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00B7DC9DDF9C68ED4B73C48 /* MeetingFindBar.swift */; };
 		F07B5EDE369FCD6AD1FC318F /* CassiniBrowserControl in Frameworks */ = {isa = PBXBuildFile; productRef = 15BEED4B6B9896781C2C0BDA /* CassiniBrowserControl */; };
 		F0E35B2C5243D78A5D769FA4 /* BulkZipExportCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E73F80C83974956E45C29A80 /* BulkZipExportCoordinator.swift */; };
@@ -300,6 +302,7 @@
 		19C4A85BA1F7C8A0364F585D /* RecordingPageModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingPageModel.swift; sourceTree = "<group>"; };
 		1A56C457ACB5BB4D26B04B4B /* LibraryRowViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryRowViews.swift; sourceTree = "<group>"; };
 		1A85AD4C9B8EEFC8765DCF5B /* MeetingRenameCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingRenameCoordinator.swift; sourceTree = "<group>"; };
+		1CFFB311E2FEF185C8FAD703 /* cassini-mac-d-1335 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "cassini-mac-d-1335"; path = .; sourceTree = SOURCE_ROOT; };
 		1D368DF652664BF931A5F050 /* SettingsFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsFixture.swift; sourceTree = "<group>"; };
 		1EE4F0FC3ED652A457981BA2 /* SessionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionModel.swift; sourceTree = "<group>"; };
 		202F303D76A9CA142F725248 /* PreviewViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewViewController.swift; sourceTree = "<group>"; };
@@ -327,7 +330,6 @@
 		4BF0CD5C5A22C560720F0995 /* VoicePreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicePreferences.swift; sourceTree = "<group>"; };
 		4C59CB62176BA2240C76DA86 /* TestRecordingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestRecordingController.swift; sourceTree = "<group>"; };
 		4CD8CFA53B579FA8BAEF8DC9 /* CaptureActivityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureActivityStore.swift; sourceTree = "<group>"; };
-		4D2A7BFFABC4AE07BC456F5C /* cassini-mac-d-1195 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "cassini-mac-d-1195"; path = .; sourceTree = SOURCE_ROOT; };
 		4D7D2C9AE0C0C1CC85D270BB /* LibrarySearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySearchView.swift; sourceTree = "<group>"; };
 		4DB57DCC00B8E510CE106682 /* LibraryChromeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryChromeViews.swift; sourceTree = "<group>"; };
 		502CF30C95EA3E2D8D9C4281 /* CaptureSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSelfTest.swift; sourceTree = "<group>"; };
@@ -389,6 +391,7 @@
 		A2BD17D5179958CB9DAD7A4C /* LibraryDropZone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryDropZone.swift; sourceTree = "<group>"; };
 		A6C12D84FB78BFC6CC8C985F /* UXText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UXText.swift; sourceTree = "<group>"; };
 		A8D7D17B00184F229FCCC30B /* SavedVoicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedVoicesView.swift; sourceTree = "<group>"; };
+		A97BF4794D15745D698B8252 /* LiveTranscriptSectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTranscriptSectionView.swift; sourceTree = "<group>"; };
 		AE1EF30C6B5383E3FF70F120 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		AE3EF9C87501A9AA7ECF2828 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		AE55575B68548E992AE03E83 /* CassiniBrowserHost */ = {isa = PBXFileReference; includeInIndex = 0; path = CassiniBrowserHost; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -397,6 +400,7 @@
 		B1B05A2E901F296D79F6E22F /* CompanionSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionSetupView.swift; sourceTree = "<group>"; };
 		B35AF9D7D59A27E9AAF9EBA6 /* CaptureNotices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureNotices.swift; sourceTree = "<group>"; };
 		B3B03C13929645F7CB3E9829 /* LocalCompanionGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalCompanionGuide.swift; sourceTree = "<group>"; };
+		B524F6D387869089EDF9A8DB /* LiveTranscriptFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTranscriptFeed.swift; sourceTree = "<group>"; };
 		B55A10D9DBC9E3EA0C329FC4 /* IdleStatusMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdleStatusMenu.swift; sourceTree = "<group>"; };
 		B79AA192F091A681F72D72CE /* TranscriptBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptBuilder.swift; sourceTree = "<group>"; };
 		B8AA5716A52C3FF809A44878 /* MeetingPaneHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingPaneHeader.swift; sourceTree = "<group>"; };
@@ -726,6 +730,7 @@
 			children = (
 				D295CC7B2C3B5C3830DE45C0 /* AudioProcessTap.swift */,
 				B55A10D9DBC9E3EA0C329FC4 /* IdleStatusMenu.swift */,
+				A97BF4794D15745D698B8252 /* LiveTranscriptSectionView.swift */,
 				34EE191DCB541B08F4D08855 /* RecordFirstView.swift */,
 				DDFBB9B092BB7A03771AF92E /* RecordingComfortSelfTest.swift */,
 				24D2DFA78E17F21F6A7785E1 /* RecordingController.swift */,
@@ -839,6 +844,7 @@
 			isa = PBXGroup;
 			children = (
 				C450C53BD71DDF75DA2BEC27 /* ImportLifecycleSelfTest.swift */,
+				B524F6D387869089EDF9A8DB /* LiveTranscriptFeed.swift */,
 				D6BB999B2E42CC20BFAA36A6 /* TranscribingStatusView.swift */,
 				84F9E1CAC4B07C1D07ADD0CE /* TranscriptionQueue.swift */,
 			);
@@ -963,7 +969,7 @@
 		F04E817D85F11D039AFB3A19 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				4D2A7BFFABC4AE07BC456F5C /* cassini-mac-d-1195 */,
+				1CFFB311E2FEF185C8FAD703 /* cassini-mac-d-1335 */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -1523,6 +1529,8 @@
 				DA28439058DB6791E960157B /* ListeningBar.swift in Sources */,
 				43982607BC63030CE9219DD9 /* ListeningSelfTest.swift in Sources */,
 				ED5162CC4576829212ED5CDA /* LiveFolderSelfTest.swift in Sources */,
+				EE975A484BE81C6423AD39B9 /* LiveTranscriptFeed.swift in Sources */,
+				1E7E5FE05B163A40B3E99944 /* LiveTranscriptSectionView.swift in Sources */,
 				6D57DA2EFFCE7EDA4F10CB65 /* LocalCompanionGuide.swift in Sources */,
 				6783F576899FEBDAFA27D7EC /* MeetingCard.swift in Sources */,
 				DE00F0F9AA375C8A07856830 /* MeetingDateTimeCoordinator.swift in Sources */,

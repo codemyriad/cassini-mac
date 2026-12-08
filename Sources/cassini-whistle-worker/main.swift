@@ -21,8 +21,18 @@ struct Response: Encodable {
     var transcript: WhistleTranscript?
     var error: String?
 }
+final class StdoutEmitter: @unchecked Sendable {
+    private let lock = NSLock()
+    func writeLine<T: Encodable>(_ value: T) throws {
+        let payload = try JSONEncoder().encode(value) + Data([10])
+        lock.lock()
+        defer { lock.unlock() }
+        try WhistleIO.write(payload, to: STDOUT_FILENO)
+    }
+}
+let stdoutEmitter = StdoutEmitter()
 func emit(_ response: Response) throws {
-    try WhistleIO.write(JSONEncoder().encode(response) + Data([10]), to: STDOUT_FILENO)
+    try stdoutEmitter.writeLine(response)
 }
 final class EngineBox: @unchecked Sendable {
     let engine: WhistleEngine
@@ -104,6 +114,12 @@ do {
             } else if action == "stopFollow" {
                 follower.stop(savePrefixes: true)
                 response = Response(id: id)
+            } else if action == "followPause" {
+                follower.pause()
+                response = Response(id: id)
+            } else if action == "followResume" {
+                follower.resume()
+                response = Response(id: id)
             } else if action == "follow" {
                 guard let meeting = request.meeting, request.wav == nil else { throw TranscriptionFailure.invalidMeeting }
                 let vad = try vadAssets ?? VADAssets.verified(for: assets)
@@ -113,7 +129,10 @@ do {
                     directory: URL(fileURLWithPath: meeting),
                     modelIdentity: WhistleAssets.modelIdentity,
                     makeDetector: { try SpeechDetector(assets: vadBox.assets) },
-                    recognize: { try engineBox.engine.transcribe(samples: $0) }
+                    recognize: { try engineBox.engine.transcribe(samples: $0) },
+                    onSegment: { segment in
+                        try? stdoutEmitter.writeLine(LiveSegmentEvent(segment: segment))
+                    }
                 )
                 response = Response(id: id)
             } else if (action == nil || action == "transcribeMeeting"), let meeting = request.meeting, request.wav == nil {

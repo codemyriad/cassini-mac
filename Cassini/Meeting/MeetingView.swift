@@ -13,6 +13,7 @@ struct MeetingView: View {
     @State private var expandedBackgroundRuns: Set<String> = []
     @State private var momentsExpanded = true
     @State private var rename = MeetingRenameCoordinator.shared
+    @State private var liveTranscript = LiveTranscriptFeed.shared
     @State private var scrollPosition = ScrollPosition(y: 0)
     @State private var findBarHeight: CGFloat = 52
     @State private var currentScrollOffset: CGFloat = 0
@@ -247,6 +248,12 @@ struct MeetingView: View {
             }
             if !isTranscribing, showsCompanionSuggestion { companionCard }
             if !meeting.moments.isEmpty { markedMomentsCard }
+            if isTranscribing, model.displayEntries.isEmpty {
+                let liveSegments = liveTranscript.segments(for: meeting.folder)
+                if !liveSegments.isEmpty {
+                    LiveTranscriptSectionView(segments: liveSegments, durationMs: meeting.durationMs)
+                }
+            }
             ForEach(model.displayEntries) { entry in
                 switch entry {
                 case .turn(let turnID):
