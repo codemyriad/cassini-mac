@@ -493,6 +493,95 @@ import Observation
         let rates: [Float] = [1, 1.25, 1.5, 2, 0.75]
         audio.rate = rates[((rates.firstIndex(of: audio.rate) ?? 0) + 1) % rates.count]
     }
+    /// D116 (D-1289): cached 1-line previews for each marked moment, built off-thread.
+    struct MomentPreview: Equatable, Sendable {
+        let speaker: String?
+        let text: String
+    }
+    private(set) var momentPreviews: [String: MomentPreview] = [:]
+    var isFrozen: Bool { frozen }
+    var canMarkMoment: Bool {
+        !frozen && fileURL == nil && !meeting.metadataReadOnly && meeting.state.lifecycle == .saved &&
+        !LibraryMoveCoordinator.shared.busy && !LibraryStore.shared.offline && LibraryLocationModel.shared.available
+    }
+    func refreshMomentPreviews() async {
+        let moments = meeting.moments
+        guard !moments.isEmpty else {
+            momentPreviews = [:]
+            return
+        }
+        let turns = self.turns
+        let background = meeting.backgroundSpeakerIDs
+        let names = Dictionary(uniqueKeysWithValues: meeting.speakers.map {
+            ($0.id, $0.displayName(language: UXText.language, locale: UXText.locale))
+        })
+        let built = await Task.detached(priority: .userInitiated) {
+            let index = MeetingMoments.PreviewIndex(turns: turns, names: names, excluding: background)
+            var result: [String: MomentPreview] = [:]
+            result.reserveCapacity(moments.count)
+            for moment in moments {
+                if let preview = index.preview(for: moment) {
+                    result[moment.id] = MomentPreview(speaker: preview.speaker, text: preview.text)
+                }
+            }
+            return result
+        }.value
+        guard !Task.isCancelled else { return }
+        momentPreviews = built
+    }
+    func markCurrentMoment() {
+        markMoment(atMs: Int64(positionMs))
+    }
+    func markMoment(atMs: Int64) {
+        guard canMarkMoment else { return }
+        let clamped = max(0, atMs)
+        let folder = meeting.folder
+        let id = meeting.id
+        let durationMs = meeting.durationMs
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try MeetingMoments.mark(atMs: clamped, in: folder, id: id)
+                }.value
+                self.meeting.moments = result.moments
+                if result.added {
+                    LibraryStore.shared.refresh(affected: folder)
+                    let position = LibraryFormat.compactPosition(clamped, durationMs: durationMs, locale: UXText.locale)
+                    let message = UXText.text("moments.markedAt.a11y", ["position": position])
+                    if let view = NSApp.windows.first(where: { $0.accessibilityIdentifier() == "cassini-library-window" && $0.isVisible })?.contentView {
+                        NSAccessibility.post(element: view, notification: .announcementRequested, userInfo: [
+                            .announcement: message,
+                            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                        ])
+                    }
+                }
+            } catch {
+                NSApp.presentError(error)
+            }
+        }
+    }
+    func removeMoment(id momentID: String) {
+        guard canMarkMoment else { return }
+        let folder = meeting.folder
+        let id = meeting.id
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let remaining = try await Task.detached(priority: .userInitiated) {
+                    try MeetingMoments.remove(momentID: momentID, in: folder, id: id)
+                }.value
+                self.meeting.moments = remaining
+                LibraryStore.shared.refresh(affected: folder)
+            } catch {
+                NSApp.presentError(error)
+            }
+        }
+    }
+    func seekToMoment(_ moment: MeetingMoment) {
+        seek(Int(moment.atMs))
+        revealPositionMs = moment.atMs
+    }
     func reconcile(offline: Bool) { audio.reconcile(playbackMeeting,offline:offline) }
     /// A Library outage: playback stops and any preparation pauses, to resume on recovery.
     func suspend() { speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); displayRefreshTask?.cancel(); displayRefreshTask = nil; listen.pageChanged() }

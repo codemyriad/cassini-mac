@@ -11,6 +11,7 @@ struct MeetingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var handScrolling = false
     @State private var expandedBackgroundRuns: Set<String> = []
+    @State private var momentsExpanded = true
     @State private var rename = MeetingRenameCoordinator.shared
     @State private var scrollPosition = ScrollPosition(y: 0)
     @State private var findBarHeight: CGFloat = 52
@@ -80,6 +81,13 @@ struct MeetingView: View {
             .accessibilityHint(display.over == nil ? "" : UXText.text("meeting.turn.over.tooltip"))
             .accessibilityIdentifier("meeting-turn-" + String(turn.id))
             .accessibilityAction(named:Text(playFromHere)) { model.playFrom(Int(turn.startMs)) }
+            .contextMenu {
+                if model.canMarkMoment {
+                    Button(UXText.text("moments.markThisMoment")) {
+                        model.markMoment(atMs: turn.startMs)
+                    }
+                }
+            }
     }
     private func turnHeader(_ turn: MeetingPresentation.Turn, display: MeetingPresentation.TurnDisplay, playFromHere: String, background: Bool = false) -> some View {
         let speaker = model.speaker(for: turn.speaker)
@@ -141,7 +149,7 @@ struct MeetingView: View {
                                   selectedFindRange:(!background && model.find.selected?.paragraph == turn.id) ? model.find.selected?.range : nil,
                                   dark:colorScheme == .dark,muted:background,listen:model.listenFromReadingTurn,playFromHere:{
                                       if model.canUseTranscriptShortcuts { model.playFrom(Int(turn.startMs)) }
-                                  })
+                                  },markMoment: model.canMarkMoment ? { model.markMoment(atMs: turn.startMs) } : nil)
     }
     /// D112 (L-86): folded background run indented to the transcript text column (110 pt name + 20 pt gap).
     private func backgroundRunSection(id: String, turnIDs: [Int], distinctVoiceCount: Int) -> some View {
@@ -218,6 +226,7 @@ struct MeetingView: View {
                 NoSpeechTranscriptLine(action:meeting.canWriteDown ? { TranscriptionQueue.shared.writeDown(model) } : nil,meeting:meeting)
             }
             if !isTranscribing, showsCompanionSuggestion { companionCard }
+            if !meeting.moments.isEmpty { markedMomentsCard }
             ForEach(model.displayEntries) { entry in
                 switch entry {
                 case .turn(let turnID):
@@ -447,6 +456,11 @@ struct MeetingView: View {
                               background: meeting.backgroundSpeakerIDs)) {
             await model.find.search(turns: model.turns, meeting: meeting, language: UXText.language, locale: UXText.locale)
         }
+        .task(id: MomentPreviewRequest(moments: meeting.moments, revision: model.turnsRevision,
+                                       language: UXText.language.rawValue, locale: UXText.locale.identifier,
+                                       names: meeting.speakerDisplayNames, background: meeting.backgroundSpeakerIDs)) {
+            await model.refreshMomentPreviews()
+        }
         .onChange(of: meeting.libraryKey) { _, _ in
             clearFindScrollLock()
             currentScrollOffset = 0
@@ -480,6 +494,14 @@ struct MeetingView: View {
         let mergedInto: [String:String]
         let background: Set<String>
     }
+    private struct MomentPreviewRequest: Hashable {
+        let moments: [MeetingMoment]
+        let revision: Int
+        let language: String
+        let locale: String
+        let names: [String: String]
+        let background: Set<String>
+    }
 
     private var autoTag: some View {
         Text(UXText.text("common.autoTag")).font(.system(size: 10.5)).foregroundStyle(CassiniTheme.secondaryInk).padding(.horizontal, 4)
@@ -490,6 +512,116 @@ struct MeetingView: View {
         if meeting.state.transcript == .failed { return "errors.transcribeFailed.line" }
         if meeting.state.transcript == .damaged { return "errors.transcriptDamaged.line" }
         return nil
+    }
+    private var markedMomentsCard: some View {
+        let heading = UXText.text("moments.card.heading", ["count": String(meeting.moments.count)])
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                momentsExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "bookmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(CassiniTheme.ink2)
+                        .accessibilityHidden(true)
+                    Text(heading)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(CassiniTheme.ink)
+                    Spacer(minLength: 8)
+                    Image(systemName: momentsExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(CassiniTheme.ink3)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(UXText.text("moments.card.toggle.a11y"))
+            .accessibilityValue(heading)
+            .accessibilityIdentifier("meeting-moments-toggle")
+
+            if momentsExpanded {
+                Rectangle().fill(CassiniTheme.lineSoft).frame(height: 1)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(meeting.moments.enumerated()), id: \.element.id) { index, moment in
+                        if index > 0 {
+                            Rectangle().fill(CassiniTheme.lineSoft).frame(height: 1).padding(.leading, 14)
+                        }
+                        markedMomentRow(moment)
+                    }
+                }
+            }
+        }
+        .background(CassiniTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).stroke(CassiniTheme.cardStroke) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meeting-moments-card")
+    }
+    private func markedMomentRow(_ moment: MeetingMoment) -> some View {
+        let position = LibraryFormat.compactPosition(moment.atMs, durationMs: meeting.durationMs, locale: UXText.locale)
+        let preview = model.momentPreviews[moment.id]
+        return HStack(spacing: 10) {
+            Button {
+                model.seekToMoment(moment)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(position)
+                        .font(.system(size: 11.5))
+                        .monospacedDigit()
+                        .foregroundStyle(CassiniTheme.secondaryInk)
+                        .frame(minWidth: 42, alignment: .leading)
+                    if let preview {
+                        if let speaker = preview.speaker {
+                            (Text(speaker).fontWeight(.semibold).foregroundColor(CassiniTheme.ink)
+                             + Text(": " + preview.text).foregroundColor(CassiniTheme.ink2))
+                                .font(.system(size: 12.5))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Text(preview.text)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(CassiniTheme.ink2)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(.vertical, 8)
+                .padding(.leading, 14)
+                .padding(.trailing, model.canMarkMoment ? 4 : 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!model.canPlay)
+            .accessibilityLabel(UXText.text("moments.seek.a11y", ["position": position]))
+            .accessibilityIdentifier("meeting-moment-" + moment.id)
+
+            if model.canMarkMoment {
+                Button {
+                    model.removeMoment(id: moment.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(CassiniTheme.ink3)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 8)
+                .help(UXText.text("moments.remove"))
+                .accessibilityLabel(UXText.text("moments.remove"))
+                .accessibilityIdentifier("meeting-moment-remove-" + moment.id)
+            }
+        }
     }
     private var companionCard: some View {
         HStack(alignment: .top, spacing: 15) {
@@ -566,12 +698,27 @@ struct MeetingView: View {
             .accessibilityIdentifier("meeting-speed")
             .accessibilityLabel(UXText.text("player.speed.a11y",["rate":UXText.text("format.playbackRate",["rate":model.rate.formatted(.number.precision(.fractionLength(0...2)).locale(UXText.locale))])]))
     }
+    private var playerMarkMoment: some View {
+        Button { model.markCurrentMoment() } label: {
+            Image(systemName: "bookmark")
+                .font(.system(size: 13))
+                .foregroundStyle(CassiniTheme.ink)
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .disabled(!model.canMarkMoment && !model.isFrozen)
+        .allowsHitTesting(!model.isFrozen)
+        .help(UXText.text("moments.markThisMoment"))
+        .accessibilityLabel(UXText.text("moments.markThisMoment"))
+        .accessibilityIdentifier("meeting-mark-moment")
+        .fixedSize()
+    }
     private var playerBar: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { playerTransport; playerTimeline; playerRate }
+            HStack(spacing: 10) { playerTransport; playerTimeline; playerRate; playerMarkMoment }
             VStack(spacing: 6) {
                 playerTimeline
-                HStack { playerTransport; Spacer(minLength: 8); playerRate }
+                HStack { playerTransport; Spacer(minLength: 8); playerRate; playerMarkMoment }
             }
         }
         .buttonStyle(.plain)

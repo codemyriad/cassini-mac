@@ -575,6 +575,9 @@ public enum MeetingPresentation {
         result.sortingFallback = file.manifest.flatMap { MeetingTime.parseInstant($0.meeting.createdAtUtc) }
         result.metadataReadOnly = true; result.transcriptItems = words
         result.summaryMarkdown = trusted ? file.manifest?.summaryMarkdown : nil
+        if trusted, let rawMoments = MeetingMoments.read(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
+            result.moments = MeetingMoments.decodedMoments(from: rawMoments)
+        }
         result.wordEndsBoundedByAudio = trusted && file.manifest?.wordEndsBoundedByAudio == true
         result.exportTitle = trusted || file.state == .plainAudio ? title : url.deletingPathExtension().lastPathComponent
         return result

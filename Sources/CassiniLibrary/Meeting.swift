@@ -174,6 +174,8 @@ public struct LibraryMeeting: Sendable {
     public var speakers: [MeetingSpeaker] { didSet { transcriptTurns = [] } }
     public var quote: MeetingQuote?
     public var notes: [MeetingNote]
+    /// D116 (D-1289): portable marked moments, sorted ascending by atMs.
+    public var moments: [MeetingMoment] = []
     /// Verified portable summary attachment; never written into meeting.json.
     public var summaryMarkdown: String? = nil
     public var audioFiles: [URL]
