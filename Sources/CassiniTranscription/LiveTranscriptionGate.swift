@@ -303,3 +303,100 @@ public final class LiveSystemResourceProbe: @unchecked Sendable {
         return (ticks / UInt64(timebase.denom)) &* UInt64(timebase.numer)
     }
 }
+
+/// Serializes live-follower resource-guard control commands (`followPause` / `followResume`)
+/// and binds asynchronous thermal/probe callbacks to a monotonic monitor generation so
+/// already-queued callbacks are invalidated before warm handoff drains the control chain.
+@MainActor
+public final class FollowerControlCoordinator {
+    public private(set) var monitorGeneration: UInt64 = 0
+    public private(set) var monitoredFolderPath: String?
+    public private(set) var isPausedByGuard = false
+    private var controlTask: Task<Void, Never>?
+    private var controlGeneration: UInt64 = 0
+
+    public var hasPendingControl: Bool { controlTask != nil }
+
+    public init() {}
+
+    /// Starts a new resource-monitor epoch for `folderPath`, invalidating any queued callbacks
+    /// from earlier epochs.
+    @discardableResult
+    public func beginMonitor(folderPath: String) -> UInt64 {
+        monitorGeneration &+= 1
+        monitoredFolderPath = folderPath
+        isPausedByGuard = false
+        return monitorGeneration
+    }
+
+    /// Invalidates the active resource-monitor epoch so already-queued thermal or probe callbacks
+    /// become no-ops.
+    public func stopMonitor() {
+        monitorGeneration &+= 1
+        monitoredFolderPath = nil
+    }
+
+    public func isCurrentMonitor(generation: UInt64, folderPath: String) -> Bool {
+        monitorGeneration == generation && monitoredFolderPath == folderPath
+    }
+
+    public func resetPausedByGuard() {
+        isPausedByGuard = false
+    }
+
+    /// Enqueues a serialized control command only if `(generation, folderPath)` is still the active
+    /// monitor epoch. Returns `false` if the callback was invalidated by `stopMonitor()` or a newer
+    /// monitor epoch.
+    @discardableResult
+    public func enqueueControl(
+        generation: UInt64,
+        folderPath: String,
+        pausedByGuard: Bool,
+        operation: @escaping @MainActor () async -> Void
+    ) -> Bool {
+        guard isCurrentMonitor(generation: generation, folderPath: folderPath) else {
+            return false
+        }
+        isPausedByGuard = pausedByGuard
+        enqueueSerialized(operation)
+        return true
+    }
+
+    /// Appends `operation` to the serialized control chain. Internal seam for testing that
+    /// `stopMonitorAndDrain()` keeps draining until the chain is completely stable.
+    func enqueueSerialized(_ operation: @escaping @MainActor () async -> Void) {
+        controlGeneration &+= 1
+        let gen = controlGeneration
+        let previous = controlTask
+        controlTask = Task { @MainActor [weak self] in
+            await previous?.value
+            defer {
+                if let self, self.controlGeneration == gen {
+                    self.controlTask = nil
+                }
+            }
+            guard !Task.isCancelled else { return }
+            await operation()
+        }
+    }
+
+    /// Invalidates queued monitor callbacks, awaits the serialized control chain until no pending
+    /// control task remains, and resets guard pause state.
+    public func stopMonitorAndDrain() async {
+        stopMonitor()
+        while let current = controlTask {
+            await current.value
+        }
+        isPausedByGuard = false
+    }
+
+    /// Invalidates queued monitor callbacks, cancels any in-flight control chain, and resets
+    /// guard pause state.
+    public func stopMonitorAndCancel() {
+        stopMonitor()
+        controlGeneration &+= 1
+        controlTask?.cancel()
+        controlTask = nil
+        isPausedByGuard = false
+    }
+}

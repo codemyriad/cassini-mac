@@ -56,10 +56,8 @@ private final class OffMainModelBox: @unchecked Sendable {
     @ObservationIgnored private let warmCoordinator = WarmWorkerCoordinator<WarmSpeechWorker, SpeechModelController.JobModel?>()
     @ObservationIgnored private var activeRecordingFolder: URL?
     @ObservationIgnored private let resourceProbe = LiveSystemResourceProbe()
+    @ObservationIgnored private let followerControls = FollowerControlCoordinator()
     @ObservationIgnored private var resourceMonitorTask: Task<Void, Never>?
-    @ObservationIgnored private var monitoredFolderPath: String?
-    @ObservationIgnored private var followerPausedByGuard = false
-    @ObservationIgnored private var followerControlTask: Task<Void, Never>?
     @ObservationIgnored private var thermalObserver: NSObjectProtocol?
     private(set) var livePausedByResources = false
     func isStopping(_ folder: URL) -> Bool { stoppingFolders.contains(folder.path) }
@@ -71,17 +69,13 @@ private final class OffMainModelBox: @unchecked Sendable {
     }
     private func preemptFollower() {
         stopResourceMonitor()
-        followerControlTask?.cancel()
-        followerControlTask = nil
-        followerPausedByGuard = false
+        followerControls.stopMonitorAndCancel()
         livePausedByResources = false
         warmCoordinator.preempt()
     }
     private func terminateWarmWorkerAndWait() async {
         stopResourceMonitor()
-        followerControlTask?.cancel()
-        followerControlTask = nil
-        followerPausedByGuard = false
+        followerControls.stopMonitorAndCancel()
         livePausedByResources = false
         await warmCoordinator.terminateAndWait()
     }
@@ -89,33 +83,49 @@ private final class OffMainModelBox: @unchecked Sendable {
         await warmCoordinator.waitForTeardown()
     }
     private func stopResourceMonitor() {
+        followerControls.stopMonitor()
         resourceMonitorTask?.cancel()
         resourceMonitorTask = nil
-        monitoredFolderPath = nil
         if let observer = thermalObserver {
             NotificationCenter.default.removeObserver(observer)
             thermalObserver = nil
         }
     }
-    private func sendFollowerControl(_ action: String, to lease: WarmWorkerLease) {
-        let previous = followerControlTask
-        followerControlTask = Task { @MainActor [weak self] in
-            await previous?.value
-            guard !Task.isCancelled, lease.worker.isAlive else { return }
+    private func stopResourceMonitorAndDrainControls() async {
+        stopResourceMonitor()
+        await followerControls.stopMonitorAndDrain()
+        livePausedByResources = false
+    }
+    private func sendFollowerControl(
+        _ action: String,
+        to lease: WarmWorkerLease,
+        generation: UInt64,
+        folderPath: String,
+        pausedByGuard: Bool
+    ) {
+        let enqueued = followerControls.enqueueControl(
+            generation: generation,
+            folderPath: folderPath,
+            pausedByGuard: pausedByGuard
+        ) { [weak self] in
+            guard lease.worker.isAlive else { return }
             struct ControlRequest: Encodable { let id: String; let action: String }
             guard let payload = try? JSONEncoder().encode(ControlRequest(id: UUID().uuidString, action: action)) else { return }
             _ = try? await lease.worker.send(payload, timeout: 10)
-            if let self, !Task.isCancelled {
+            if let self, !Task.isCancelled,
+               self.followerControls.isCurrentMonitor(generation: generation, folderPath: folderPath) {
                 self.livePausedByResources = (action == "followPause")
             }
+        }
+        if enqueued, pausedByGuard {
+            livePausedByResources = true
         }
     }
     private func ensureResourceMonitor(for folder: URL) {
         let path = folder.path
-        if monitoredFolderPath == path, resourceMonitorTask != nil { return }
+        if followerControls.monitoredFolderPath == path, resourceMonitorTask != nil { return }
         stopResourceMonitor()
-        monitoredFolderPath = path
-        followerPausedByGuard = false
+        let generation = followerControls.beginMonitor(folderPath: path)
         livePausedByResources = false
 
         thermalObserver = NotificationCenter.default.addObserver(
@@ -124,15 +134,20 @@ private final class OffMainModelBox: @unchecked Sendable {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self,
+                      self.followerControls.isCurrentMonitor(generation: generation, folderPath: path) else { return }
                 let level = LiveThermalLevel(ProcessInfo.processInfo.thermalState)
                 if level >= .serious,
                    let lease = self.warmCoordinator.activeLease,
                    lease.followingFolder.path == path,
-                   !self.followerPausedByGuard {
-                    self.followerPausedByGuard = true
-                    self.livePausedByResources = true
-                    self.sendFollowerControl("followPause", to: lease)
+                   !self.followerControls.isPausedByGuard {
+                    self.sendFollowerControl(
+                        "followPause",
+                        to: lease,
+                        generation: generation,
+                        folderPath: path,
+                        pausedByGuard: true
+                    )
                 }
             }
         }
@@ -142,6 +157,7 @@ private final class OffMainModelBox: @unchecked Sendable {
             var gate = LiveTranscriptionGate()
             while !Task.isCancelled {
                 guard let self,
+                      self.followerControls.isCurrentMonitor(generation: generation, folderPath: path),
                       self.transcriptionMode == .transcribeWhileRecording,
                       !self.closing, !self.paused, self.task == nil, self.pending.isEmpty,
                       !self.trashing.contains(path), !self.stoppingFolders.contains(path),
@@ -152,7 +168,8 @@ private final class OffMainModelBox: @unchecked Sendable {
                 let sample = await Task.detached(priority: .utility) {
                     probe.sample(childPID: childPID)
                 }.value
-                guard !Task.isCancelled, self.monitoredFolderPath == path else { break }
+                guard !Task.isCancelled,
+                      self.followerControls.isCurrentMonitor(generation: generation, folderPath: path) else { break }
 
                 let decision = gate.evaluate(sample)
                 switch decision {
@@ -161,12 +178,17 @@ private final class OffMainModelBox: @unchecked Sendable {
                     if let lease = self.warmCoordinator.activeLease,
                        lease.followingFolder.path == path,
                        lease.worker.isAlive {
-                        if self.followerPausedByGuard {
-                            self.followerPausedByGuard = false
-                            self.sendFollowerControl("followResume", to: lease)
+                        if self.followerControls.isPausedByGuard {
+                            self.sendFollowerControl(
+                                "followResume",
+                                to: lease,
+                                generation: generation,
+                                folderPath: path,
+                                pausedByGuard: false
+                            )
                         }
                     } else if !self.warmCoordinator.hasActiveOrStartingWorker {
-                        self.followerPausedByGuard = false
+                        self.followerControls.resetPausedByGuard()
                         self.ensureFollowing(folder: folder)
                     }
                 case .pause:
@@ -174,16 +196,20 @@ private final class OffMainModelBox: @unchecked Sendable {
                     if let lease = self.warmCoordinator.activeLease,
                        lease.followingFolder.path == path,
                        lease.worker.isAlive,
-                       !self.followerPausedByGuard {
-                        self.followerPausedByGuard = true
-                        self.sendFollowerControl("followPause", to: lease)
+                       !self.followerControls.isPausedByGuard {
+                        self.sendFollowerControl(
+                            "followPause",
+                            to: lease,
+                            generation: generation,
+                            folderPath: path,
+                            pausedByGuard: true
+                        )
                     }
                 }
                 try? await Task.sleep(for: .seconds(2))
             }
-            if let self, self.monitoredFolderPath == path {
-                self.monitoredFolderPath = nil
-                self.resourceMonitorTask = nil
+            if let self, self.followerControls.isCurrentMonitor(generation: generation, folderPath: path) {
+                self.stopResourceMonitor()
             }
         }
     }
@@ -578,13 +604,9 @@ private final class OffMainModelBox: @unchecked Sendable {
                         fixtureOverridesWorker = true
                     }
                     #endif
-                    // Warm handoff: stop resource monitor and drain any in-flight pause/resume
-                    // command before claiming the warm worker for `transcribeMeeting`.
-                    stopResourceMonitor()
-                    await followerControlTask?.value
-                    followerControlTask = nil
-                    followerPausedByGuard = false
-                    livePausedByResources = false
+                    // Warm handoff: invalidate queued monitor callbacks and drain the control chain
+                    // until stable before claiming the warm worker for `transcribeMeeting`.
+                    await stopResourceMonitorAndDrainControls()
                     try Task.checkCancellation()
                     let handedOffWarm: WarmWorkerLease?
                     if !fixtureOverridesWorker,

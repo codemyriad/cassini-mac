@@ -37,11 +37,26 @@ public final class SessionFollower {
         let stream: FileHandle
         var sampleCount: Int = 0
         var segments: [SpeechSegment] = []
+        var pendingSegments: [SpeechSegment] = []
+        var pendingSegmentHead: Int = 0
         var transferred = false
 
         var haloFrames: Int { header.sampleRate == 48000 ? 48 : 0 }
         var nextSessionTimeMs: Double {
             (startOffsetMs ?? 0.0) + Double(consumedFrames) * 1000.0 / Double(header.sampleRate)
+        }
+        var hasPendingSegments: Bool { pendingSegmentHead < pendingSegments.count }
+        var nextPendingSegmentSessionTimeMs: Double? {
+            guard hasPendingSegments else { return nil }
+            return (startOffsetMs ?? 0.0) + Double(pendingSegments[pendingSegmentHead].startSample) * 1000.0 / 16000.0
+        }
+
+        func consumePendingSegment() {
+            pendingSegmentHead += 1
+            if pendingSegmentHead >= pendingSegments.count {
+                pendingSegments.removeAll(keepingCapacity: true)
+                pendingSegmentHead = 0
+            }
         }
 
         init(
@@ -194,7 +209,10 @@ public final class SessionFollower {
     public func step() throws -> Bool {
         if isCancelled || isPaused { return false }
         refreshManifest()
-        if isCancelled { return false }
+        if isCancelled || isPaused { return false }
+        if try drainPendingSegments() {
+            return true
+        }
 
         // Find all tracks with committed physical frames beyond the FIR right-halo margin.
         var ready: [(state: TrackState, readableFrames: Int)] = []
@@ -242,32 +260,62 @@ public final class SessionFollower {
             let newlyClosed = try state.gate.feed(resampled, probability: state.detector.probability)
             state.segments.append(contentsOf: newlyClosed)
             stats.segmentsClosed += newlyClosed.count
-
-            for segment in newlyClosed {
-                if isCancelled || isPaused { break }
-                let samples = try state.readSegmentSamples(segment)
-                let startMs = Int64(((state.startOffsetMs ?? 0.0) + Double(segment.startSample) * 1000.0 / 16000.0).rounded())
-                let endMs = max(startMs, Int64(((state.startOffsetMs ?? 0.0) + Double(segment.endSample) * 1000.0 / 16000.0).rounded()))
-                if let cached = cache.lookup(samples: samples) {
-                    stats.cacheHits += 1
-                    emitLiveSegment(key: cached.key, trackId: state.id, startMs: startMs, endMs: endMs, text: cached.entry.text)
-                    continue
-                }
-                let transcript = try recognize(samples)
-                stats.segmentsRecognized += 1
-                if let key = SegmentRecognitionCache.deriveKey(modelIdentity: modelIdentity, samples: samples),
-                   let entry = SegmentRecognitionCache.entry(from: transcript, sampleCount: samples.count) {
-                    cache.insert(key: key, entry: entry)
-                    // Atomic write without `.transcription.lock`; failure is non-fatal for capture.
-                    try? cache.saveAtomically(to: directory)
-                    emitLiveSegment(key: key, trackId: state.id, startMs: startMs, endMs: endMs, text: entry.text)
-                }
+            if !newlyClosed.isEmpty {
+                state.pendingSegments.append(contentsOf: newlyClosed)
             }
         }
 
         state.consumedFrames += actualFrames
         stats.blocksDecoded += 1
+        _ = try drainPendingSegments()
         return true
+    }
+
+    @discardableResult
+    private func drainPendingSegments() throws -> Bool {
+        var drainedAny = false
+        while !isCancelled && !isPaused {
+            var nextTrack: TrackState?
+            var nextTimeMs = Double.infinity
+            for state in tracks.values where state.hasPendingSegments {
+                let timeMs = state.nextPendingSegmentSessionTimeMs ?? Double.infinity
+                if let current = nextTrack {
+                    if timeMs < nextTimeMs || (timeMs == nextTimeMs && state.order < current.order) {
+                        nextTrack = state
+                        nextTimeMs = timeMs
+                    }
+                } else {
+                    nextTrack = state
+                    nextTimeMs = timeMs
+                }
+            }
+            guard let state = nextTrack else { break }
+            let segment = state.pendingSegments[state.pendingSegmentHead]
+            try recognizeAndEmit(segment: segment, on: state)
+            state.consumePendingSegment()
+            drainedAny = true
+        }
+        return drainedAny
+    }
+
+    private func recognizeAndEmit(segment: SpeechSegment, on state: TrackState) throws {
+        let samples = try state.readSegmentSamples(segment)
+        let startMs = Int64(((state.startOffsetMs ?? 0.0) + Double(segment.startSample) * 1000.0 / 16000.0).rounded())
+        let endMs = max(startMs, Int64(((state.startOffsetMs ?? 0.0) + Double(segment.endSample) * 1000.0 / 16000.0).rounded()))
+        if let cached = cache.lookup(samples: samples) {
+            stats.cacheHits += 1
+            emitLiveSegment(key: cached.key, trackId: state.id, startMs: startMs, endMs: endMs, text: cached.entry.text)
+            return
+        }
+        let transcript = try recognize(samples)
+        stats.segmentsRecognized += 1
+        if let key = SegmentRecognitionCache.deriveKey(modelIdentity: modelIdentity, samples: samples),
+           let entry = SegmentRecognitionCache.entry(from: transcript, sampleCount: samples.count) {
+            cache.insert(key: key, entry: entry)
+            // Atomic write without `.transcription.lock`; failure is non-fatal for capture.
+            try? cache.saveAtomically(to: directory)
+            emitLiveSegment(key: key, trackId: state.id, startMs: startMs, endMs: endMs, text: entry.text)
+        }
     }
 
     /// Transfers verified incremental track states to `MeetingTranscriber.run` for warm post-Stop handoff.

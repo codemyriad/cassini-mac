@@ -352,4 +352,209 @@ struct LiveTranscriptionTests {
         #expect(fallbackText.contains("parakeet_"))
         #expect(!fallbackText.contains("whistle_"))
     }
+
+    // MARK: - FollowerControlCoordinator handoff race & drain stability
+
+    private final class AsyncGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var opened = false
+        private var continuations: [CheckedContinuation<Void, Never>] = []
+
+        func open() {
+            lock.lock()
+            opened = true
+            let pending = continuations
+            continuations.removeAll()
+            lock.unlock()
+            for continuation in pending {
+                continuation.resume()
+            }
+        }
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                if opened {
+                    lock.unlock()
+                    continuation.resume()
+                } else {
+                    continuations.append(continuation)
+                    lock.unlock()
+                }
+            }
+        }
+    }
+
+    @Test @MainActor func handoffInvalidatesQueuedThermalCallbackAndDrainsUntilControlChainStable() async {
+        let controls = FollowerControlCoordinator()
+        let folderPath = "/tmp/recording-handoff"
+        let generation = controls.beginMonitor(folderPath: folderPath)
+
+        let control1Entered = AsyncGate()
+        let control1Release = AsyncGate()
+        let control2Entered = AsyncGate()
+        let control2Release = AsyncGate()
+        let thermalDelivered = AsyncGate()
+
+        var events: [String] = []
+        var thermalAccepted: Bool?
+
+        // Start an in-flight control command (e.g., followResume) before handoff begins.
+        let started = controls.enqueueControl(generation: generation, folderPath: folderPath, pausedByGuard: false) {
+            events.append("control-1-start")
+            control1Entered.open()
+            await control1Release.wait()
+            events.append("control-1-end")
+        }
+        #expect(started)
+        await control1Entered.wait()
+
+        // Begin handoff: stops the monitor (bumping monitorGeneration) and awaits the control chain.
+        let handoffTask = Task { @MainActor in
+            await controls.stopMonitorAndDrain()
+            events.append("transcribeMeeting")
+        }
+
+        // Deliver a thermal callback that was already queued for the old monitor generation while
+        // handoff is suspended awaiting `control-1`.
+        let thermalTask = Task { @MainActor in
+            thermalAccepted = controls.enqueueControl(generation: generation, folderPath: folderPath, pausedByGuard: true) {
+                events.append("stale-thermal-pause")
+            }
+            thermalDelivered.open()
+        }
+
+        await thermalDelivered.wait()
+        await thermalTask.value
+        #expect(thermalAccepted == false)
+        #expect(!events.contains("stale-thermal-pause"))
+
+        // Also verify drain-until-stable: if another control task is chained onto the active
+        // sequence before `control-1` finishes, `stopMonitorAndDrain()` must await it too before
+        // handoff proceeds to `transcribeMeeting`.
+        controls.enqueueSerialized {
+            events.append("control-2-start")
+            control2Entered.open()
+            await control2Release.wait()
+            events.append("control-2-end")
+        }
+
+        control1Release.open()
+        await control2Entered.wait()
+        #expect(!events.contains("transcribeMeeting"))
+
+        control2Release.open()
+        await handoffTask.value
+
+        #expect(events == [
+            "control-1-start",
+            "control-1-end",
+            "control-2-start",
+            "control-2-end",
+            "transcribeMeeting"
+        ])
+        #expect(!controls.hasPendingControl)
+        #expect(!controls.isPausedByGuard)
+        #expect(controls.monitoredFolderPath == nil)
+    }
+
+    // MARK: - SessionFollower pause inside detector callback
+
+    private final class PausingDetector: SpeechProbabilityProvider {
+        private let inner = SimpleDetector()
+        private let onPause: () -> Void
+        private var sawSpeech = false
+        private var silenceAfterSpeech = 0
+        private var triggered = false
+
+        init(onPause: @escaping () -> Void) {
+            self.onPause = onPause
+        }
+
+        func reset() {
+            inner.reset()
+            sawSpeech = false
+            silenceAfterSpeech = 0
+            triggered = false
+        }
+
+        func probability(_ frame: [Float]) throws -> Float {
+            let prob = try inner.probability(frame)
+            if prob >= 0.5 {
+                sawSpeech = true
+                silenceAfterSpeech = 0
+            } else if sawSpeech && !triggered {
+                silenceAfterSpeech += 1
+                // Pause inside `gate.feed()` as trailing silence closes segment 1.
+                if silenceAfterSpeech >= 15 {
+                    triggered = true
+                    onPause()
+                }
+            }
+            return prob
+        }
+    }
+
+    @Test func followerPausingInsideDetectorCallbackRetainsAndEmitsEveryClosedSegmentOnceAfterResume() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("CassiniLivePauseDetector-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let session = try RecordingSession(parent: root, title: "Detector pause test", source: "macos")
+        try session.addTrack(id: "mic", label: "Me", kind: "microphone", sampleRate: 16000, channels: 1)
+
+        let audio = Self.pcm16Chunk(sampleRate: 16000, seconds: 0.4, frequencyHz: nil)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: 440)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: nil)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: 660)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: nil)
+        try session.appendNative(id: "mic", pcm: audio, offsetMs: 0)
+
+        let collector = SegmentCollector()
+        var followerRef: SessionFollower?
+        let follower = try SessionFollower(
+            directory: session.directory,
+            modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000,
+            makeDetector: {
+                PausingDetector {
+                    followerRef?.pause()
+                }
+            },
+            recognize: Self.pureRecognize(tag: "whistle"),
+            onSegment: { seg in collector.append(seg) }
+        )
+        followerRef = follower
+
+        // First block contains segment 1 (closed inside `gate.feed()`) and triggers `pause()`
+        // from inside the detector callback before recognition runs.
+        #expect(try follower.step() == true)
+        #expect(follower.isPaused)
+        #expect(follower.stats.segmentsClosed >= 1)
+        #expect(follower.stats.segmentsRecognized == 0)
+        #expect(collector.snapshot.isEmpty)
+
+        // While paused, no further decoding or recognition happens.
+        let blocksWhilePaused = follower.stats.blocksDecoded
+        #expect(try follower.step() == false)
+        #expect(follower.stats.blocksDecoded == blocksWhilePaused)
+        #expect(collector.snapshot.isEmpty)
+
+        // Resume: the very first step drains the retained closed segment(s) before consuming more audio.
+        follower.resume()
+        #expect(try follower.step() == true)
+        #expect(follower.stats.blocksDecoded == blocksWhilePaused)
+        #expect(follower.stats.segmentsRecognized == follower.stats.segmentsClosed)
+        #expect(collector.snapshot.count == follower.stats.segmentsClosed)
+
+        // Drain the rest of the recording.
+        while try follower.step() {}
+
+        let emitted = collector.snapshot
+        #expect(follower.stats.segmentsClosed == 2)
+        #expect(follower.stats.segmentsRecognized == 2)
+        #expect(emitted.count == 2)
+        #expect(Set(emitted.map(\.key)).count == 2)
+        #expect(emitted[0].startMs < emitted[1].startMs)
+    }
 }
