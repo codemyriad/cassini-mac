@@ -24,7 +24,9 @@ decision_approved={'errors.diskStopped.line'}
 # not be started (not a permission denial), with no settings action.
 # D106 §5 (L-63): Mac uses the shared people-count heading on Saved voices ("4 people",
 # drawn on P2SavedVoices-Desktop) while the catalog entry still lists ios/android.
-platform_decision_approved={'common.close','errors.deviceUnavailable.others','savedVoices.peopleCount'}
+# D-1335 / D-1334: Mac shows the shared "Transcript so far" heading during live transcription
+# while the catalog entry currently lists gnome/ios/android.
+platform_decision_approved={'common.close','errors.deviceUnavailable.others','savedVoices.peopleCount','transcribing.transcriptSoFar'}
 for file in (root/'Cassini').rglob('*.swift'):
     for key in re.findall(r'UXText\.text\("([^"]+)"',file.read_text()):
         assert key in entries and (entries[key]['status']!='pending' or key in decision_approved), (file,key)

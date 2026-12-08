@@ -318,4 +318,83 @@ final class WarmSpeechWorkerTests: XCTestCase {
         XCTAssertEqual(decoded.code, "invalid-model")
         worker.terminateImmediately()
     }
+
+    func testUnsolicitedFollowSegmentEventsStreamAlongsideControlReplies() async throws {
+        let script = """
+        import json, sys
+        for raw in sys.stdin:
+            req = json.loads(raw)
+            action = req.get("action")
+            if action == "follow":
+                sys.stdout.write(json.dumps({"id": req["id"]}) + "\\n")
+                sys.stdout.write(json.dumps({"event": "followSegment", "segment": {"key": "k1", "trackId": "mic", "startMs": 1000, "endMs": 2000, "text": "Hello live"}}) + "\\n")
+                sys.stdout.flush()
+            elif action == "followPause":
+                sys.stdout.write(json.dumps({"event": "followSegment", "segment": {"key": "k2", "trackId": "mic", "startMs": 3000, "endMs": 4000, "text": "Before pause"}}) + "\\n")
+                sys.stdout.write(json.dumps({"id": req["id"], "paused": True}) + "\\n")
+                sys.stdout.flush()
+            elif action == "followResume":
+                sys.stdout.write(json.dumps({"id": req["id"], "paused": False}) + "\\n")
+                sys.stdout.flush()
+            elif action == "shutdown":
+                sys.stdout.write(json.dumps({"id": req["id"]}) + "\\n")
+                sys.stdout.flush()
+                break
+        """
+        final class EventCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [Data] = []
+            func append(_ data: Data) -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                items.append(data)
+                return items.count
+            }
+            var snapshot: [Data] {
+                lock.lock()
+                defer { lock.unlock() }
+                return items
+            }
+        }
+        let collector = EventCollector()
+        let twoEvents = expectation(description: "received two followSegment events")
+        twoEvents.assertForOverFulfill = false
+
+        let worker = try WarmSpeechWorker(
+            executable: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: ["-u", "-c", script],
+            environment: ["PATH": "/usr/bin:/bin"],
+            onEvent: { line in
+                if collector.append(line) >= 2 {
+                    twoEvents.fulfill()
+                }
+            }
+        )
+
+        struct Req: Encodable { let id: String; let action: String }
+        struct Rep: Decodable { let id: String; let paused: Bool? }
+
+        let r1 = try await worker.send(JSONEncoder().encode(Req(id: "1", action: "follow")), timeout: 10)
+        XCTAssertEqual(try JSONDecoder().decode(Rep.self, from: r1.line).id, "1")
+
+        let r2 = try await worker.send(JSONEncoder().encode(Req(id: "2", action: "followPause")), timeout: 10)
+        let rep2 = try JSONDecoder().decode(Rep.self, from: r2.line)
+        XCTAssertEqual(rep2.id, "2")
+        XCTAssertEqual(rep2.paused, true)
+
+        let r3 = try await worker.send(JSONEncoder().encode(Req(id: "3", action: "followResume")), timeout: 10)
+        let rep3 = try JSONDecoder().decode(Rep.self, from: r3.line)
+        XCTAssertEqual(rep3.id, "3")
+        XCTAssertEqual(rep3.paused, false)
+
+        await fulfillment(of: [twoEvents], timeout: 5)
+        let captured = collector.snapshot
+        XCTAssertEqual(captured.count, 2)
+        XCTAssertTrue(String(data: captured[0], encoding: .utf8)?.contains("Hello live") == true)
+        XCTAssertTrue(String(data: captured[1], encoding: .utf8)?.contains("Before pause") == true)
+
+        _ = try await worker.send(JSONEncoder().encode(Req(id: "4", action: "shutdown")), timeout: 10)
+        worker.shutdown()
+        XCTAssertFalse(worker.isAlive)
+    }
 }

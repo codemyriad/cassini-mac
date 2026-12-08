@@ -34,17 +34,24 @@ public final class WarmSpeechWorker: @unchecked Sendable {
     private let stdoutPipe: Pipe
     private let stderrPipe: Pipe
     private let clock: WatchdogClock
+    private let onEvent: (@Sendable (Data) -> Void)?
     private let stateLock = NSLock()
+    private let replyCondition = NSCondition()
     private let exitGroup = DispatchGroup()
     private let stderrGroup = DispatchGroup()
     private let stdoutReadGroup = DispatchGroup()
     private var stderrBuffer = Data()
-    private var stdoutPending = Data()
+    private var pendingReplies: [Data] = []
+    private var stdoutEOF = false
     private var closed = false
     private var terminated = false
     private var stdinClosed = false
     private var escalationStarted = false
     private var pipesClosed = false
+
+    private struct EventHeader: Decodable {
+        let event: String?
+    }
 
     public var processIdentifier: Int32 { process.processIdentifier }
     public var isAlive: Bool {
@@ -53,11 +60,22 @@ public final class WarmSpeechWorker: @unchecked Sendable {
         return !closed && !terminated && process.isRunning
     }
 
-    public convenience init(executable: URL, arguments: [String], environment: [String: String]) throws {
-        try self.init(executable: executable, arguments: arguments, environment: environment, clock: .live)
+    public convenience init(
+        executable: URL,
+        arguments: [String],
+        environment: [String: String],
+        onEvent: (@Sendable (Data) -> Void)? = nil
+    ) throws {
+        try self.init(executable: executable, arguments: arguments, environment: environment, clock: .live, onEvent: onEvent)
     }
 
-    init(executable: URL, arguments: [String], environment: [String: String], clock: WatchdogClock) throws {
+    init(
+        executable: URL,
+        arguments: [String],
+        environment: [String: String],
+        clock: WatchdogClock,
+        onEvent: (@Sendable (Data) -> Void)? = nil
+    ) throws {
         let proc = Process()
         proc.executableURL = executable
         proc.arguments = arguments
@@ -74,6 +92,7 @@ public final class WarmSpeechWorker: @unchecked Sendable {
         self.stdoutPipe = outPipe
         self.stderrPipe = errPipe
         self.clock = clock
+        self.onEvent = onEvent
 
         let exitGroup = self.exitGroup
         exitGroup.enter()
@@ -110,6 +129,76 @@ public final class WarmSpeechWorker: @unchecked Sendable {
                 self.stateLock.lock()
                 self.stderrBuffer = captured
                 self.stateLock.unlock()
+            }
+        }
+
+        // Drain stdout continuously so unsolicited event lines (e.g. `followSegment`) are
+        // delivered immediately while recording and never stall the child on a full pipe.
+        let stdoutGroup = self.stdoutReadGroup
+        stdoutGroup.enter()
+        let outFD = outPipe.fileHandleForReading.fileDescriptor
+        let eventHandler = onEvent
+        Thread.detachNewThread { [weak self] in
+            defer {
+                if let self {
+                    self.replyCondition.lock()
+                    self.stdoutEOF = true
+                    self.replyCondition.broadcast()
+                    self.replyCondition.unlock()
+                }
+                stdoutGroup.leave()
+            }
+            let maxLineBytes = 4_194_304
+            var buffer = [UInt8](repeating: 0, count: 16384)
+            var pending = Data()
+
+            func dispatchLine(_ line: Data) {
+                if let eventHandler,
+                   let header = try? JSONDecoder().decode(EventHeader.self, from: line),
+                   header.event != nil {
+                    eventHandler(line)
+                    return
+                }
+                guard let self else { return }
+                self.replyCondition.lock()
+                self.pendingReplies.append(line)
+                self.replyCondition.broadcast()
+                self.replyCondition.unlock()
+            }
+
+            while true {
+                let count = Darwin.read(outFD, &buffer, buffer.count)
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    break
+                }
+                if count == 0 {
+                    if !pending.isEmpty {
+                        dispatchLine(pending)
+                        pending.removeAll()
+                    }
+                    break
+                }
+                var sliceStart = 0
+                for idx in 0..<count where buffer[idx] == 10 {
+                    let partCount = idx - sliceStart
+                    if partCount > 0 {
+                        let allowed = max(0, maxLineBytes - pending.count)
+                        if allowed > 0 {
+                            pending.append(contentsOf: buffer[sliceStart..<(sliceStart + min(partCount, allowed))])
+                        }
+                    }
+                    dispatchLine(pending)
+                    pending.removeAll(keepingCapacity: true)
+                    sliceStart = idx + 1
+                }
+                if sliceStart < count {
+                    let remaining = count - sliceStart
+                    let allowed = max(0, maxLineBytes - pending.count)
+                    if allowed > 0 {
+                        pending.append(contentsOf: buffer[sliceStart..<(sliceStart + min(remaining, allowed))])
+                    }
+                }
             }
         }
     }
@@ -219,54 +308,27 @@ public final class WarmSpeechWorker: @unchecked Sendable {
     }
 
     private func readLine(timeout: TimeInterval) throws -> Data? {
-        stdoutReadGroup.enter()
-        defer { stdoutReadGroup.leave() }
-
-        let fd = stdoutPipe.fileHandleForReading.fileDescriptor
         let deadline = Date().addingTimeInterval(timeout)
-        let maxLineBytes = 4_194_304
-        var buffer = [UInt8](repeating: 0, count: 16384)
+        replyCondition.lock()
+        defer { replyCondition.unlock() }
 
         while true {
-            if let newlineIndex = stdoutPending.firstIndex(of: 10) {
-                let line = Data(stdoutPending[..<newlineIndex])
-                stdoutPending.removeSubrange(...newlineIndex)
-                return line
+            if !pendingReplies.isEmpty {
+                return pendingReplies.removeFirst()
             }
             stateLock.lock()
             let wasTerminated = terminated
             stateLock.unlock()
             if wasTerminated { throw CancellationError() }
 
+            if stdoutEOF {
+                return nil
+            }
             let remaining = deadline.timeIntervalSinceNow
             if remaining <= 0 {
                 throw Failure.timedOut
             }
-            let pollMs = Int32(min(100, max(1, Int(remaining * 1000))))
-            var pfd = pollfd(fd: fd, events: Int16(POLLIN | POLLHUP), revents: 0)
-            let ready = poll(&pfd, 1, pollMs)
-            if ready < 0 {
-                if errno == EINTR { continue }
-                return nil
-            }
-            if ready == 0 { continue }
-            let count = Darwin.read(fd, &buffer, buffer.count)
-            if count < 0 {
-                if errno == EINTR { continue }
-                return nil
-            }
-            if count == 0 {
-                if !stdoutPending.isEmpty {
-                    let line = stdoutPending
-                    stdoutPending.removeAll()
-                    return line
-                }
-                return nil
-            }
-            let allowed = max(0, maxLineBytes - stdoutPending.count)
-            if allowed > 0 {
-                stdoutPending.append(contentsOf: buffer.prefix(min(count, allowed)))
-            }
+            _ = replyCondition.wait(until: min(deadline, Date().addingTimeInterval(0.1)))
         }
     }
 
@@ -281,6 +343,9 @@ public final class WarmSpeechWorker: @unchecked Sendable {
         let startEscalation = !escalationStarted
         escalationStarted = true
         stateLock.unlock()
+        replyCondition.lock()
+        replyCondition.broadcast()
+        replyCondition.unlock()
 
         if closeIn {
             try? stdinPipe.fileHandleForWriting.close()
@@ -306,6 +371,9 @@ public final class WarmSpeechWorker: @unchecked Sendable {
         let closeIn = !stdinClosed
         stdinClosed = true
         stateLock.unlock()
+        replyCondition.lock()
+        replyCondition.broadcast()
+        replyCondition.unlock()
 
         if closeIn {
             try? stdinPipe.fileHandleForWriting.close()
@@ -338,6 +406,9 @@ public final class WarmSpeechWorker: @unchecked Sendable {
         let closePipes = !pipesClosed
         pipesClosed = true
         stateLock.unlock()
+        replyCondition.lock()
+        replyCondition.broadcast()
+        replyCondition.unlock()
 
         if closeIn {
             try? stdinPipe.fileHandleForWriting.close()
@@ -357,6 +428,9 @@ public final class WarmSpeechWorker: @unchecked Sendable {
         let closeIn = !stdinClosed
         stdinClosed = true
         stateLock.unlock()
+        replyCondition.lock()
+        replyCondition.broadcast()
+        replyCondition.unlock()
 
         if closeIn {
             try? stdinPipe.fileHandleForWriting.close()

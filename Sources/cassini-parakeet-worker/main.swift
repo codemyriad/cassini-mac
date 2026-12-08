@@ -19,8 +19,18 @@ struct Response: Encodable {
     let error: String?
     let code: String?
 }
+final class StdoutEmitter: @unchecked Sendable {
+    private let lock = NSLock()
+    func writeLine<T: Encodable>(_ value: T) throws {
+        let payload = try JSONEncoder().encode(value) + Data([10])
+        lock.lock()
+        defer { lock.unlock() }
+        try WhistleIO.write(payload, to: STDOUT_FILENO)
+    }
+}
+let stdoutEmitter = StdoutEmitter()
 func emit(_ response: Response) throws {
-    try WhistleIO.write(JSONEncoder().encode(response) + Data([10]), to: STDOUT_FILENO)
+    try stdoutEmitter.writeLine(response)
 }
 final class ParakeetEngineBox: @unchecked Sendable {
     let engine: ParakeetEngine
@@ -123,13 +133,22 @@ do {
             } else if action == "stopFollow" {
                 follower.stop(savePrefixes: true)
                 response = Response(id: request.id, error: nil, code: nil)
+            } else if action == "followPause" {
+                follower.pause()
+                response = Response(id: request.id, error: nil, code: nil)
+            } else if action == "followResume" {
+                follower.resume()
+                response = Response(id: request.id, error: nil, code: nil)
             } else if action == "follow" {
                 guard let meeting = request.meeting else { throw TranscriptionFailure.invalidMeeting }
                 try follower.start(
                     directory: URL(fileURLWithPath: meeting),
                     modelIdentity: ParakeetPin.transcriptModel,
                     makeDetector: { try SpeechDetector(assets: vadBox.assets) },
-                    recognize: { try engineBox.engine.transcribe(samples: $0) }
+                    recognize: { try engineBox.engine.transcribe(samples: $0) },
+                    onSegment: { segment in
+                        try? stdoutEmitter.writeLine(LiveSegmentEvent(segment: segment))
+                    }
                 )
                 response = Response(id: request.id, error: nil, code: nil)
             } else if (action == nil || action == "transcribeMeeting"), let meeting = request.meeting {

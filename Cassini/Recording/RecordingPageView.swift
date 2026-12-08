@@ -2,6 +2,7 @@
 import SwiftUI
 import CassiniSpectrogram
 import CassiniLibrary
+import CassiniTranscription
 
 struct RecordingPageView: View {
     @State private var changingCapture = false
@@ -12,6 +13,7 @@ struct RecordingPageView: View {
     @State private var model: RecordingPageModel
     @State private var recorder = RecordingController.shared
     @State private var captures = CaptureCollection.shared
+    @State private var liveTranscript = LiveTranscriptFeed.shared
     @State private var editingTitle = false
     init(meeting: LibraryMeeting, format: LibraryFormat) {
         self.meeting = meeting; self.format = format
@@ -127,6 +129,10 @@ struct RecordingPageView: View {
                         }
                     }.font(.system(size:11.5)).foregroundStyle(CassiniTheme.ink2).accessibilityIdentifier("recording-source-notice")
                 }
+                let liveSegments = liveTranscript.segments(for: meeting.folder)
+                if !liveSegments.isEmpty {
+                    LiveTranscriptSectionView(segments: liveSegments, durationMs: nil)
+                }
 
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -144,7 +150,18 @@ struct RecordingPageView: View {
                     HStack { Spacer(); Button(UXText.text("common.close")) { explainingFallback = false }.keyboardShortcut(.defaultAction) }
                 }.font(.system(size:13)).padding(26).frame(width:480).onExitCommand { explainingFallback = false }
             }
-            .onAppear { model.update(meeting,isEditing:editingTitle) }
+            .onAppear {
+                model.update(meeting,isEditing:editingTitle)
+                #if DEBUG
+                if RecordingPageFixture.liveTranscriptEnabled {
+                    LiveTranscriptFeed.shared.seedForScreenshot(folder: meeting.folder, segments: [
+                        LiveTranscriptSegment(key: "seg-1", trackId: "mic", startMs: 4_000, endMs: 9_200, text: "Let's walk through the Q4 rollout timeline before we lock the release branch."),
+                        LiveTranscriptSegment(key: "seg-2", trackId: "remote-1", startMs: 11_500, endMs: 17_800, text: "Sounds good. Audio capture and export checks are green, and the remaining item is live preview."),
+                        LiveTranscriptSegment(key: "seg-3", trackId: "mic", startMs: 19_400, endMs: 25_100, text: "Great — once we confirm thermal headroom under load, we can cut the candidate build today.")
+                    ])
+                }
+                #endif
+            }
             // D52: the live source line comes from session.json only (GNOME live_problem).
             .task(id:"\(meeting.libraryKey)#\(LibraryStore.shared.revision)") {
                 let folder = meeting.folder
