@@ -32,6 +32,8 @@
 		22DEC1862FD86191258EB31B /* SettingsSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E31D8C73A37ABF71375ADEB /* SettingsSelfTest.swift */; };
 		22F5143C34BEF708A88983FA /* CassiniModelDownloads.xpc in CopyFiles */ = {isa = PBXBuildFile; fileRef = D9F22F540895E669D17F8ED7 /* CassiniModelDownloads.xpc */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		238E15DAFC4D4A48D9E9A8DB /* MeetingExportCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13D10107C4468265FDC81753 /* MeetingExportCoordinator.swift */; };
+		23E0928A5117AEF938754D5C /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F444D211DCFDF4CEED6F3B3 /* main.swift */; };
+		24ACB63B30EA326B28B2AFCD /* CassiniLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = 8D1C06CE965B3587FB394DA0 /* CassiniLibrary */; };
 		259BCE13C81CCC60F2EF4FF1 /* CassiniParakeet in Frameworks */ = {isa = PBXBuildFile; productRef = FDCA3FCC9866CF0D091AB44B /* CassiniParakeet */; };
 		262D1D2D45BFD802117208E6 /* CassiniSpectrogram in Frameworks */ = {isa = PBXBuildFile; productRef = D0E8928ACCAAD5D1D5FCDB1B /* CassiniSpectrogram */; };
 		273268D9968D6B4962355E33 /* CassiniTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = D2F761FDCABCC9F844AB3AFF /* CassiniTranscription */; };
@@ -59,6 +61,7 @@
 		3E24FB942DE21DD890F33692 /* CassiniBrowserControl in Frameworks */ = {isa = PBXBuildFile; productRef = 16B255D1F3EA6CCDF64D889F /* CassiniBrowserControl */; };
 		3FCC47A9A4E865651687EAA6 /* MeetingRenameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88F83DA445E2AA9E87FC5658 /* MeetingRenameView.swift */; };
 		404A38A6B5C049E4D6119C08 /* WindowlessApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 737E76F3CEFE42EF03B76C3B /* WindowlessApp.swift */; };
+		404CE829F20B0F58DAC414E1 /* CassiniSearch in Frameworks */ = {isa = PBXBuildFile; productRef = 8BD08799CC3FBB7E2F4951ED /* CassiniSearch */; };
 		40C516E74B343AD6588FB12A /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94C9C1C73010D4F2A7AEF6D4 /* main.swift */; };
 		40F5CCB4E0A6211762C66102 /* TranscriptionQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F9E1CAC4B07C1D07ADD0CE /* TranscriptionQueue.swift */; };
 		41DE717D776BEF7E1CD6BF16 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = F7FE2A1C7242DF314538998C /* Fixtures */; };
@@ -73,6 +76,7 @@
 		54D2347F1AE4784A46C3E6B0 /* CaptureNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = B35AF9D7D59A27E9AAF9EBA6 /* CaptureNotices.swift */; };
 		5625FA5266F3668423F7B055 /* MeetingFindModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50794BA59A443D732C5F9C0C /* MeetingFindModel.swift */; };
 		5A50888A70EF3FF62908C1B5 /* TranscriptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88787BACB86B7C8D434EC09F /* TranscriptView.swift */; };
+		5AEE54C80E1A65540C07FAA9 /* CassiniTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = 8619A2398C4578FF74CB7EF6 /* CassiniTranscription */; };
 		5B22C485F9011F2995FB4C70 /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09080E2F396E98099308B88B /* InspectorView.swift */; };
 		5B47447A5DB5A5E03A6D33DC /* MeetingTrashCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65BF49C592097C68C439F4F6 /* MeetingTrashCoordinator.swift */; };
 		5C9F95FD374B615DF23666C1 /* MeetingRenameCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A85AD4C9B8EEFC8765DCF5B /* MeetingRenameCoordinator.swift */; };
@@ -80,11 +84,12 @@
 		5E1841D1613AAED7F30A1514 /* CassiniExport in Frameworks */ = {isa = PBXBuildFile; productRef = E2F0EABE703FEB5B21F3AA3E /* CassiniExport */; };
 		5E86EA8ECF79614FC2CE15EB /* TranscribingStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6BB999B2E42CC20BFAA36A6 /* TranscribingStatusView.swift */; };
 		5F28E1C9F291EA53E2515B24 /* ApplicationWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506E918B34C0727F130585B5 /* ApplicationWindows.swift */; };
+		60BC1B23E49629A05F34E2FD /* CassiniCohere in Frameworks */ = {isa = PBXBuildFile; productRef = EF286411F65975681AA4F3B8 /* CassiniCohere */; };
 		630AA0820A971571C6EE9EA0 /* D1200MeetingAndRecordingPageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 708BA262C3614C594CC48C60 /* D1200MeetingAndRecordingPageTests.swift */; };
 		632D3A78813971C44A184A9C /* PlayerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0885E2CAB1DA1A45AD4C3EAD /* PlayerBar.swift */; };
 		639A8A35443010C4D3776217 /* AudioProcessTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = D295CC7B2C3B5C3830DE45C0 /* AudioProcessTap.swift */; };
 		63B8705E0C2C6C01FF0B331D /* CassiniLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = B52B47E53FE17F1664D4546F /* CassiniLibrary */; };
-		63F72BC82DB7C4034B45BD6B /* CassiniSearch in Frameworks */ = {isa = PBXBuildFile; productRef = 8BD08799CC3FBB7E2F4951ED /* CassiniSearch */; };
+		63F72BC82DB7C4034B45BD6B /* CassiniCohere in Frameworks */ = {isa = PBXBuildFile; productRef = C6DD1FC181BA7EB371DE0A23 /* CassiniCohere */; };
 		66D88998A0953337261A8C61 /* UX in Resources */ = {isa = PBXBuildFile; fileRef = FFDAA113CF52CBA710233AC3 /* UX */; };
 		6783F576899FEBDAFA27D7EC /* MeetingCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14D797660C8DCEB7D4A23580 /* MeetingCard.swift */; };
 		68278762F3B55EA7F2FB4B42 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC01E1B7B594D265434100B /* SidebarView.swift */; };
@@ -156,6 +161,7 @@
 		C74C72D9CE3B8283151F5D44 /* BrowserBackgroundSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BF3BCB920D3A33FC3C3A9DC /* BrowserBackgroundSelfTest.swift */; };
 		C920349A20ECCF6C7C8A690C /* ModelDownloadClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5DA66A372B10969E76428C3 /* ModelDownloadClient.swift */; };
 		CCFA0DA9889584855CF34F1A /* LibraryKeyboardMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D7A75EA903A55281DA87E2F /* LibraryKeyboardMenu.swift */; };
+		CD968E7E3DE3B2E0A8FBBBE7 /* CassiniWhistle in Frameworks */ = {isa = PBXBuildFile; productRef = EACFD867438F1A03B9466A10 /* CassiniWhistle */; };
 		CDA370EF184F19BD536EBB3E /* Quartz.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FDC2D28CF9C48F3E7198A41F /* Quartz.framework */; };
 		CDBCA4DEC8524A0332D55FE1 /* TranscriptBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B79AA192F091A681F72D72CE /* TranscriptBuilder.swift */; };
 		D3AFEB58E280CA3B45A66695 /* VoicesQuestionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94DD3DD2819C040061339AD5 /* VoicesQuestionView.swift */; };
@@ -232,6 +238,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 3BC8CB932A66C2EAB5C28E19;
 			remoteInfo = Cassini;
+		};
+		D19267F691C9A66DCAD77442 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C39BCFB13CC6F2A45A64A265 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9E68C4796A3220044679B9A1;
+			remoteInfo = CassiniCohereWorker;
 		};
 		E265FB362C825BF71FD6165E /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -322,6 +335,7 @@
 		389A99CE7E7A8B7EFCC10826 /* TestRecordingInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestRecordingInput.swift; sourceTree = "<group>"; };
 		394709470D1488C8C15792DC /* CassiniParakeetWorker */ = {isa = PBXFileReference; includeInIndex = 0; path = CassiniParakeetWorker; sourceTree = BUILT_PRODUCTS_DIR; };
 		398B916BA60017DC5A45A118 /* LiveFolderSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveFolderSelfTest.swift; sourceTree = "<group>"; };
+		3F444D211DCFDF4CEED6F3B3 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		3F8919B62DBA0DF2F26658E4 /* AboutPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutPanel.swift; sourceTree = "<group>"; };
 		40168E838DC5368995A71BB6 /* SummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryView.swift; sourceTree = "<group>"; };
 		41EF55724D148FFB94A0BE77 /* UpdateDeferralSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateDeferralSelfTest.swift; sourceTree = "<group>"; };
@@ -389,6 +403,7 @@
 		9FD1CB695C71500E69641ABD /* ListeningBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningBar.swift; sourceTree = "<group>"; };
 		A251AA6D1A631420C5CC6EDF /* RecordingRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingRuntime.swift; sourceTree = "<group>"; };
 		A2BD17D5179958CB9DAD7A4C /* LibraryDropZone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryDropZone.swift; sourceTree = "<group>"; };
+		A4848E62436E1A36A53ADAF9 /* CassiniCohereWorker */ = {isa = PBXFileReference; includeInIndex = 0; path = CassiniCohereWorker; sourceTree = BUILT_PRODUCTS_DIR; };
 		A6C12D84FB78BFC6CC8C985F /* UXText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UXText.swift; sourceTree = "<group>"; };
 		A8D7D17B00184F229FCCC30B /* SavedVoicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedVoicesView.swift; sourceTree = "<group>"; };
 		A97BF4794D15745D698B8252 /* LiveTranscriptSectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTranscriptSectionView.swift; sourceTree = "<group>"; };
@@ -475,6 +490,17 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4D29B3453BB805F4C5540E88 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				60BC1B23E49629A05F34E2FD /* CassiniCohere in Frameworks */,
+				5AEE54C80E1A65540C07FAA9 /* CassiniTranscription in Frameworks */,
+				CD968E7E3DE3B2E0A8FBBBE7 /* CassiniWhistle in Frameworks */,
+				24ACB63B30EA326B28B2AFCD /* CassiniLibrary in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		5BCBFECB753B7437A3FEFD9A /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -520,7 +546,8 @@
 				5E1841D1613AAED7F30A1514 /* CassiniExport in Frameworks */,
 				B5FCE1CA68FEAD624AB367CC /* CassiniModels in Frameworks */,
 				259BCE13C81CCC60F2EF4FF1 /* CassiniParakeet in Frameworks */,
-				63F72BC82DB7C4034B45BD6B /* CassiniSearch in Frameworks */,
+				63F72BC82DB7C4034B45BD6B /* CassiniCohere in Frameworks */,
+				404CE829F20B0F58DAC414E1 /* CassiniSearch in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -774,6 +801,7 @@
 			isa = PBXGroup;
 			children = (
 				99B4EEB5A5F6FD88B65F3B2B /* cassini-browser-host */,
+				FE842C78DFB78F512BD5674E /* cassini-cohere-worker */,
 				8E6A3FC652D8DF3564EEE675 /* cassini-control-host */,
 				4CEE0F2691B52878B4CCCFB0 /* cassini-parakeet-worker */,
 				70500D86D145AB501353A3F9 /* cassini-whistle-worker */,
@@ -935,6 +963,7 @@
 				E284419A62A77AD5FD73134E /* Cassini.app */,
 				AE55575B68548E992AE03E83 /* CassiniBrowserHost */,
 				7C5B7D75EB99ED4AC8A540EF /* CassiniBrowserSetup.xpc */,
+				A4848E62436E1A36A53ADAF9 /* CassiniCohereWorker */,
 				E22751BB6D19130E58C0C831 /* CassiniControlHost */,
 				D9F22F540895E669D17F8ED7 /* CassiniModelDownloads.xpc */,
 				394709470D1488C8C15792DC /* CassiniParakeetWorker */,
@@ -972,6 +1001,14 @@
 				1CFFB311E2FEF185C8FAD703 /* cassini-mac-d-1335 */,
 			);
 			name = Packages;
+			sourceTree = "<group>";
+		};
+		FE842C78DFB78F512BD5674E /* cassini-cohere-worker */ = {
+			isa = PBXGroup;
+			children = (
+				3F444D211DCFDF4CEED6F3B3 /* main.swift */,
+			);
+			path = "cassini-cohere-worker";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -1051,6 +1088,7 @@
 				9C428EA4197ADEEDAC5EAE08 /* Bundle native messaging host */,
 				DEE247171CA78941CC0C3C16 /* Bundle pinned Whistle worker and engine */,
 				7C3547D8657842CC3B35CB1A /* Bundle pinned Parakeet runtime and worker */,
+				3066501CF5133F9D13374768 /* Bundle pinned Cohere runtime and worker */,
 				E2F8287E7166009436638562 /* Sign Sparkle nested helpers */,
 			);
 			buildRules = (
@@ -1063,6 +1101,7 @@
 				DBD0534EBB20FEFE7D7BA39E /* PBXTargetDependency */,
 				60364AD621F147D064829FF2 /* PBXTargetDependency */,
 				6311F0EF4CD9B8C4F76BC43A /* PBXTargetDependency */,
+				F57A23E95B36861A255649CB /* PBXTargetDependency */,
 			);
 			name = Cassini;
 			packageProductDependencies = (
@@ -1080,6 +1119,7 @@
 				E2F0EABE703FEB5B21F3AA3E /* CassiniExport */,
 				C80379698D37573301F269A0 /* CassiniModels */,
 				FDCA3FCC9866CF0D091AB44B /* CassiniParakeet */,
+				C6DD1FC181BA7EB371DE0A23 /* CassiniCohere */,
 				8BD08799CC3FBB7E2F4951ED /* CassiniSearch */,
 			);
 			productName = Cassini;
@@ -1144,6 +1184,28 @@
 			productName = CassiniWindowScreenshots;
 			productReference = 12F78C037DFC84998CC4C0EA /* CassiniWindowScreenshots.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		9E68C4796A3220044679B9A1 /* CassiniCohereWorker */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D8417112E4341BED9E75A8B6 /* Build configuration list for PBXNativeTarget "CassiniCohereWorker" */;
+			buildPhases = (
+				A16C2ADBBDA0B4BC1B53CBE0 /* Sources */,
+				4D29B3453BB805F4C5540E88 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CassiniCohereWorker;
+			packageProductDependencies = (
+				EF286411F65975681AA4F3B8 /* CassiniCohere */,
+				8619A2398C4578FF74CB7EF6 /* CassiniTranscription */,
+				EACFD867438F1A03B9466A10 /* CassiniWhistle */,
+				8D1C06CE965B3587FB394DA0 /* CassiniLibrary */,
+			);
+			productName = CassiniCohereWorker;
+			productReference = A4848E62436E1A36A53ADAF9 /* CassiniCohereWorker */;
+			productType = "com.apple.product-type.tool";
 		};
 		A255F0386FD6C65F24C9256C /* CassiniWhistleWorker */ = {
 			isa = PBXNativeTarget;
@@ -1222,6 +1284,10 @@
 						ProvisioningStyle = Manual;
 						TestTargetID = 3BC8CB932A66C2EAB5C28E19;
 					};
+					9E68C4796A3220044679B9A1 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
 					A255F0386FD6C65F24C9256C = {
 						DevelopmentTeam = "";
 						ProvisioningStyle = Manual;
@@ -1262,6 +1328,7 @@
 				066BEC5721CC7F4E24BE0BEA /* CassiniBrowserSetup */,
 				A255F0386FD6C65F24C9256C /* CassiniWhistleWorker */,
 				6C9C22596A39A1E9361A3DA9 /* CassiniParakeetWorker */,
+				9E68C4796A3220044679B9A1 /* CassiniCohereWorker */,
 				58C288029757D34E5DB220F9 /* CassiniQuickLook */,
 				35AE0DF87E673BB5F6A1123B /* CassiniModelDownloads */,
 			);
@@ -1287,6 +1354,25 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		3066501CF5133F9D13374768 /* Bundle pinned Cohere runtime and worker */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle pinned Cohere runtime and worker";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "bash \"$SRCROOT/scripts/bundle-cohere.sh\"";
+		};
 		3F9F988F2C15EA3EC59A74AB /* Bundle pinned Opus encoder */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -1608,6 +1694,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A16C2ADBBDA0B4BC1B53CBE0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				23E0928A5117AEF938754D5C /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E47158ABA1C76FF1E9A8CE59 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1686,6 +1780,11 @@
 			target = 35AE0DF87E673BB5F6A1123B /* CassiniModelDownloads */;
 			targetProxy = 12C2A921B646B74D9E872212 /* PBXContainerItemProxy */;
 		};
+		F57A23E95B36861A255649CB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9E68C4796A3220044679B9A1 /* CassiniCohereWorker */;
+			targetProxy = D19267F691C9A66DCAD77442 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
@@ -1722,6 +1821,23 @@
 				SKIP_INSTALL = YES;
 			};
 			name = Debug;
+		};
+		031E237D9E5278785661029F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.cassini.cohere-worker";
+				PRODUCT_NAME = "cassini-cohere-worker";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
 		};
 		127A709B8AA5D451E3802F5A /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -2137,6 +2253,23 @@
 			};
 			name = Release;
 		};
+		F16D69B2B7E91BB4BBC91746 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.cassini.cohere-worker";
+				PRODUCT_NAME = "cassini-cohere-worker";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
 		FCA4F2F1F46CB568E5118D72 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -2234,6 +2367,15 @@
 			buildConfigurations = (
 				6335EAB6B035ECADDF05DD4A /* Debug */,
 				9AC502C55AC2637AA3FC1D37 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D8417112E4341BED9E75A8B6 /* Build configuration list for PBXNativeTarget "CassiniCohereWorker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F16D69B2B7E91BB4BBC91746 /* Debug */,
+				031E237D9E5278785661029F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -2343,6 +2485,10 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = CassiniWhistle;
 		};
+		8619A2398C4578FF74CB7EF6 /* CassiniTranscription */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CassiniTranscription;
+		};
 		8BD08799CC3FBB7E2F4951ED /* CassiniSearch */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CassiniSearch;
@@ -2350,6 +2496,10 @@
 		8CA2FF37AA01A8D733FBC056 /* CassiniRecording */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CassiniRecording;
+		};
+		8D1C06CE965B3587FB394DA0 /* CassiniLibrary */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CassiniLibrary;
 		};
 		8FED7CB606A482972996CDB5 /* CassiniKit */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -2362,6 +2512,10 @@
 		BD01EA4273B792B5B1516579 /* CassiniLibrary */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CassiniLibrary;
+		};
+		C6DD1FC181BA7EB371DE0A23 /* CassiniCohere */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CassiniCohere;
 		};
 		C80379698D37573301F269A0 /* CassiniModels */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -2394,6 +2548,14 @@
 		E6FC20266D6A5D5475AFA517 /* CassiniRecording */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CassiniRecording;
+		};
+		EACFD867438F1A03B9466A10 /* CassiniWhistle */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CassiniWhistle;
+		};
+		EF286411F65975681AA4F3B8 /* CassiniCohere */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CassiniCohere;
 		};
 		FDCA3FCC9866CF0D091AB44B /* CassiniParakeet */ = {
 			isa = XCSwiftPackageProductDependency;

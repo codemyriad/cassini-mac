@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Foundation
+import Darwin
+import CassiniWhistle
+import CassiniTranscription
+import CassiniLibrary
+import CassiniCohere
+
+struct Request: Decodable {
+    let id: String
+    let action: String?
+    let meeting: String?
+    let me: String?
+    let others: String?
+    let uiLanguage: String?
+}
+struct Response: Encodable {
+    let id: String?
+    let error: String?
+    let code: String?
+}
+func emit(_ response: Response) throws {
+    try WhistleIO.write(JSONEncoder().encode(response) + Data([10]), to: STDOUT_FILENO)
+}
+final class CohereVADBox: @unchecked Sendable {
+    let assets: VADAssets
+    init(_ assets: VADAssets) { self.assets = assets }
+}
+
+var requestID: String?
+do {
+    try WhistleEnvironment.validateLive()
+    #if DEBUG
+    if try SpeechNetworkProbe.run(arguments: Array(CommandLine.arguments.dropFirst())) { exit(0) }
+    #endif
+    let owner = getppid()
+    guard owner > 1 else { exit(0) }
+    let watchdog = DispatchSource.makeTimerSource(queue: .global())
+    watchdog.schedule(deadline: .now() + .milliseconds(200), repeating: .milliseconds(200))
+    #if DEBUG
+    let ownerTickFD = Int32(ProcessInfo.processInfo.environment["CASSINI_TEST_OWNER_TICK_FD"] ?? "")
+    #endif
+    watchdog.setEventHandler { @Sendable in
+        if getppid() != owner { exit(0) }
+        #if DEBUG
+        if let fd = ownerTickFD, fd >= 3 {
+            var tick: UInt8 = 1
+            _ = write(fd, &tick, 1)
+        }
+        #endif
+    }
+    watchdog.resume(); defer { watchdog.cancel() }
+    SegmentedAudio.removeAbandonedScratch()
+    var arguments = Array(CommandLine.arguments.dropFirst())
+    var standaloneVAD: URL?
+    if arguments.count == 6, arguments[4] == "--vad" {
+        standaloneVAD = URL(fileURLWithPath: arguments[5])
+        arguments.removeLast(2)
+    }
+    let assets = try CohereAssets.forWorker(arguments: arguments)
+    let vad: VADAssets
+    if let bundle = assets.signedBundle {
+        guard standaloneVAD == nil else { throw CohereFailure.invalidRuntime }
+        vad = try VADAssets.bundled(bundle)
+    } else {
+        guard let standaloneVAD else { throw CohereFailure.invalidRuntime }
+        vad = try VADAssets.pinned(directory: standaloneVAD)
+    }
+    let engine = try CohereEngine(assets: assets)
+    let vadBox = CohereVADBox(vad)
+    let detector = try SpeechDetector(assets: vad)
+    let follower = SessionFollowerController()
+    defer { follower.stop(savePrefixes: false) }
+    let lines = WhistleLineReader(fd: STDIN_FILENO)
+    while let line = try lines.next() {
+        requestID = nil
+        var shouldExit = false
+        let response: Response
+        do {
+            let request = try JSONDecoder().decode(Request.self, from: line)
+            requestID = request.id
+            let action = request.action
+            if action == "shutdown" {
+                follower.stop(savePrefixes: false)
+                response = Response(id: request.id, error: nil, code: nil)
+                shouldExit = true
+            } else if action == "stopFollow" {
+                follower.stop(savePrefixes: true)
+                response = Response(id: request.id, error: nil, code: nil)
+            } else if action == "follow" {
+                guard let meeting = request.meeting else { throw TranscriptionFailure.invalidMeeting }
+                try follower.start(
+                    directory: URL(fileURLWithPath: meeting),
+                    modelIdentity: CoherePin.transcriptModel,
+                    makeDetector: { try SpeechDetector(assets: vadBox.assets) },
+                    recognize: { try engine.transcribe(samples: $0) }
+                )
+                response = Response(id: request.id, error: nil, code: nil)
+            } else if (action == nil || action == "transcribeMeeting"), let meeting = request.meeting {
+                let meetingURL = URL(fileURLWithPath: meeting)
+                let prefixes = follower.takePrefixes(for: meetingURL)
+                try MeetingTranscriber.run(
+                    directory: meetingURL,
+                    detector: detector,
+                    model: CoherePin.transcriptModel,
+                    modelIdentity: CoherePin.transcriptModel,
+                    initialETA: 0.25,
+                    initialLanguage: "und",
+                    me: request.me ?? "Me",
+                    others: request.others ?? "The others",
+                    uiLanguage: request.uiLanguage.flatMap(CassiniLanguage.init(rawValue:)) ?? .system,
+                    precomputedPrefixes: prefixes,
+                    recognize: { try engine.transcribe(samples: $0) }
+                )
+                response = Response(id: request.id, error: nil, code: nil)
+            } else {
+                throw TranscriptionFailure.invalidMeeting
+            }
+        } catch {
+            let code: String
+            if case CohereFailure.invalidModel = error { code = "invalid-model" }
+            else { code = "transcribe-failed" }
+            response = Response(id: requestID, error: String(describing: error), code: code)
+        }
+        try emit(response)
+        if shouldExit { break }
+    }
+} catch {
+    let code: String
+    if case CohereFailure.invalidModel = error { code = "invalid-model" }
+    else { code = "transcribe-failed" }
+    try? emit(Response(id: requestID, error: String(describing: error), code: code))
+    exit(78)
+}

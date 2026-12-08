@@ -95,6 +95,8 @@ targets:
       - package: CassiniKit
         product: CassiniParakeet
       - package: CassiniKit
+        product: CassiniCohere
+      - package: CassiniKit
         product: CassiniSearch
       - target: CassiniModelDownloads
         embed: true
@@ -111,6 +113,9 @@ targets:
         link: false
         embed: false
       - target: CassiniParakeetWorker
+        link: false
+        embed: false
+      - target: CassiniCohereWorker
         link: false
         embed: false
     postBuildScripts:
@@ -147,6 +152,9 @@ targets:
         basedOnDependencyAnalysis: false
       - name: Bundle pinned Parakeet runtime and worker
         script: bash "$SRCROOT/scripts/bundle-parakeet.sh"
+        basedOnDependencyAnalysis: false
+      - name: Bundle pinned Cohere runtime and worker
+        script: bash "$SRCROOT/scripts/bundle-cohere.sh"
         basedOnDependencyAnalysis: false
       - name: Sign Sparkle nested helpers
         script: bash "$SRCROOT/scripts/sign-sparkle.sh"
@@ -361,6 +369,27 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.cassini.parakeet-worker
         OTHER_CODE_SIGN_FLAGS: "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)"
         PRODUCT_NAME: cassini-parakeet-worker
+        SKIP_INSTALL: true
+        ENABLE_HARDENED_RUNTIME: true
+  CassiniCohereWorker:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/cassini-cohere-worker
+    dependencies:
+      - package: CassiniKit
+        product: CassiniCohere
+      - package: CassiniKit
+        product: CassiniTranscription
+      - package: CassiniKit
+        product: CassiniWhistle
+      - package: CassiniKit
+        product: CassiniLibrary
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.cassini.cohere-worker
+        OTHER_CODE_SIGN_FLAGS: "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)"
+        PRODUCT_NAME: cassini-cohere-worker
         SKIP_INSTALL: true
         ENABLE_HARDENED_RUNTIME: true
   CassiniQuickLook:

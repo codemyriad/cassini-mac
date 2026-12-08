@@ -244,8 +244,8 @@ private final class OffMainModelBox: @unchecked Sendable {
                     await releaseModelOffMain(takeModel())
                     return nil
                 }
-                let engine = model == nil ? "whistle" : "parakeet"
-                let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + (model == nil ? "cassini-whistle-worker" : "cassini-parakeet-worker"))
+                let engine = model?.engineName ?? "whistle"
+                let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + (model?.workerExecutableName ?? "cassini-whistle-worker"))
                 let arguments: [String] = model.map { ["--model", $0.lease.directory.path] } ?? []
                 struct FollowRequest: Encodable { let id: String; let action: String; let meeting: String }
                 let requestData = try JSONEncoder().encode(FollowRequest(id: UUID().uuidString, action: "follow", meeting: path))
@@ -269,9 +269,9 @@ private final class OffMainModelBox: @unchecked Sendable {
                 }
                 struct FollowResponse: Decodable { let error: String?; let code: String? }
                 let decoded = try? JSONDecoder().decode(FollowResponse.self, from: reply.line)
-                if let generation = model?.generation, reply.exited, decoded?.code == "invalid-model" {
+                if let activeModel = model, reply.exited, decoded?.code == "invalid-model" {
                     await worker.terminateImmediatelyAsync(releasing: takeModel())
-                    await SpeechModelController.shared.invalidModel(generation: generation)
+                    await SpeechModelController.shared.invalidModel(engine: activeModel.engine, generation: activeModel.generation)
                     guard !Task.isCancelled, canContinue() else { return nil }
                     let whistleExe = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/cassini-whistle-worker")
                     let whistleWorker = try await Task.detached(priority: .utility) {
@@ -595,7 +595,14 @@ private final class OffMainModelBox: @unchecked Sendable {
                 case .eligible:
                     struct Request: Encodable { let id: String; let action: String; let meeting: String; let me: String; let others: String; let uiLanguage: String }
                     let input = try JSONEncoder().encode(Request(id: UUID().uuidString, action: "transcribeMeeting", meeting: meeting.folder.path, me: UXText.text("common.me"), others: UXText.text("common.theOthers"), uiLanguage: UXText.language.rawValue)) + Data([10])
-                    let desiredEngine = SpeechModelController.shared.usesParakeet && SpeechModelController.shared.downloaded ? "parakeet" : "whistle"
+                    let desiredEngine: String
+                    if SpeechModelController.shared.usesCohereNano && SpeechModelController.shared.cohereDownloaded {
+                        desiredEngine = "cohere-nano"
+                    } else if SpeechModelController.shared.usesParakeet && SpeechModelController.shared.downloaded {
+                        desiredEngine = "parakeet"
+                    } else {
+                        desiredEngine = "whistle"
+                    }
                     var fixtureOverridesWorker = false
                     #if DEBUG
                     if RecordingFixture.transcribes,
@@ -631,7 +638,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                         let reply = try await warm.worker.send(input, timeout: 24 * 60 * 60)
                         let response = try? JSONDecoder().decode(Response.self, from: reply.line)
                         if let model = warm.token, reply.exited, response?.code == "invalid-model" {
-                            await SpeechModelController.shared.invalidModel(generation: model.generation)
+                            await SpeechModelController.shared.invalidModel(engine: model.engine, generation: model.generation)
                             try Task.checkCancellation(); activeModel = "whistle"
                             let whistleWorker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/cassini-whistle-worker")
                             let fallbackResult = try await WhistleSubprocess.run(executable: whistleWorker, arguments: [], environment: WhistleEnvironment.worker(), input: input, timeout: 24 * 60 * 60)
@@ -674,9 +681,9 @@ private final class OffMainModelBox: @unchecked Sendable {
                     } else {
                         let model = try await SpeechModelController.shared.modelForNewJob()
                         defer { withExtendedLifetime(model) {} }
-                        var worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + (model == nil ? "cassini-whistle-worker" : "cassini-parakeet-worker"))
+                        var worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + (model?.workerExecutableName ?? "cassini-whistle-worker"))
                         var arguments: [String] = model.map { ["--model",$0.lease.directory.path] } ?? []
-                        activeModel = model == nil ? "whistle" : "parakeet"
+                        activeModel = model?.engineName ?? "whistle"
                         #if DEBUG
                         if SettingsFixture.id != nil, let acceptance = fixtureAcceptance {
                             await acceptance(meeting.folder,activeModel ?? "")
@@ -695,7 +702,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                         // nonzero exit, reset the choice, then retry this job in Whistle.
                         if let model, result.status != 0,
                            (try? JSONDecoder().decode(Response.self,from:result.stdout).code) == "invalid-model" {
-                            await SpeechModelController.shared.invalidModel(generation:model.generation)
+                            await SpeechModelController.shared.invalidModel(engine:model.engine,generation:model.generation)
                             try Task.checkCancellation(); activeModel = "whistle"
                             worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/cassini-whistle-worker")
                             result = try await WhistleSubprocess.run(executable:worker,arguments:[],environment:WhistleEnvironment.worker(),input:input,timeout:24 * 60 * 60)

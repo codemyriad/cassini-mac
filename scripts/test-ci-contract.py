@@ -1302,7 +1302,7 @@ class ParakeetCoverage(unittest.TestCase):
     def test_optional_golden_weights_do_not_enter_legacy_or_shipped_products(self):
         self.assertEqual(products.PRODUCTS['assets'],['build/Whistle','build/Opus'])
         self.assertEqual(products.PRODUCTS['parakeet'],['build/Parakeet','build/ParakeetModel'])
-        self.assertEqual(products.PRODUCTS['runtime'],['build/Parakeet'])
+        self.assertEqual(products.PRODUCTS['runtime'],['build/Parakeet','build/Cohere'])
         self.assertNotIn('build/ParakeetModel',products.PRODUCTS['debug'])
         self.assertNotIn('build/ParakeetModel',products.PRODUCTS['release'])
 

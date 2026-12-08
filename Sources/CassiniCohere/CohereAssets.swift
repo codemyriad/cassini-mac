@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Foundation
+import CryptoKit
+import CassiniWhistle
+import CassiniModels
+import MachO
+import Darwin
+
+public enum CohereFailure: Error, Equatable, Sendable {
+    case privacy, runtime(String), invalidModel, invalidRuntime, invalidAudio, invalidWords
+}
+
+public enum CoherePin {
+    public static let id = ModelPin.cohereNano.id
+    public static let sourceSHA256 = ModelPin.cohereNano.sourceSHA256
+    public static let transcriptModel = id + "@" + sourceSHA256
+    public static let modelFilename = "cohere-transcribe-2.0-nano-Q4_K_M.gguf"
+    public static let modelBytes: UInt64 = 334_728_224
+    public static let files: [String: (bytes: UInt64, sha256: String)] = [
+        modelFilename: (modelBytes, sourceSHA256)
+    ]
+    public static let supportedLanguages: Set<String> = [
+        "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"
+    ]
+
+    /// Cap CPU threads to min(4, physical_cores) to avoid ggml spin-wait barrier oversubscription.
+    public static func recommendedThreads(physicalCores: Int) -> Int {
+        max(1, min(4, physicalCores))
+    }
+
+    public static func physicalCoreCount() -> Int {
+        var count: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        if sysctlbyname("hw.physicalcpu", &count, &size, nil, 0) == 0, count > 0 {
+            return Int(count)
+        }
+        return max(1, ProcessInfo.processInfo.activeProcessorCount)
+    }
+
+    /// Normalize a BCP-47 tag (e.g. "en-US", "pt-BR") to one of Cohere Nano's 14 ISO codes, or nil.
+    public static func resolvedLanguage(_ language: String?) -> String? {
+        guard let raw = language?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let base = raw.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? ""
+        return supportedLanguages.contains(base) ? base : nil
+    }
+}
+
+/// Validated before dlopen or GGUF loading.
+public struct CohereAssets {
+    public let library: URL
+    public let modelFile: URL
+    public let signedBundle: SignedSpeechBundle?
+
+    private init(library: URL, modelFile: URL, signedBundle: SignedSpeechBundle? = nil) {
+        self.library = library
+        self.modelFile = modelFile
+        self.signedBundle = signedBundle
+    }
+
+    public static func forWorker(arguments: [String]) throws -> Self {
+        var count: UInt32 = 0
+        _ = _NSGetExecutablePath(nil, &count)
+        var buffer = [CChar](repeating: 0, count: Int(count))
+        guard _NSGetExecutablePath(&buffer, &count) == 0 else { throw CohereFailure.invalidRuntime }
+        let executable = URL(fileURLWithPath: String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)).resolvingSymlinksInPath()
+        let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
+        if executable.deletingLastPathComponent().lastPathComponent == "MacOS",
+           contents.lastPathComponent == "Contents",
+           contents.deletingLastPathComponent().pathExtension == "app" {
+            guard arguments.count == 2, arguments[0] == "--model" else { throw CohereFailure.invalidRuntime }
+            return try bundled(app: contents.deletingLastPathComponent(), executable: executable, model: URL(fileURLWithPath: arguments[1]))
+        }
+        guard arguments.count == 4, arguments[0] == "--runtime", arguments[2] == "--model" else { throw CohereFailure.invalidRuntime }
+        return try standalone(runtime: URL(fileURLWithPath: arguments[1]), model: URL(fileURLWithPath: arguments[3]))
+    }
+
+    public static func standalone(runtime: URL, model: URL) throws -> Self {
+        let root = runtime.resolvingSymlinksInPath()
+        let library = try contained("libtranscribe.dylib", in: root)
+        guard FileManager.default.isReadableFile(atPath: library.path) else { throw CohereFailure.invalidRuntime }
+        return try validated(library: library, model: model)
+    }
+
+    private static func bundled(app: URL, executable: URL, model: URL) throws -> Self {
+        let seal = try SignedSpeechBundle.currentWorker()
+        guard seal.app.path == app.path, seal.executable.path == executable.path else { throw CohereFailure.invalidRuntime }
+        let library = try seal.framework("libtranscribe.dylib", manifest: "Cohere")
+        return try validated(library: library, model: model, signedBundle: seal)
+    }
+
+    private static func validated(library: URL, model: URL, signedBundle: SignedSpeechBundle? = nil) throws -> Self {
+        let root = model.resolvingSymlinksInPath()
+        let file: URL
+        do {
+            file = try contained(CoherePin.modelFilename, in: root)
+            guard try digest(file, size: CoherePin.modelBytes) == CoherePin.sourceSHA256 else {
+                throw CohereFailure.invalidModel
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw CohereFailure.invalidModel
+        }
+        return .init(library: library, modelFile: file, signedBundle: signedBundle)
+    }
+
+    private static func contained(_ name: String, in root: URL) throws -> URL {
+        let url = root.appendingPathComponent(name).standardizedFileURL
+        guard url.path.hasPrefix(root.path + "/"), url.resolvingSymlinksInPath().path == url.path else {
+            throw CohereFailure.invalidRuntime
+        }
+        return url
+    }
+
+    private static func opened(_ url: URL, maximum: UInt64, exact: UInt64? = nil) throws -> FileHandle {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw CohereFailure.invalidModel }
+        var info = stat()
+        guard fstat(fd, &info) == 0,
+              info.st_mode & S_IFMT == S_IFREG,
+              info.st_size >= 0,
+              UInt64(info.st_size) <= maximum,
+              exact.map({ UInt64(info.st_size) == $0 }) ?? true else {
+            close(fd)
+            throw CohereFailure.invalidModel
+        }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    private static func digest(_ url: URL, size: UInt64) throws -> String {
+        let file = try opened(url, maximum: size, exact: size)
+        defer { try? file.close() }
+        var hash = SHA256()
+        var total: UInt64 = 0
+        while let bytes = try file.read(upToCount: 1 << 20), !bytes.isEmpty {
+            try Task.checkCancellation()
+            total += UInt64(bytes.count)
+            guard total <= size else { throw CohereFailure.invalidModel }
+            hash.update(data: bytes)
+        }
+        guard total == size else { throw CohereFailure.invalidModel }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}

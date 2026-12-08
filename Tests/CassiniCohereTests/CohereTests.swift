@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Foundation
+import Testing
+@testable import CassiniCohere
+import CassiniModels
+import CassiniLibrary
+import CassiniWhistle
+
+private final class StubCohereBackend: CohereRuntimeBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    var lastLanguage: String?
+    var lastSampleCount: Int = 0
+    var output: CohereRawOutput
+
+    init(output: CohereRawOutput) {
+        self.output = output
+    }
+
+    func decode(samples: [Float], language: String?) throws -> CohereRawOutput {
+        lock.lock()
+        lastLanguage = language
+        lastSampleCount = samples.count
+        let result = output
+        lock.unlock()
+        return result
+    }
+}
+
+struct CohereTests {
+    @Test func pinnedManifestMatchesLiveDistArtifact() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let manifestURL = root.appendingPathComponent("Cohere/model-manifest.json")
+        let data = try Data(contentsOf: manifestURL)
+        let plan = try ModelManifest.plan(data, pin: .cohereNano)
+
+        #expect(plan.pin.id == "cohere-transcribe-2-nano-q4km-v1")
+        #expect(plan.pin.sourceSHA256 == "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81")
+        #expect(plan.files.count == 1)
+        let asset = try #require(plan.files.first)
+        #expect(asset.path == CoherePin.modelFilename)
+        #expect(asset.compressedBytes == 297_453_684)
+        #expect(asset.compressedSHA256 == "6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7")
+        #expect(asset.rawBytes == 334_728_224)
+        #expect(asset.rawSHA256 == "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81")
+        #expect(asset.url.absoluteString == "https://dist.gocassini.com/models/files/6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7/cohere-transcribe-2.0-nano-Q4_K_M.gguf.zst")
+    }
+
+    @Test func cpuThreadsAreCappedToMinFourAndPhysicalCores() {
+        #expect(CoherePin.recommendedThreads(physicalCores: 0) == 1)
+        #expect(CoherePin.recommendedThreads(physicalCores: 1) == 1)
+        #expect(CoherePin.recommendedThreads(physicalCores: 2) == 2)
+        #expect(CoherePin.recommendedThreads(physicalCores: 4) == 4)
+        #expect(CoherePin.recommendedThreads(physicalCores: 6) == 4)
+        #expect(CoherePin.recommendedThreads(physicalCores: 10) == 4)
+    }
+
+    @Test func languageNormalizationMatchesFourteenSupportedLanguages() {
+        for code in ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"] {
+            #expect(CoherePin.resolvedLanguage(code) == code)
+        }
+        #expect(CoherePin.resolvedLanguage("en-US") == "en")
+        #expect(CoherePin.resolvedLanguage("pt_BR") == "pt")
+        #expect(CoherePin.resolvedLanguage("ZH-Hans") == "zh")
+        #expect(CoherePin.resolvedLanguage("und") == nil)
+        #expect(CoherePin.resolvedLanguage("sv") == nil)
+        #expect(CoherePin.resolvedLanguage("") == nil)
+        #expect(CoherePin.resolvedLanguage(nil) == nil)
+    }
+
+    @Test func wordTimestampsDecodeTenMillisecondPrecisionAndRejectInvalidBounds() throws {
+        let decoded = try CohereWords.decode([
+            .init(text: "Hello,", t0Ms: 120, t1Ms: 410),
+            .init(text: "   ", t0Ms: 410, t1Ms: 420),
+            .init(text: "world!", t0Ms: 430, t1Ms: 890)
+        ])
+        #expect(decoded.count == 2)
+        #expect(decoded[0].word == "Hello,")
+        #expect(decoded[0].start == 0.12)
+        #expect(decoded[0].end == 0.41)
+        #expect(decoded[1].word == "world!")
+        #expect(decoded[1].start == 0.43)
+        #expect(decoded[1].end == 0.89)
+
+        #expect(throws: CohereFailure.invalidWords) {
+            _ = try CohereWords.decode([.init(text: "bad", t0Ms: -10, t1Ms: 50)])
+        }
+        #expect(throws: CohereFailure.invalidWords) {
+            _ = try CohereWords.decode([.init(text: "inverted", t0Ms: 500, t1Ms: 400)])
+        }
+        #expect(throws: CohereFailure.invalidWords) {
+            _ = try CohereWords.decode([.init(text: "overflow", t0Ms: 0, t1Ms: 40_000)])
+        }
+    }
+
+    @Test func stubbedEngineValidatesAudioNormalizesLanguageAndReturnsTranscript() throws {
+        let backend = StubCohereBackend(output: .init(
+            text: "  Good morning, team.  ",
+            words: [
+                .init(text: "Good", t0Ms: 0, t1Ms: 220),
+                .init(text: "morning,", t0Ms: 240, t1Ms: 610),
+                .init(text: "team.", t0Ms: 650, t1Ms: 980)
+            ],
+            status: 18 // TRANSCRIBE_ERR_OUTPUT_TRUNCATED is result-bearing
+        ))
+        let engine = CohereEngine(backend: backend, threads: 12, useMetal: false, defaultLanguage: "en-GB")
+        #expect(engine.threads == 4)
+        #expect(!engine.usesMetal)
+
+        let pcm = [Float](repeating: 0.01, count: 16_000)
+        let transcript = try engine.transcribe(samples: pcm)
+        #expect(backend.lastLanguage == "en")
+        #expect(backend.lastSampleCount == 16_000)
+        #expect(transcript.text == "Good morning, team.")
+        #expect(transcript.language == "en")
+        let words = try #require(transcript.words)
+        #expect(words.count == 3)
+        #expect(words[1].word == "morning,")
+        #expect(words[1].start == 0.24)
+        #expect(words[1].end == 0.61)
+
+        #expect(throws: CohereFailure.invalidAudio) { _ = try engine.transcribe(samples: []) }
+        #expect(throws: CohereFailure.invalidAudio) { _ = try engine.transcribe(samples: [Float.nan]) }
+        #expect(throws: CohereFailure.invalidAudio) { _ = try engine.transcribe(samples: [Float](repeating: 0, count: 480_001)) }
+    }
+
+    @Test func cohereNanoNeverAutoPromotesAndFallsBackCleanly() {
+        var adoption = SpeechModelAdoption()
+        #expect(adoption.choice == .whistle)
+        // Cannot select Cohere before verification.
+        adoption.choose(.cohereNano)
+        #expect(adoption.choice == .whistle)
+
+        // Verification makes it selectable without auto-promoting.
+        adoption.cohereVerified(CoherePin.sourceSHA256)
+        #expect(adoption.choice == .whistle)
+
+        // Explicit choice works and survives Parakeet unavailability.
+        adoption.choose(.cohereNano)
+        #expect(adoption.choice == .cohereNano)
+        adoption.unavailable()
+        #expect(adoption.choice == .cohereNano)
+
+        // Removing/invalidating Cohere falls back to Whistle.
+        adoption.cohereUnavailable()
+        #expect(adoption.choice == .whistle)
+        adoption.choose(.cohereNano)
+        #expect(adoption.choice == .whistle)
+
+        // Parakeet stays the recommended default when installed alongside Cohere.
+        adoption.cohereVerified(CoherePin.sourceSHA256)
+        adoption.verified("parakeet-rev")
+        #expect(adoption.choice == .parakeet)
+        adoption.cohereUnavailable()
+        #expect(adoption.choice == .parakeet)
+    }
+
+    @Test func recordingDetailsRendersCohereNanoParakeetAndWhistleFromSharedCatalog() {
+        let locale = Locale(identifier: "en_GB")
+        let cohere = RecordingDetailsReport(.init(lifecycle: .saved, title: "Sync", session: nil, transcriptModel: CoherePin.transcriptModel))
+        #expect(cohere.transcriptModel?.render(language: .en, locale: locale) == "Cohere Transcribe 2 Nano")
+
+        let parakeet = RecordingDetailsReport(.init(lifecycle: .saved, title: "Sync", session: nil, transcriptModel: "parakeet-ultra-0.6b-int8-v2@50c15b94ea9cb1c2f8dbcdcbc0f15b450169154deeb206923cb5388f60892366"))
+        #expect(parakeet.transcriptModel?.render(language: .en, locale: locale) == "Parakeet Ultra")
+
+        let whistle = RecordingDetailsReport(.init(lifecycle: .saved, title: "Sync", session: nil, transcriptModel: "whistle"))
+        #expect(whistle.transcriptModel?.render(language: .en, locale: locale) == "Whistle")
+
+        let none = RecordingDetailsReport(.init(lifecycle: .saved, title: "Sync", session: nil, transcriptModel: nil))
+        #expect(none.transcriptModel == nil)
+    }
+}

@@ -368,6 +368,8 @@ private struct SettingsTranscriptionView: View {
     @State private var weightSize = ""
     @State private var downloadBytes: Int64 = 0
     @State private var installedBytes: Int64 = 0
+    @State private var cohereDownloadBytes: Int64 = 0
+    @State private var cohereInstalledBytes: Int64 = 0
     var body: some View {
         SettingsPage(footnote: "settings.transcription.footnote") {
             VStack(alignment:.leading,spacing:0) {
@@ -381,7 +383,7 @@ private struct SettingsTranscriptionView: View {
                 ParakeetDefaultNotice()
                 VStack(spacing:0) {
                     HStack(alignment:.top,spacing:12) {
-                        SpeechRadio(selected:!models.usesParakeet,label:UXText.text("models.whistle.name")) { models.chooseParakeet(false) }
+                        SpeechRadio(selected:models.usesWhistle,label:UXText.text("models.whistle.name")) { models.choose(.whistle) }
                             .frame(width:15,height:15).padding(.top,1).accessibilityIdentifier("settings-whistle-radio")
                         VStack(alignment:.leading,spacing:2) {
                             HStack(alignment:.firstTextBaseline,spacing:6) {
@@ -391,7 +393,7 @@ private struct SettingsTranscriptionView: View {
                             Text(UXText.text("models.whistle.description.short"))
                                 .font(.system(size:11.5)).foregroundStyle(CassiniTheme.ink2)
                                 .fixedSize(horizontal:false,vertical:true)
-                            if !models.usesParakeet {
+                            if models.usesWhistle {
                                 Text(UXText.text("models.status.inUse"))
                                     .font(.system(size:11.5,weight:.medium)).foregroundStyle(CassiniTheme.success)
                             }
@@ -400,11 +402,11 @@ private struct SettingsTranscriptionView: View {
                         Text(UXText.text("models.builtIn"))
                             .font(.system(size:11.5)).foregroundStyle(CassiniTheme.ink2).padding(.top,2)
                     }.padding(.horizontal,12).padding(.vertical,10).frame(maxWidth:.infinity,alignment:.leading)
-                        .background(!models.usesParakeet ? CassiniTheme.accentTint.opacity(0.6) : Color.clear)
+                        .background(models.usesWhistle ? CassiniTheme.accentTint.opacity(0.6) : Color.clear)
                         .accessibilityElement(children:.contain).accessibilityIdentifier("settings-whistle-row")
                     Divider().padding(.horizontal,10)
                     HStack(alignment:.top,spacing:12) {
-                        SpeechRadio(selected:models.usesParakeet,label:UXText.text("models.parakeetUltra.name")) { models.chooseParakeet(true) }
+                        SpeechRadio(selected:models.usesParakeet,label:UXText.text("models.parakeetUltra.name")) { models.choose(.parakeet) }
                             .frame(width:15,height:15).padding(.top,1).disabled(!models.downloaded)
                             .accessibilityIdentifier("settings-parakeet-radio")
                         VStack(alignment:.leading,spacing:2) {
@@ -444,11 +446,58 @@ private struct SettingsTranscriptionView: View {
                     }.padding(.horizontal,12).padding(.vertical,10).frame(maxWidth:.infinity,alignment:.leading)
                         .background(models.usesParakeet ? CassiniTheme.accentTint.opacity(0.6) : Color.clear)
                         .accessibilityElement(children:.contain).accessibilityIdentifier("settings-parakeet-row")
+                    Divider().padding(.horizontal,10)
+                    HStack(alignment:.top,spacing:12) {
+                        SpeechRadio(selected:models.usesCohereNano,label:UXText.text("models.cohereNano.name")) { models.choose(.cohereNano) }
+                            .frame(width:15,height:15).padding(.top,1).disabled(!models.cohereDownloaded)
+                            .accessibilityIdentifier("settings-cohere-radio")
+                        VStack(alignment:.leading,spacing:2) {
+                            HStack(alignment:.firstTextBaseline,spacing:6) {
+                                Text(UXText.text("models.cohereNano.name")).fontWeight(.semibold)
+                                if !models.cohereDownloaded {
+                                    Text(UXText.text("format.size.download",["size":LibraryFormat.size(bytes:cohereDownloadBytes)]))
+                                        .font(.system(size:11.5)).foregroundStyle(CassiniTheme.ink2)
+                                }
+                            }
+                            Text(UXText.text("models.cohereNano.description.short"))
+                                .font(.system(size:11.5)).foregroundStyle(CassiniTheme.ink2)
+                                .fixedSize(horizontal:false,vertical:true)
+                            Text(UXText.text("models.cohereNano.tradeoffNote"))
+                                .font(.system(size:11)).foregroundStyle(CassiniTheme.ink2)
+                                .fixedSize(horizontal:false,vertical:true)
+                                .padding(.top,2)
+                                .accessibilityIdentifier("settings-cohere-tradeoff")
+                            if let progress = models.cohereProgress {
+                                ProgressView(value:progress).accessibilityLabel(UXText.text("models.downloading.a11y",["model":UXText.text("models.cohereNano.name")]))
+                                Text(UXText.text("models.status.downloading",["percent":String(Int(progress * 100))])).font(.system(size:11)).foregroundStyle(CassiniTheme.ink2)
+                            } else if models.cohereDownloaded {
+                                Text(UXText.text(models.usesCohereNano ? "models.status.inUse" : "models.status.downloaded"))
+                                    .font(.system(size:11.5,weight:.medium)).foregroundStyle(models.usesCohereNano ? CassiniTheme.success : CassiniTheme.ink2)
+                            }
+                        }
+                        Spacer(minLength:4)
+                        if models.cohereProgress != nil {
+                            Button(UXText.text("common.cancel")) { models.cancelCohereDownload() }.accessibilityIdentifier("settings-cancel-cohere")
+                        } else if models.cohereDownloaded {
+                            Button(UXText.text("models.remove")) { models.requestCohereRemoval() }
+                                .buttonStyle(.borderless)
+                                .font(.system(size:12))
+                                .foregroundStyle(CassiniTheme.ink2)
+                                .padding(.top,2)
+                                .disabled(!models.canRemoveCohere)
+                                .accessibilityIdentifier("settings-remove-cohere")
+                        } else {
+                            Button(UXText.text(models.cohereFailedDownload ? "common.retry" : "models.download")) { models.downloadCohereNano() }
+                                .disabled(models.cohereBusy).accessibilityIdentifier("settings-download-cohere")
+                        }
+                    }.padding(.horizontal,12).padding(.vertical,10).frame(maxWidth:.infinity,alignment:.leading)
+                        .background(models.usesCohereNano ? CassiniTheme.accentTint.opacity(0.6) : Color.clear)
+                        .accessibilityElement(children:.contain).accessibilityIdentifier("settings-cohere-row")
                 }.background(CassiniTheme.surface,in:RoundedRectangle(cornerRadius:10))
                     .clipShape(RoundedRectangle(cornerRadius:10))
                     .overlay(RoundedRectangle(cornerRadius:10).stroke(CassiniTheme.lineSoft,lineWidth:1))
                 if let message = models.message {
-                    Text(message).font(.system(size:12)).foregroundStyle(models.failedDownload ? CassiniTheme.warnInk : CassiniTheme.ink2)
+                    Text(message).font(.system(size:12)).foregroundStyle((models.failedDownload || models.cohereFailedDownload) ? CassiniTheme.warnInk : CassiniTheme.ink2)
                         .fixedSize(horizontal:false,vertical:true).padding(.top,6).padding(.horizontal,4)
                         .accessibilityIdentifier("settings-model-message")
                 }
@@ -472,8 +521,13 @@ private struct SettingsTranscriptionView: View {
                 url.flatMap { try? $0.resourceValues(forKeys:[.fileSizeKey]).fileSize }
             }.value
             if let bytes { weightSize = LibraryFormat.size(bytes:Int64(bytes)) }
-            (downloadBytes, installedBytes) = await Task.detached(priority:.utility) {
-                (SpeechModelController.downloadBytes, SpeechModelController.installedBytes)
+            (downloadBytes, installedBytes, cohereDownloadBytes, cohereInstalledBytes) = await Task.detached(priority:.utility) {
+                (
+                    SpeechModelController.downloadBytes,
+                    SpeechModelController.installedBytes,
+                    SpeechModelController.cohereDownloadBytes,
+                    SpeechModelController.cohereInstalledBytes
+                )
             }.value
             await models.refresh()
             await SavedVoicesController.shared.refresh()
@@ -490,6 +544,16 @@ private struct SettingsTranscriptionView: View {
                 .keyboardShortcut(.defaultAction)
         } message: {
             Text(UXText.text("confirm.removeModel.body",["size":LibraryFormat.size(bytes:installedBytes)]))
+        }
+        .alert(
+            UXText.text("confirm.removeModel.title",["model":UXText.text("models.cohereNano.name")]),
+            isPresented:$models.confirmingCohereRemoval
+        ) {
+            Button(UXText.text("confirm.removeModel.primary"),role:.destructive) { models.confirmCohereRemoval() }
+            Button(UXText.text("common.cancel"),role:.cancel) { models.cancelCohereRemoval() }
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text(UXText.text("confirm.removeModel.body",["size":LibraryFormat.size(bytes:cohereInstalledBytes)]))
         }
     }
 }
