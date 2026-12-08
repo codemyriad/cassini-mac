@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
+import Darwin
 import CassiniKit
 
 /// D116 (D-1289): a portable marked moment in a meeting's timeline.
@@ -182,6 +183,9 @@ public enum MeetingMoments {
 
     /// Persists a newly marked moment into `meeting.json` under the folder lock.
     /// Skips writing (and keeps revision unchanged) if an existing moment is within 1 s.
+    /// For pre-D116 received meetings whose `meeting.json` has no `moments` key yet,
+    /// hydrates absent local moments from the trusted `original.opus` before editing
+    /// (preserving explicit `[]` as intentional deletion).
     @discardableResult
     public static func mark(
         atMs: Int64,
@@ -195,16 +199,17 @@ public enum MeetingMoments {
         var resultMoments: [MeetingMoment] = []
         var wasAdded = false
         try MeetingMetadataWriter(directory: directory, id: meetingID).transaction(skippingUnchanged: true) { document in
-            let existing = document["moments"] as? [[String: Any]] ?? []
+            let existingEntries = resolvedEntries(from: document, in: directory) ?? []
+            let existing = existingEntries.map(\.dictionary)
             let existingTimes = existing.compactMap { ($0["atMs"] as? NSNumber)?.int64Value }
             if existingTimes.contains(where: { distance($0, clamped) < dedupeWindowMs }) || existing.count >= maxItems {
-                resultMoments = decodeDictionaries(existing)
+                resultMoments = decodeEntries(existingEntries)
                 wasAdded = false
                 return
             }
             var updated = normalizeDictionaries(existing, makeID: makeID)
             var entry: [String: Any] = ["id": momentID, "atMs": clamped]
-            if let cleaned = normalizedLabel(label) {
+            if let cleaned = normalizedLabel(label), cleaned.unicodeScalars.count <= 500 {
                 entry["label"] = cleaned
             }
             updated.append(entry)
@@ -216,8 +221,11 @@ public enum MeetingMoments {
         return (resultMoments, wasAdded)
     }
 
-    /// Removes a marked moment by `id` from `meeting.json` under the folder lock.
-    /// Removes the `moments` key when the last moment is deleted so absence is preserved.
+    /// Removes a marked moment by `id` (or scanner-assigned legacy `missing-<offset>-<atMs>`
+    /// identity) from `meeting.json` under the folder lock.
+    /// Hydrates absent local moments from the trusted `original.opus` for pre-D116 received
+    /// meetings, persists UUIDs for remaining entries, and records explicit `[]` (received)
+    /// or removes the `moments` key (own) when the last moment is deleted.
     @discardableResult
     public static func remove(
         momentID: String,
@@ -227,13 +235,15 @@ public enum MeetingMoments {
     ) throws -> [MeetingMoment] {
         var resultMoments: [MeetingMoment] = []
         try MeetingMetadataWriter(directory: directory, id: meetingID).transaction(skippingUnchanged: true) { document in
-            guard let existing = document["moments"] as? [[String: Any]] else {
+            guard let existingEntries = resolvedEntries(from: document, in: directory) else {
                 resultMoments = []
                 return
             }
-            let filtered = existing.filter { ($0["id"] as? String) != momentID }
-            guard filtered.count != existing.count else {
-                resultMoments = decodeDictionaries(existing)
+            let filtered = existingEntries.filter { entry in
+                effectiveID(for: entry.dictionary, offset: entry.offset) != momentID
+            }
+            guard filtered.count != existingEntries.count else {
+                resultMoments = decodeEntries(existingEntries)
                 return
             }
             if filtered.isEmpty {
@@ -244,7 +254,7 @@ public enum MeetingMoments {
                 }
                 resultMoments = []
             } else {
-                let normalized = sortDictionaries(normalizeDictionaries(filtered, makeID: makeID))
+                let normalized = sortDictionaries(normalizeDictionaries(filtered.map(\.dictionary), makeID: makeID))
                 document["moments"] = normalized
                 resultMoments = decodeDictionaries(normalized)
             }
@@ -339,6 +349,56 @@ public enum MeetingMoments {
         }
     }
 
+    private static func resolvedEntries(
+        from document: [String: Any],
+        in directory: URL
+    ) -> [(offset: Int, dictionary: [String: Any])]? {
+        if let stored = document["moments"] as? [[String: Any]] {
+            return stored.enumerated().map { ($0.offset, $0.element) }
+        }
+        return hydratedOriginalMoments(from: document, in: directory)
+    }
+
+    private static func hydratedOriginalMoments(
+        from document: [String: Any],
+        in directory: URL
+    ) -> [(offset: Int, dictionary: [String: Any])]? {
+        guard let received = document["received"] as? [String: Any],
+              let originalName = received["originalName"] as? String,
+              let url = try? safeFile(originalName, in: directory),
+              let (fd, _) = try? openRegular(url) else {
+            return nil
+        }
+        defer { Darwin.close(fd) }
+        guard let data = try? regularData(fd),
+              let file = try? CassiniReader.read(data),
+              file.state == .ok,
+              let rawMoments = read(from: file.manifest?.raw["x"]?["codemyriad.io"]) else {
+            return nil
+        }
+        var hydrated: [(offset: Int, dictionary: [String: Any])] = []
+        hydrated.reserveCapacity(min(rawMoments.count, maxItems))
+        for (offset, item) in rawMoments.enumerated() {
+            guard item.object != nil,
+                  let atMsInt = item["atMs"]?.int else { continue }
+            let atMs = Int64(atMsInt)
+            guard (0...AppMetadata.safe).contains(atMs) else { continue }
+            guard let encoded = try? item.encoded(maximumBytes: MeetingMetadataLimit.bytes),
+                  let dict = try? JSONSerialization.jsonObject(with: encoded) as? [String: Any] else { continue }
+            hydrated.append((offset, dict))
+            if hydrated.count == maxItems { break }
+        }
+        return hydrated
+    }
+
+    private static func effectiveID(for item: [String: Any], offset: Int) -> String? {
+        if let rawID = item["id"] as? String, !rawID.isEmpty {
+            return rawID
+        }
+        guard let atMs = (item["atMs"] as? NSNumber)?.int64Value else { return nil }
+        return "missing-\(offset)-\(atMs)"
+    }
+
     private static func distance(_ a: Int64, _ b: Int64) -> Int64 {
         a >= b ? a - b : b - a
     }
@@ -347,11 +407,11 @@ public enum MeetingMoments {
         items.map { item in
             var copy = item
             let rawID = copy["id"] as? String
-            if rawID == nil || rawID!.isEmpty {
+            if rawID == nil || rawID!.isEmpty || rawID!.unicodeScalars.count > 256 {
                 copy["id"] = makeID()
             }
             if let rawLabel = copy["label"] as? String {
-                if let cleaned = normalizedLabel(rawLabel) {
+                if rawLabel.unicodeScalars.count <= 500, let cleaned = normalizedLabel(rawLabel) {
                     copy["label"] = cleaned
                 } else {
                     copy.removeValue(forKey: "label")
@@ -372,12 +432,15 @@ public enum MeetingMoments {
     }
 
     private static func decodeDictionaries(_ items: [[String: Any]]) -> [MeetingMoment] {
+        decodeEntries(items.enumerated().map { ($0.offset, $0.element) })
+    }
+
+    private static func decodeEntries(_ items: [(offset: Int, dictionary: [String: Any])]) -> [MeetingMoment] {
         var entries: [(Int, MeetingMoment)] = []
         entries.reserveCapacity(items.count)
-        for (offset, item) in items.enumerated() {
-            guard let atMs = (item["atMs"] as? NSNumber)?.int64Value else { continue }
-            let rawID = item["id"] as? String
-            let id = (rawID?.isEmpty == false) ? rawID! : "missing-\(offset)-\(atMs)"
+        for (offset, item) in items {
+            guard let atMs = (item["atMs"] as? NSNumber)?.int64Value,
+                  let id = effectiveID(for: item, offset: offset) else { continue }
             let label = normalizedLabel(item["label"] as? String)
             entries.append((offset, MeetingMoment(id: id, atMs: atMs, label: label)))
         }

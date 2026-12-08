@@ -122,6 +122,113 @@ import CassiniRecording
         #expect(merged.namespace["passthrough"]?["moments"] == nil)
     }
 
+    @Test func prePRImportedMeetingHydratesOriginalMomentsOnMarkAndReexportWhilePreservingExplicitEmpty() throws {
+        let opusURL = try fixtureURL("marked-moments", ext: "opus")
+        let file = try CassiniReader.read(contentsOf: opusURL)
+        let originalNS = try #require(file.manifest?.raw["x"]?["codemyriad.io"])
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MomentsPrePRUpgrade-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Simulate a meeting imported before this PR: original.opus has moments, meeting.json has no `moments` field.
+        let imported = try LibraryImport.copy(opusURL, into: root)
+        try MeetingMetadataWriter(directory: imported.folder, id: imported.id).transaction { doc in
+            doc.removeValue(forKey: "moments")
+        }
+
+        // Scanner hydrates original moments when local `moments` is absent.
+        let scanned = try #require(LibraryScanner(root: root).meeting(at: imported.folder))
+        #expect(scanned.moments.map(\.atMs) == [0, 4500, 14000])
+        let revBeforeDedupe = scanned.metadataRevision
+
+        // Marking within 1 s of an original moment dedupes without rewriting meeting.json.
+        let deduped = try MeetingMoments.mark(atMs: 4900, in: imported.folder, id: imported.id)
+        #expect(!deduped.added)
+        #expect(deduped.moments.map(\.atMs) == [0, 4500, 14000])
+        let afterDedupe = try #require(LibraryScanner(root: root).meeting(at: imported.folder))
+        #expect(afterDedupe.metadataRevision == revBeforeDedupe)
+
+        // Adding a new mark hydrates all original moments plus the new one and re-exports all four.
+        let marked = try MeetingMoments.mark(
+            atMs: 9000,
+            in: imported.folder,
+            id: imported.id,
+            momentID: "50000000-0000-4000-8000-000000000009"
+        )
+        #expect(marked.added)
+        #expect(marked.moments.map(\.atMs) == [0, 4500, 9000, 14000])
+
+        let reloaded = try #require(LibraryScanner(root: root).meeting(at: imported.folder))
+        #expect(reloaded.moments.map(\.atMs) == [0, 4500, 9000, 14000])
+
+        let merged = try CodemyriadNamespace.merged(
+            originalNS,
+            with: reloaded,
+            originalNotes: file.manifest?.raw["x"]?["gocassini.com"]?["notes"]
+        )
+        let exportedMoments = try #require(merged.namespace["meeting"]?["moments"]?.array)
+        #expect(exportedMoments.map { $0["atMs"]?.int } == [0, 4500, 9000, 14000])
+        #expect(exportedMoments[3]["futureMeta"]?["source"]?.string == "ios")
+        #expect(merged.namespace["passthrough"]?["moments"] == nil)
+
+        // Deleting all moments writes explicit `[]`, which is preserved as intentional deletion on scan and subsequent mark.
+        for moment in reloaded.moments {
+            _ = try MeetingMoments.remove(momentID: moment.id, in: imported.folder, id: imported.id)
+        }
+        let afterClear = try #require(LibraryScanner(root: root).meeting(at: imported.folder))
+        #expect(afterClear.moments.isEmpty)
+
+        let afterReMark = try MeetingMoments.mark(
+            atMs: 7000,
+            in: imported.folder,
+            id: imported.id,
+            momentID: "50000000-0000-4000-8000-000000000007"
+        )
+        #expect(afterReMark.added)
+        #expect(afterReMark.moments.map(\.atMs) == [7000])
+    }
+
+    @Test func prePRImportedPassthroughMeetingSupportsRemovingLegacyMomentAndReexporting() throws {
+        let opusURL = try fixtureURL("marked-moments-passthrough", ext: "opus")
+        let file = try CassiniReader.read(contentsOf: opusURL)
+        let originalNS = try #require(file.manifest?.raw["x"]?["codemyriad.io"])
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MomentsPrePRPassthrough-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let imported = try LibraryImport.copy(opusURL, into: root)
+        try MeetingMetadataWriter(directory: imported.folder, id: imported.id).transaction { doc in
+            doc.removeValue(forKey: "moments")
+        }
+
+        let scanned = try #require(LibraryScanner(root: root).meeting(at: imported.folder))
+        #expect(scanned.moments.map(\.atMs) == [1200, 6000, 12000])
+        #expect(scanned.moments[0].id.hasPrefix("missing-"))
+
+        // Remove the scanner-returned legacy moment without an ID before any normalization has happened.
+        let remaining = try MeetingMoments.remove(momentID: scanned.moments[0].id, in: imported.folder, id: imported.id)
+        #expect(remaining.map(\.atMs) == [6000, 12000])
+        #expect(remaining.allSatisfy { UUID(uuidString: $0.id) != nil })
+
+        let added = try MeetingMoments.mark(
+            atMs: 20000,
+            in: imported.folder,
+            id: imported.id,
+            momentID: "60000000-0000-4000-8000-000000000020"
+        )
+        #expect(added.added)
+        #expect(added.moments.map(\.atMs) == [6000, 12000, 20000])
+
+        let reloaded = try #require(LibraryScanner(root: root).meeting(at: imported.folder))
+        let merged = try CodemyriadNamespace.merged(originalNS, with: reloaded, originalNotes: nil)
+        #expect(merged.namespace["passthrough"]?["moments"] == nil)
+        #expect(merged.namespace["passthrough"]?["legacyAppKey"]?.int == 42)
+        let exportedMoments = try #require(merged.namespace["meeting"]?["moments"]?.array)
+        #expect(exportedMoments.map { $0["atMs"]?.int } == [6000, 12000, 20000])
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CASSINI_OPUS_ASSETS"] != nil))
     func realOpusRoundTripPreservesMarkedMomentsAndExcludesPassthrough() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MomentsRealOpus-" + UUID().uuidString)

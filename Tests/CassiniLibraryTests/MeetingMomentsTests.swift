@@ -141,6 +141,59 @@ import CassiniRecording
         #expect(finalJSON["moments"] == nil)
     }
 
+    @Test func removingScannerReturnedLegacyMomentWithoutIDsRemovesEntryAndPersistsUUIDs() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MomentsLegacyRemove-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let session = try RecordingSession(parent: root, title: "Legacy marks", source: "macos")
+        try session.addTrack(id: "mic", label: "Me", kind: "microphone", sampleRate: 16000, channels: 1)
+        try session.appendNative(id: "mic", pcm: Data(repeating: 1, count: 16000), offsetMs: 0)
+        try session.finish()
+
+        // Seed two unsorted legacy moments with no IDs, before any write normalizes them.
+        try MeetingMetadataWriter(directory: session.directory, id: session.manifest.id).transaction { doc in
+            doc["moments"] = [
+                ["atMs": 9000, "label": "Keep me", "futureMeta": ["origin": "legacy-keep"]],
+                ["atMs": 5000, "label": "Moment at 0:05"],
+            ]
+        }
+
+        let scanned = try #require(LibraryScanner(root: root).meeting(at: session.directory))
+        #expect(scanned.moments.map(\.atMs) == [5000, 9000])
+        #expect(scanned.moments[0].id == "missing-1-5000")
+        #expect(scanned.moments[1].id == "missing-0-9000")
+
+        // Removing the scanner-returned synthetic ID removes that entry and assigns a UUID to the remaining one.
+        let remaining = try MeetingMoments.remove(
+            momentID: scanned.moments[0].id,
+            in: session.directory,
+            id: session.manifest.id,
+            makeID: { "30000000-0000-4000-8000-000000000009" }
+        )
+        #expect(remaining.count == 1)
+        #expect(remaining[0] == MeetingMoment(id: "30000000-0000-4000-8000-000000000009", atMs: 9000, label: "Keep me"))
+
+        let afterFirstRemove = try JSONParser.parse(Data(contentsOf: session.directory.appendingPathComponent("meeting.json")))
+        let persisted = try #require(afterFirstRemove["moments"]?.array)
+        #expect(persisted.count == 1)
+        #expect(persisted[0]["id"]?.string == "30000000-0000-4000-8000-000000000009")
+        #expect(persisted[0]["atMs"]?.int == 9000)
+        #expect(persisted[0]["label"]?.string == "Keep me")
+        #expect(persisted[0]["futureMeta"]?["origin"]?.string == "legacy-keep")
+
+        // Removing a sole legacy moment (no prior normalization) removes the moments key cleanly.
+        try MeetingMetadataWriter(directory: session.directory, id: session.manifest.id).transaction { doc in
+            doc["moments"] = [["atMs": 5000]]
+        }
+        let soleScanned = try #require(LibraryScanner(root: root).meeting(at: session.directory))
+        #expect(soleScanned.moments.map(\.id) == ["missing-0-5000"])
+        let afterSoleRemove = try MeetingMoments.remove(momentID: soleScanned.moments[0].id, in: session.directory, id: session.manifest.id)
+        #expect(afterSoleRemove.isEmpty)
+        let finalJSON = try JSONParser.parse(Data(contentsOf: session.directory.appendingPathComponent("meeting.json")))
+        #expect(finalJSON["moments"] == nil)
+    }
+
     @Test func previewIndexHandlesUnsortedTurnsZeroDurationAndPositionZero() {
         let items: [LibraryTranscriptItem] = [
             // Out-of-order canonical items + zero-duration item at 0

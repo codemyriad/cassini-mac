@@ -167,6 +167,10 @@ public struct LibraryScanner: Sendable {
                                 if let speakerID = entry["id"]?.string { embeddedBackground.insert(speakerID) }
                             }
                         }
+                        if metadata?.moments == nil,
+                           let embeddedMoments = MeetingMoments.read(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
+                            meeting.moments = MeetingMoments.decodedMoments(from: embeddedMoments)
+                        }
                     }
                 }
             } catch { meeting.issues.append(.invalidAudio) }
