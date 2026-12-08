@@ -71,7 +71,7 @@ struct MeetingView: View {
         }
     }
     private var transcriptContent: some View {
-        LazyVStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
             if !isTranscribing && meeting.canWriteDown && meeting.state.transcript == .none {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(UXText.mac("imported.notTranscribed"))
@@ -882,12 +882,14 @@ private struct MeetingTranscriptRows: View {
             .help(UXText.text("common.autoTag.tooltip"))
     }
     var body: some View {
-        ForEach(model.displayEntries) { entry in
-            switch entry {
-            case .turn(let turnID):
-                if model.turns.indices.contains(turnID) { turnRow(model.turns[turnID]) }
-            case .backgroundRun(let id, let turnIDs, let distinctVoiceCount):
-                backgroundRunSection(id: id, turnIDs: turnIDs, distinctVoiceCount: distinctVoiceCount)
+        LazyVStack(alignment: .leading, spacing: 14) {
+            ForEach(model.displayEntries) { entry in
+                switch entry {
+                case .turn(let turnID):
+                    if model.turns.indices.contains(turnID) { turnRow(model.turns[turnID]) }
+                case .backgroundRun(let id, let turnIDs, let distinctVoiceCount):
+                    backgroundRunSection(id: id, turnIDs: turnIDs, distinctVoiceCount: distinctVoiceCount)
+                }
             }
         }
     }
