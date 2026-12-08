@@ -35,8 +35,10 @@ for name in ('recordingComfort', 'sameNameCaptureIsolation', 'shortcutRegistered
     assert report[name] is True, (name, report)
 menu = report['menu']
 assert menu['assertionHeld'] is True and menu['levels'][0]['silent'] is True
-assert [action['id'] for action in menu['actions']] == ['stop', 'open', 'settings', 'quit']
-assert menu['actions'][0]['shortcut'] == '⌥⌘R'
+assert [action['id'] for action in menu['actions']] == ['markMoment', 'stop', 'open', 'settings', 'quit']
+actions_by_id = {action['id']: action for action in menu['actions']}
+assert actions_by_id['markMoment']['shortcut'] == '⇧⌘M'
+assert actions_by_id['stop']['shortcut'] == '⌥⌘R'
 (args.output/'recording-comfort.json').write_text(json.dumps(report, indent=2)+'\n')
 (args.output/'recording-menu.json').write_text(json.dumps(menu, indent=2)+'\n')
 print('PASS real RAM capture, title, preserved notes, 20-second silence, global registration, IOPM lease and Stop/Saving')

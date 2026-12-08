@@ -158,7 +158,7 @@ class MacScreenshotDiffIntegration(unittest.TestCase):
             )
         (light_src / "tree.txt").write_text("ax tree", encoding="utf-8")
         (light_src / "menu.json").write_text(
-            json.dumps({"assertionHeld": True, "actions": [{"id": i} for i in ("stop", "open", "settings", "quit")]}),
+            json.dumps({"assertionHeld": True, "actions": [{"id": i} for i in ("markMoment", "stop", "open", "settings", "quit")]}),
             encoding="utf-8",
         )
         manifest.append(
