@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import CassiniLibrary
+import AppKit
 import SwiftUI
 
 struct MeetingView: View {
@@ -162,6 +163,9 @@ struct MeetingView: View {
                 .padding(.horizontal, 44)
                 .padding(.top, 12 + topFindHeaderPadding)
                 .padding(.bottom, 16)
+                .background {
+                    LegacyScrollBarTopInsetBridge(topInset: model.find.visible ? findBarHeight : 0)
+                }
             }
             .scrollPosition($scrollPosition)
             .contentMargins(.top, model.find.visible ? findBarHeight : 0, for: .scrollIndicators)
@@ -895,5 +899,61 @@ private struct MeetingTranscriptRows: View {
                 }
             }
         }
+    }
+}
+
+/// On macOS 15, SwiftUI ignores `.contentMargins(.top, ..., for: .scrollIndicators)` on AppKit
+/// `NSScrollView`; setting `scrollerInsets.top` directly keeps the scroll bar below the Find bar
+/// without touching `contentInsets` or shifting the transcript scroll offset.
+private struct LegacyScrollBarTopInsetBridge: NSViewRepresentable {
+    let topInset: CGFloat
+
+    private static var usesAppKitScrollerInsets: Bool {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) { return false }
+        return true
+        #else
+        return true
+        #endif
+    }
+
+    final class ProbeView: NSView {
+        var topInset: CGFloat = 0 {
+            didSet { apply() }
+        }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            apply()
+        }
+        func apply() {
+            guard LegacyScrollBarTopInsetBridge.usesAppKitScrollerInsets else { return }
+            var cursor: NSView? = self
+            while let view = cursor {
+                if let scrollView = view as? NSScrollView {
+                    var insets = scrollView.scrollerInsets
+                    if abs(insets.top - topInset) > 0.5 {
+                        insets.top = topInset
+                        scrollView.scrollerInsets = insets
+                        scrollView.tile()
+                    }
+                    return
+                }
+                cursor = view.superview
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView(frame: .zero)
+        view.topInset = topInset
+        return view
+    }
+
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        nsView.topInset = topInset
     }
 }
