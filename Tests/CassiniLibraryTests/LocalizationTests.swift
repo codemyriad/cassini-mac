@@ -99,6 +99,23 @@ import Testing
         #expect(strings.text("speakers.when.times",["count":"1","position":"00:25:18"],language:.fr) == "1 fois, à 00:25:18")
         #expect(strings.text("speakers.when.times",["count":"4","position":"00:01:02"],language:.en) == "4 times, first at 00:01:02")
     }
+    @Test func downloadedModelRemovalConfirmationCopyResolvesInAllLanguages() {
+        let strings = LibraryLocalization.shared
+        #expect(strings.text("models.remove",language:.en) == "Remove…")
+        #expect(strings.text("confirm.removeModel.title",["model":"Parakeet Ultra"],language:.en) == "Remove Parakeet Ultra?")
+        #expect(strings.text("confirm.removeModel.body",["size":"640 MB"],language:.en) == "Its files (640 MB) are deleted. You can download it again later.")
+        #expect(strings.text("confirm.removeModel.primary",language:.en) == "Remove")
+        for language in CassiniLanguage.allCases {
+            let trigger = strings.text("models.remove",language:language)
+            let title = strings.text("confirm.removeModel.title",["model":"Parakeet Ultra"],language:language)
+            let body = strings.text("confirm.removeModel.body",["size":"640 MB"],language:language)
+            let primary = strings.text("confirm.removeModel.primary",language:language)
+            #expect(trigger.hasSuffix("…"),"\(language)")
+            #expect(title.contains("Parakeet Ultra") && !title.contains("{model}"),"\(language)")
+            #expect(body.contains("640 MB") && !body.contains("{size}"),"\(language)")
+            #expect(!primary.isEmpty && !primary.hasSuffix("…"),"\(language)")
+        }
+    }
     @Test func searchPluralizesPlacesAndMeetingsIndependentlyInEveryLanguage() {
         let examples:[(String,Int64,Int64,String)]=[
             ("en_GB",1,2,"1 place in 2 meetings"),("en_GB",2,1,"2 places in 1 meeting"),

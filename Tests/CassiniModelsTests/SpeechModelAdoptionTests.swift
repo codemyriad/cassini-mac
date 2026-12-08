@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import Foundation
 import Testing
 @testable import CassiniModels
 
@@ -80,6 +81,82 @@ struct SpeechModelAdoptionTests {
         #expect(!eligibility(arch:false).capable); #expect(!eligibility(runtime:false).capable)
         #expect(!eligibility(disk:nil).enoughDisk)
         #expect(!eligibility(disk:.init(free:2 << 30,total:100 << 30)).enoughDisk)
+    }
+    @Test func twoStepModelRemovalKeepsFilesUntilConfirmedAndGuardsStaleConfirmation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("CassiniRemovalGate-\(UUID().uuidString)",isDirectory:true)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:root) }
+
+        func installDummy(_ pin: ModelPin) throws -> URL {
+            let dir = root.appendingPathComponent("models/\(pin.id)/\(pin.sourceSHA256)",isDirectory:true)
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            try Data("weights".utf8).write(to:dir.appendingPathComponent("weights.bin"))
+            return dir
+        }
+
+        let downloader = ModelDownloader(appData:root,userAgent:"CassiniTest/1.0")
+
+        // 1. Speech model (Parakeet Ultra): first step opens confirmation without deleting;
+        //    Cancel and stale confirmations keep files intact; second step deletes and falls back to Whistle.
+        let parakeetDir = try installDummy(.parakeetUltra)
+        var adoption = SpeechModelAdoption()
+        adoption.verified(ModelPin.parakeetUltra.sourceSHA256)
+        #expect(adoption.choice == .parakeet)
+
+        let gen = UUID()
+        var gate = ModelRemovalConfirmation()
+        #expect(!gate.request(removable:false,idle:true,generation:gen))
+        #expect(!gate.request(removable:true,idle:false,generation:gen))
+        #expect(!gate.pending)
+
+        // First click: opens confirmation only, does not touch disk or selection.
+        #expect(gate.request(removable:true,idle:true,generation:gen))
+        #expect(gate.pending)
+        #expect(FileManager.default.fileExists(atPath:parakeetDir.appendingPathComponent("weights.bin").path))
+        #expect(adoption.choice == .parakeet)
+
+        // Cancel / Esc: dismisses confirmation and keeps files on disk.
+        gate.cancel()
+        #expect(!gate.pending)
+        #expect(!gate.confirm(removable:true,idle:true,generation:gen))
+        #expect(FileManager.default.fileExists(atPath:parakeetDir.appendingPathComponent("weights.bin").path))
+        #expect(adoption.choice == .parakeet)
+
+        // Stale / late confirmation guards: no longer removable, not idle, or superseded generation.
+        #expect(gate.request(removable:true,idle:true,generation:gen))
+        #expect(!gate.confirm(removable:false,idle:true,generation:gen))
+        #expect(!gate.pending)
+        #expect(gate.request(removable:true,idle:true,generation:gen))
+        #expect(!gate.confirm(removable:true,idle:false,generation:gen))
+        #expect(!gate.pending)
+        #expect(gate.request(removable:true,idle:true,generation:gen))
+        #expect(!gate.confirm(removable:true,idle:true,generation:UUID()))
+        #expect(!gate.pending)
+        #expect(FileManager.default.fileExists(atPath:parakeetDir.appendingPathComponent("weights.bin").path))
+        #expect(adoption.choice == .parakeet)
+
+        // Confirmed second step: deletes files cleanly and falls back to Whistle.
+        #expect(gate.request(removable:true,idle:true,generation:gen))
+        #expect(gate.confirm(removable:true,idle:true,generation:gen))
+        #expect(!gate.pending)
+        try await downloader.remove(.parakeetUltra)
+        adoption.unavailable()
+        #expect(!FileManager.default.fileExists(atPath:parakeetDir.path))
+        #expect(adoption.choice == .whistle)
+        #expect(adoption.adoptedRevision == nil)
+
+        // 2. Speakers / diarization model (.savedVoices): same two-step contract.
+        let voicesDir = try installDummy(.savedVoices)
+        let voicesGen = UUID()
+        var voicesGate = ModelRemovalConfirmation()
+        #expect(voicesGate.request(removable:true,idle:true,generation:voicesGen))
+        #expect(FileManager.default.fileExists(atPath:voicesDir.appendingPathComponent("weights.bin").path))
+        voicesGate.cancel()
+        #expect(FileManager.default.fileExists(atPath:voicesDir.appendingPathComponent("weights.bin").path))
+        #expect(voicesGate.request(removable:true,idle:true,generation:voicesGen))
+        #expect(voicesGate.confirm(removable:true,idle:true,generation:voicesGen))
+        try await downloader.remove(.savedVoices)
+        #expect(!FileManager.default.fileExists(atPath:voicesDir.path))
     }
 
 }

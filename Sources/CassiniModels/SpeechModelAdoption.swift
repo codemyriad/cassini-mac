@@ -69,3 +69,26 @@ public struct ParakeetSuggestionEligibility: Sendable {
         enoughDisk = disk.map { (try? $0.check(required:requiredStorage)) != nil } ?? false
     }
 }
+
+/// D117 (HARMONY §7 confirmation 6): downloaded model removal is always two steps.
+/// Step 1 (`request`) opens the confirmation without deleting files; step 2 (`confirm`)
+/// succeeds only if the confirmation is still pending for the same idle, removable model.
+public struct ModelRemovalConfirmation: Sendable, Equatable {
+    public private(set) var pendingGeneration: UUID?
+    public var pending: Bool { pendingGeneration != nil }
+    public init() {}
+    @discardableResult
+    public mutating func request(removable: Bool, idle: Bool, generation: UUID) -> Bool {
+        guard removable, idle else { pendingGeneration = nil; return false }
+        pendingGeneration = generation
+        return true
+    }
+    public mutating func cancel() {
+        pendingGeneration = nil
+    }
+    public mutating func confirm(removable: Bool, idle: Bool, generation: UUID) -> Bool {
+        defer { pendingGeneration = nil }
+        guard let expected = pendingGeneration, expected == generation, removable, idle else { return false }
+        return true
+    }
+}
