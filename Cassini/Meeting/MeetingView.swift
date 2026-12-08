@@ -19,7 +19,7 @@ struct MeetingView: View {
     @State private var currentRawOffset: CGFloat = 0
     @State private var lastStableRawOffset: CGFloat = 0
     @State private var currentTopInset: CGFloat = 0
-    @State private var preserveHeaderForTopFind = false
+    @State private var topFindHeaderPadding: CGFloat = 0
     @State private var maxScrollOffset: CGFloat = 0
     @State private var findScrollRestoreTarget: CGFloat?
     @State private var findRestoreToken = 0
@@ -356,10 +356,11 @@ struct MeetingView: View {
         guard runsBeforeMacOS26 else { return }
         if visible {
             if currentScrollOffset <= 1 {
-                preserveHeaderForTopFind = true
+                topFindHeaderPadding = findBarHeight
             }
-        } else if preserveHeaderForTopFind, currentScrollOffset <= 1 {
-            preserveHeaderForTopFind = false
+        } else if topFindHeaderPadding > 0 {
+            let remaining = min(topFindHeaderPadding, max(0, currentScrollOffset))
+            topFindHeaderPadding = remaining <= 1 ? 0 : remaining
         }
     }
 
@@ -374,7 +375,7 @@ struct MeetingView: View {
                     transcriptContent
                 }
                 .padding(.horizontal, 44)
-                .padding(.top, 12 + (preserveHeaderForTopFind ? findBarHeight : 0))
+                .padding(.top, 12 + topFindHeaderPadding)
                 .padding(.bottom, 16)
             }
             .scrollPosition($scrollPosition)
@@ -405,8 +406,8 @@ struct MeetingView: View {
                 currentScrollOffset = metrics.offset
                 currentRawOffset = metrics.rawOffset
                 currentTopInset = metrics.topInset
-                if !model.find.visible, preserveHeaderForTopFind, metrics.offset <= 1 {
-                    preserveHeaderForTopFind = false
+                if !model.find.visible, topFindHeaderPadding > 0, metrics.offset < topFindHeaderPadding {
+                    topFindHeaderPadding = metrics.offset <= 1 ? 0 : max(0, metrics.offset)
                 }
                 if model.find.visible != lastObservedFindVisible || model.find.focusRequest != lastObservedFocusRequest {
                     lastObservedFindVisible = model.find.visible
@@ -419,14 +420,14 @@ struct MeetingView: View {
                     let effectiveRaw = clampedTarget - metrics.topInset
                     if abs(metrics.rawOffset - effectiveRaw) > 2 || abs(metrics.offset - clampedTarget) > 2 {
                         applyScrollOffsetWithoutAnimation(clampedTarget)
-                        updateCompactHeader(forOffset: clampedTarget)
+                        updateCompactHeader(forOffset: max(0, clampedTarget - topFindHeaderPadding))
                         return
                     }
                 } else {
                     lastStableOffset = metrics.offset
                     lastStableRawOffset = metrics.rawOffset
                 }
-                updateCompactHeader(forOffset: metrics.offset)
+                updateCompactHeader(forOffset: max(0, metrics.offset - topFindHeaderPadding))
                 if handScrolling { model.handScrolledTranscript() }
             }
             .onChange(of: model.find.visible) { _, visible in
@@ -537,7 +538,7 @@ struct MeetingView: View {
             currentRawOffset = 0
             lastStableRawOffset = 0
             currentTopInset = 0
-            preserveHeaderForTopFind = false
+            topFindHeaderPadding = 0
             maxScrollOffset = 0
             lastObservedFindVisible = model.find.visible
             lastObservedFocusRequest = model.find.focusRequest

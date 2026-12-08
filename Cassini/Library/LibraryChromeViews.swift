@@ -1518,6 +1518,7 @@ fileprivate final class MeetingTitlebarOverlayModel {
     }
 
     private func notifyTitleMaskStateIfNeeded() {
+        guard onTitleMaskStateChange != nil else { return }
         let next = titleMaskState
         guard next != lastNotifiedTitleMaskState else { return }
         lastNotifiedTitleMaskState = next
@@ -1597,17 +1598,20 @@ fileprivate final class MeetingTitlebarOverlayModel {
         }
         CATransaction.commit()
 
-        titleMaskAnimationToken &+= 1
-        let animToken = titleMaskAnimationToken
-        titleMaskAnimating = true
-        notifyTitleMaskStateIfNeeded()
+        let trackTitleMask = onTitleMaskStateChange != nil
+        if trackTitleMask {
+            titleMaskAnimationToken &+= 1
+            let animToken = titleMaskAnimationToken
+            titleMaskAnimating = true
+            notifyTitleMaskStateIfNeeded()
 
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.titleMaskAnimationToken == animToken else { return }
-                self.titleMaskAnimating = false
-                self.notifyTitleMaskStateIfNeeded()
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.titleMaskAnimationToken == animToken else { return }
+                    self.titleMaskAnimating = false
+                    self.notifyTitleMaskStateIfNeeded()
+                }
             }
         }
         let coverAnim = CABasicAnimation(keyPath: "opacity")
@@ -1625,7 +1629,9 @@ fileprivate final class MeetingTitlebarOverlayModel {
             blurAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             blurLayer.add(blurAnim, forKey: "coverBlurOpacity")
         }
-        CATransaction.commit()
+        if trackTitleMask {
+            CATransaction.commit()
+        }
     }
 
     private func resetFloatingCutoutAnimations() {

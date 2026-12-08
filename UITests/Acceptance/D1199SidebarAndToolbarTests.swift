@@ -486,27 +486,6 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 app.typeKey("s", modifierFlags: [.command, .control])
                 app.typeKey("s", modifierFlags: [.command, .control])
                 XCTAssertTrue(waitForElement(importBtn, timeout: 10), "toolbar-import must reappear after reopening sidebar")
-                var prevImportFrame: CGRect?
-                var importStableTicks = 0
-                _ = waitFor({
-                    guard importBtn.exists, importBtn.isHittable else {
-                        prevImportFrame = nil
-                        importStableTicks = 0
-                        return false
-                    }
-                    let cur = importBtn.frame
-                    defer { prevImportFrame = cur }
-                    if let prev = prevImportFrame,
-                       abs(cur.minX - prev.minX) <= 0.05,
-                       abs(cur.minY - prev.minY) <= 0.05,
-                       abs(cur.width - prev.width) <= 0.05,
-                       abs(cur.height - prev.height) <= 0.05 {
-                        importStableTicks += 1
-                        return importStableTicks >= 2
-                    }
-                    importStableTicks = 0
-                    return false
-                }, timeout: 3)
                 checkLivePill(scenario: "sidebar-reopened", iteration: iteration)
                 stopRecording()
 
@@ -764,7 +743,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
             for size in ["1120x720", "900x720", "560x720"] {
-                let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+                let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark, extra: ["-CassiniFixtureActivity", "none", "-CassiniSidebarTransitionProbe", "YES"])
                 defer { app.terminate() }
                 let window = app.windows["cassini-library-window"]
                 XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
@@ -787,7 +766,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             }
 
             for size in ["1120x720", "900x720"] {
-                let recApp = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: seededRecordingArgs())
+                let recApp = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: seededRecordingArgs() + ["-CassiniSidebarTransitionProbe", "YES"])
                 defer { recApp.terminate() }
                 let recWin = recApp.windows["cassini-library-window"]
                 XCTAssertTrue(recWin.waitForExistence(timeout: 20), recApp.debugDescription)
@@ -819,7 +798,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 fixture: "main",
                 size: "900x720",
                 dark: dark,
-                extra: ["-CassiniLongMeetingFixture", "YES", "-CassiniFixtureActivity", "none"]
+                extra: ["-CassiniLongMeetingFixture", "YES", "-CassiniFixtureActivity", "none", "-CassiniSidebarTransitionProbe", "YES"]
             )
             defer { scrolledApp.terminate() }
             let win = scrolledApp.windows["cassini-library-window"]
@@ -888,7 +867,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         }
 
         do {
-            let narrowSearchApp = try launchAcceptance("meeting", fixture: "main", size: "900x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            let narrowSearchApp = try launchAcceptance("meeting", fixture: "main", size: "900x720", dark: false, extra: ["-CassiniFixtureActivity", "none", "-CassiniSidebarTransitionProbe", "YES"])
             defer { narrowSearchApp.terminate() }
             let narrowWin = narrowSearchApp.windows["cassini-library-window"]
             XCTAssertTrue(narrowWin.waitForExistence(timeout: 20), narrowSearchApp.debugDescription)
@@ -931,7 +910,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         // Visual proof (Alex, 4 Dec): Item 9 empty-selection line + "Show Meetings" at 1120 (light & dark).
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
-            let emptyApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+            let emptyApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none", "-CassiniSidebarTransitionProbe", "YES"])
             defer { emptyApp.terminate() }
             let emptyWin = emptyApp.windows["cassini-library-window"]
             let firstMeeting = emptyWin.outlines.staticTexts.matching(
