@@ -178,14 +178,24 @@ struct MeetingView: View {
                 let topInset = geometry.contentInsets.top
                 let rawOffset = geometry.contentOffset.y
                 let offset = max(0, rawOffset + topInset)
-                let maxOffset = max(0, geometry.contentSize.height - geometry.containerSize.height)
+                let maxOffset = max(
+                    0,
+                    geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height
+                )
                 return TranscriptScrollMetrics(offset: offset, rawOffset: rawOffset, topInset: topInset, maxOffset: maxOffset)
             } action: { _, metrics in
                 maxScrollOffset = metrics.maxOffset
                 currentScrollOffset = metrics.offset
                 currentRawOffset = metrics.rawOffset
                 currentTopInset = metrics.topInset
-                if !model.find.visible, topFindHeaderPadding > 0, metrics.offset < topFindHeaderPadding {
+                if model.find.visible {
+                    if topFindHeaderPadding < findBarHeight, metrics.offset < findBarHeight {
+                        let needed = metrics.offset <= 1 ? findBarHeight : min(findBarHeight, max(topFindHeaderPadding, findBarHeight - metrics.offset))
+                        if abs(needed - topFindHeaderPadding) > 0.5 {
+                            topFindHeaderPadding = needed
+                        }
+                    }
+                } else if topFindHeaderPadding > 0, metrics.offset < topFindHeaderPadding {
                     topFindHeaderPadding = metrics.offset <= 1 ? 0 : max(0, metrics.offset)
                 }
                 updateCompactHeader(forOffset: max(0, metrics.offset - topFindHeaderPadding))
@@ -264,6 +274,9 @@ struct MeetingView: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                             if height > 1, abs(findBarHeight - height) > 0.5 {
                                 findBarHeight = height
+                                if model.find.visible, topFindHeaderPadding > 0, currentScrollOffset <= 1 {
+                                    topFindHeaderPadding = height
+                                }
                             }
                         }
                 }
