@@ -56,7 +56,7 @@ let package = Package(
         .executableTarget(name:"cassini-cohere-worker",dependencies:["CassiniCohere","CassiniTranscription","CassiniWhistle","CassiniLibrary"]),
         .target(name:"CassiniParakeet",dependencies:["CassiniSherpaBridge","CassiniWhistle","CassiniTranscription","CassiniModels"]),
         .target(name:"CassiniCohere",dependencies:["CassiniCohereBridge","CassiniWhistle","CassiniTranscription","CassiniModels"]),
-        .testTarget(name:"CassiniCohereTests",dependencies:["CassiniCohere","CassiniModels","CassiniTranscription","CassiniLibrary"]),
+        .testTarget(name:"CassiniCohereTests",dependencies:["CassiniCohere","CassiniModels","CassiniTranscription","CassiniLibrary","CassiniWhistle","CassiniRecording"],resources:[.copy("Fixtures")]),
         .testTarget(name:"CassiniParakeetTests",dependencies:["CassiniParakeet","CassiniTranscription","CassiniLibrary"],exclude:["UPSTREAM.md"],resources:[.copy("Goldens")]),
         .target(name:"CassiniZstd",exclude:["LICENSE","UPSTREAM.md","SHA256SUMS"],publicHeadersPath:"include",cSettings:[.define("ZSTD_LEGACY_SUPPORT",to:"0"),.define("ZSTD_DISABLE_ASM")]),
         .target(name:"CassiniModels",dependencies:["CassiniKit","CassiniZstd"]),

@@ -13,6 +13,7 @@ struct Request: Decodable {
     let me: String?
     let others: String?
     let uiLanguage: String?
+    let cohereProfile: String?
 }
 struct Response: Encodable {
     let id: String?
@@ -99,6 +100,15 @@ do {
             } else if (action == nil || action == "transcribeMeeting"), let meeting = request.meeting {
                 let meetingURL = URL(fileURLWithPath: meeting)
                 let prefixes = follower.takePrefixes(for: meetingURL)
+                let profile: CohereFinalProfile
+                if let rawProfile = request.cohereProfile?.trimmingCharacters(in: .whitespacesAndNewlines), !rawProfile.isEmpty {
+                    guard let parsed = CohereFinalProfile(rawValue: rawProfile) else {
+                        throw TranscriptionFailure.runtime("Unknown Cohere final transcription profile: \(rawProfile)")
+                    }
+                    profile = parsed
+                } else {
+                    profile = try CohereFinalProfile.fromEnvironment()
+                }
                 try MeetingTranscriber.run(
                     directory: meetingURL,
                     detector: detector,
@@ -110,6 +120,7 @@ do {
                     others: request.others ?? "The others",
                     uiLanguage: request.uiLanguage.flatMap(CassiniLanguage.init(rawValue:)) ?? .system,
                     precomputedPrefixes: prefixes,
+                    cohereProfile: profile,
                     recognize: { try engine.transcribe(samples: $0) }
                 )
                 response = Response(id: request.id, error: nil, code: nil)

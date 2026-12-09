@@ -50,9 +50,12 @@ public enum MeetingAudioDecoder {
         defer { try? file.close() }
         if url.pathExtension.lowercased() == "wav" {
             let data = try file.read(upToCount: 44) ?? Data()
-            guard let header = parseCanonicalWAVHeader(data) else { throw TranscriptionFailure.audioFormat }
-            while let block = try file.read(upToCount: 8192 * header.stride), block.count >= header.stride {
-                try consume(pcm16ToMonoFloat(block, channels: header.channels), header.sampleRate)
+            if let header = parseCanonicalWAVHeader(data) {
+                while let block = try file.read(upToCount: 8192 * header.stride), block.count >= header.stride {
+                    try consume(pcm16ToMonoFloat(block, channels: header.channels), header.sampleRate)
+                }
+            } else {
+                try decodeChunkedPCM16WAV(file, consume: consume)
             }
         } else {
             guard url.pathExtension.lowercased() == "opus" else { throw TranscriptionFailure.audioFormat }
@@ -67,6 +70,49 @@ public enum MeetingAudioDecoder {
                 try consume(mono, rate)
             }
         }
+    }
+
+    /// Standard RIFF/WAVE PCM16 reader for WAV files with metadata chunks (e.g. LIST/INFO).
+    private static func decodeChunkedPCM16WAV(_ file: FileHandle, consume: ([Float], Int) throws -> Void) throws {
+        func u16(_ d: Data, _ at: Int) -> Int { d.withUnsafeBytes { Int(UInt16(littleEndian: $0.loadUnaligned(fromByteOffset: at, as: UInt16.self))) } }
+        func u32(_ d: Data, _ at: Int) -> Int { d.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: at, as: UInt32.self))) } }
+        try file.seek(toOffset: 0)
+        guard let riff = try file.read(upToCount: 12), riff.count == 12,
+              riff[0..<4] == Data("RIFF".utf8), riff[8..<12] == Data("WAVE".utf8) else {
+            throw TranscriptionFailure.audioFormat
+        }
+        var header: CanonicalWAVHeader?
+        var offset: UInt64 = 12
+        while true {
+            try file.seek(toOffset: offset)
+            guard let chunk = try file.read(upToCount: 8), chunk.count == 8 else { break }
+            let size = u32(chunk, 4)
+            let body = offset + 8
+            if chunk[0..<4] == Data("fmt ".utf8) {
+                guard size >= 16, let fmt = try file.read(upToCount: 16), fmt.count == 16 else {
+                    throw TranscriptionFailure.audioFormat
+                }
+                let formatTag = u16(fmt, 0), channels = u16(fmt, 2), rate = u32(fmt, 4), blockAlign = u16(fmt, 12), bits = u16(fmt, 14)
+                guard formatTag == 1, [1, 2].contains(channels), (8_000...192_000).contains(rate), bits == 16, blockAlign == channels * 2 else {
+                    throw TranscriptionFailure.audioFormat
+                }
+                header = CanonicalWAVHeader(channels: channels, sampleRate: rate)
+            } else if chunk[0..<4] == Data("data".utf8) {
+                guard let header else { throw TranscriptionFailure.audioFormat }
+                var remaining = size
+                while remaining >= header.stride {
+                    let request = min(remaining, 8192 * header.stride)
+                    guard let block = try file.read(upToCount: request), block.count >= header.stride else { break }
+                    let usable = (block.count / header.stride) * header.stride
+                    try consume(pcm16ToMonoFloat(block.prefix(usable), channels: header.channels), header.sampleRate)
+                    remaining -= usable
+                    if block.count < request { break }
+                }
+                return
+            }
+            offset = body + UInt64(size) + UInt64(size & 1)
+        }
+        throw TranscriptionFailure.audioFormat
     }
 
     /// Decodes a canonical WAV file starting at native frame `fromFrame` (after the 44-byte header).
@@ -235,7 +281,7 @@ public final class SegmentedAudio {
     }
     public func samples(_ segment: SpeechSegment) throws -> [Float] {
         let count = segment.endSample - segment.startSample
-        guard count > 0 && count <= 240512 else { throw TranscriptionFailure.audioFormat }
+        guard count > 0 && count <= 384512 else { throw TranscriptionFailure.audioFormat }
         try stream.seek(toOffset: UInt64(segment.startSample * 4))
         let data = try stream.read(upToCount: count * 4) ?? Data()
         guard data.count == count * 4 else { throw TranscriptionFailure.audioFormat }

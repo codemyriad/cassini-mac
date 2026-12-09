@@ -312,7 +312,7 @@ enum CodemyriadNamespace {
            copy["recordingDetails"].map({ $0.object != nil || $0 == .null }) ?? true {
             let details = copy["recordingDetails"].flatMap { $0.object != nil ? $0 : nil } ?? .object([])
             var writing = details["writingDown"].flatMap { $0.object != nil ? $0 : nil } ?? .object([])
-            for key in ["wallDurationMs","resumed","speechSegments","speakerSeparation","sourceSpansSeparated","recognitionFallback"] where writing[key] != mine[key] {
+            for key in ["wallDurationMs","resumed","speechSegments","speakerSeparation","sourceSpansSeparated","recognitionFallback","recognitionProfile"] where writing[key] != mine[key] {
                 if let next = try? writing.setting(key,to:mine[key]) { writing = next }
             }
             if let next = try? details.setting("writingDown",to:writing) { set("recordingDetails",next) }
