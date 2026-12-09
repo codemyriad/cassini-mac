@@ -2,6 +2,7 @@
 import AppKit
 import CassiniLibrary
 import CassiniTranscription
+import CassiniSearch
 import CassiniWhistle
 import Observation
 
@@ -593,6 +594,8 @@ private final class OffMainModelBox: @unchecked Sendable {
                     debugOutcome = .alreadySettled
                     #endif
                 case .eligible:
+                    await SemanticIndexCoordinator.shared.beginASROrDiarization()
+                    defer { Task { await SemanticIndexCoordinator.shared.endASROrDiarization() } }
                     struct Request: Encodable { let id: String; let action: String; let meeting: String; let me: String; let others: String; let uiLanguage: String; let cohereProfile: String? }
                     let cohereProfile = ProcessInfo.processInfo.environment[CohereFinalProfile.environmentKey]
                     let input = try JSONEncoder().encode(Request(id: UUID().uuidString, action: "transcribeMeeting", meeting: meeting.folder.path, me: UXText.text("common.me"), others: UXText.text("common.theOthers"), uiLanguage: UXText.language.rawValue, cohereProfile: cohereProfile)) + Data([10])

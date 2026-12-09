@@ -26,7 +26,17 @@ import CassiniSearch
     @ObservationIgnored private let makeIndex: @Sendable (URL) throws -> SearchIndex
     @ObservationIgnored private let reportFailure: @MainActor (Error) -> Void
     @ObservationIgnored private var errorShown = false
-    init(makeIndex: @escaping @Sendable (URL) throws -> SearchIndex = { try SearchIndex(cache:$0) },
+    init(makeIndex: @escaping @Sendable (URL) throws -> SearchIndex = { cache in
+            let embedder: (any TextEmbedder)? = {
+                guard let modelDir = EmbeddingGemmaPin.installedDirectory(),
+                      let frameworks = Bundle.main.privateFrameworksURL
+                else { return nil }
+                let ort = frameworks.appendingPathComponent("libonnxruntime.1.23.2.dylib")
+                guard FileManager.default.fileExists(atPath: ort.path) else { return nil }
+                return try? EmbeddingGemmaRuntime(ortLibraryURL: ort, modelDirectory: modelDir)
+            }()
+            return try SearchIndex(cache: cache, embedder: embedder, coordinator: .shared)
+         },
          reportFailure: @escaping @MainActor (Error) -> Void = { NSApp.presentError($0) }) {
         self.makeIndex = makeIndex; self.reportFailure = reportFailure
     }
