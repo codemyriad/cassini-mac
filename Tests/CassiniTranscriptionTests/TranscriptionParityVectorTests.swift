@@ -505,6 +505,109 @@ struct TranscriptionParityVectorTests {
         ])
     }
 
+    @Test func fallbackDecisionPresenceFiltersEndpointWordsForWhistleAndParakeet() throws {
+        // 576 * 512 = 294_912 samples = 18.432 s (exact multiple of both 512-sample frames and 16-sample ms):
+        // - First 64 frames (2.048 s): quiet tone (-43 dBFS) to establish the noise floor for ActivityMeter.
+        // - Remaining 512 frames (16.384 s): loud tone (-15 dBFS) so activeFrames (512) >= minActiveFrames (469).
+        let rate = 16_000
+        let totalSamples = 576 * 512
+        let quietSamples = 64 * 512
+        let pcm: [Int16] = (0..<totalSamples).map { i in
+            let amplitude = i < quietSamples ? 0.01 : 0.25
+            let value = amplitude * sin(2.0 * .pi * 300.0 * Double(i) / Double(rate))
+            return Int16(max(-1.0, min(1.0, value)) * 32767.0)
+        }
+        let pcmData = pcm.withUnsafeBytes { Data($0) }
+
+        final class TailSpeechDetector: SpeechProbabilityProvider, @unchecked Sendable {
+            private var frame = 0
+            func reset() { frame = 0 }
+            func probability(_ samples: [Float]) throws -> Float {
+                frame += 1
+                // Single VAD segment covering the tail of the track up to its exact end (18432 ms).
+                return frame > 512 ? 0.9 : 0.05
+            }
+        }
+
+        struct SavedTranscript: Decodable { let language: String; let items: [LibraryTranscriptItem] }
+
+        for (label, model, initialETA) in [("whistle", "whistle", 0.15), ("parakeet", ParakeetPin.transcriptModel, 0.3)] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("parity-fb-\(label)-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let session = try RecordingSession(parent: root, title: "Fallback Endpoint \(label)", source: "macos")
+            try session.addTrack(id: "mic", label: "Mic", kind: "microphone", sampleRate: rate, channels: 1)
+            try session.appendNative(id: "mic", pcm: pcmData, offsetMs: 0)
+            try session.finish()
+            try MeetingMetadataWriter(directory: session.directory, id: session.manifest.id).createIfNeeded()
+            try MeetingTranscriber.setStatus(directory: session.directory, id: session.manifest.id, status: "queued")
+
+            var calls = 0
+            try MeetingTranscriber.run(
+                directory: session.directory,
+                detector: TailSpeechDetector(),
+                model: model,
+                modelIdentity: model,
+                initialETA: initialETA,
+                recognize: { samples in
+                    calls += 1
+                    let duration = Double(samples.count) / Double(rate)
+                    switch calls {
+                    case 1:
+                        // VAD pass: 9 valid in-presence words + 1 excluded endpoint word (10 raw, 9 valid < fewWords).
+                        var words: [WhistleTranscript.Word] = (0..<9).map { idx in
+                            let start = 0.10 + Double(idx) * 0.15
+                            return .init(word: "vad\(idx)", start: start, end: start + 0.05, probability: 1)
+                        }
+                        words.append(.init(word: "vad-endpoint", start: duration, end: duration, probability: 1))
+                        return WhistleTranscript(text: words.map(\.word).joined(separator: " "), language: "en", words: words)
+                    case 2:
+                        // Fallback window 1 (0..<240_000, 15.0 s): 8 valid energetic words in the loud region.
+                        #expect(samples.count == RecognitionFallback.window, "\(label): expected first 15 s fallback window")
+                        let words: [WhistleTranscript.Word] = (0..<8).map { idx in
+                            let start = 3.0 + Double(idx)
+                            return .init(word: "fb\(idx)", start: start, end: start + 0.10, probability: 1)
+                        }
+                        return WhistleTranscript(text: words.map(\.word).joined(separator: " "), language: "en", words: words)
+                    case 3:
+                        // Fallback window 2 (232_000..<294_912, 3.932 s): 3 endpoint words that pass `energetic`
+                        // via preceding audio but lie on the excluded presence end (18432 ms).
+                        // Unfiltered fallback count would be 11 >= need(9) == 11; presence-filtered count is 8 < 11.
+                        let words: [WhistleTranscript.Word] = (0..<3).map { idx in
+                            .init(word: "fb-endpoint-\(idx)", start: duration, end: duration, probability: 1)
+                        }
+                        return WhistleTranscript(text: words.map(\.word).joined(separator: " "), language: "en", words: words)
+                    default:
+                        Issue.record("\(label): unexpected extra recognize call #\(calls) with \(samples.count) samples")
+                        return WhistleTranscript(text: "", language: "en", words: [])
+                    }
+                }
+            )
+
+            #expect(calls == 3, "\(label): expected 1 VAD pass + 2 fallback windows")
+
+            let saved = try JSONDecoder().decode(
+                SavedTranscript.self,
+                from: Data(contentsOf: session.directory.appendingPathComponent("transcript.json"))
+            )
+            #expect(saved.items.map(\.text) == (0..<9).map { "vad\($0)" }, "\(label): must keep the 9 valid VAD words instead of 8 fallback words")
+
+            let stored = try #require(
+                JSONSerialization.jsonObject(with: Data(contentsOf: session.directory.appendingPathComponent("meeting.json"))) as? [String: Any]
+            )
+            let writingDown = try #require((stored["recordingDetails"] as? [String: Any])?["writingDown"] as? [String: Any])
+            let fallback = try #require(writingDown["recognitionFallback"] as? [String: Any])
+            let tracks = try #require(fallback["tracks"] as? [[String: Any]])
+            #expect(tracks.count == 1, "\(label): expected 1 fallback provenance entry")
+            let entry = try #require(tracks.first)
+            #expect(entry["trackId"] as? String == "mic")
+            #expect(entry["vadWords"] as? Int == 9, "\(label): VAD count must exclude endpoint word")
+            #expect(entry["fallbackWords"] as? Int == 8, "\(label): fallback count must exclude endpoint words")
+            #expect(entry["used"] as? Bool == false, "\(label): 8 valid fallback words must not replace 9 valid VAD words")
+        }
+    }
+
     @Test func quoteNormalizerScalesLinearlyOn100kWordTranscript() {
         // review/BUG-CLASSES.md #1 & #17 (D88): 100k-word transcript must normalize in linear time.
         var items: [LibraryTranscriptItem] = []

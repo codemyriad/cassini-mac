@@ -583,7 +583,8 @@ public enum MeetingTranscriber {
                     } else { fallback += kept }
                     previousEnd = window.upperBound
                 }
-                return fallback
+                // Stage 4.1 (D52.2 / D63 #3): presence-filter fallback words before replacement decisions and provenance counts.
+                return fallback.filter { Self.writes(startMs: $0.startMs, endMs: $0.endMs, kept: track.kept, startSample: track.startSample) }
             }
             for (index, track) in tracks.enumerated() {
                 if track.silent { progress.finish(track:index); continue }
