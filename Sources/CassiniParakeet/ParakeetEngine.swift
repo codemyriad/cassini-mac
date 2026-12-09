@@ -21,13 +21,15 @@ public enum ParakeetWords {
         }
     }
     public static func decode(_ tokens: [ParakeetToken]) throws -> [WhistleTranscript.Word] {
-        struct Word { var text: String; let startMs: Int64; var endMs: Int64? }
+        struct Word { var text: String; let startMs: Int64; var alnumEndMs: Int64?; var allPiecesEndMs: Int64? }
         var current: Word?, output: [WhistleTranscript.Word] = []
         func flush() throws {
-            guard let word = current, !word.text.isEmpty else { return }
-            let end = word.endMs ?? word.startMs
-            guard end >= word.startMs else { throw ParakeetFailure.invalidTokens }
-            output.append(.init(word:word.text,start:Double(word.startMs)/1000,end:Double(end)/1000,probability:1))
+            guard let word = current else { return }
+            let trimmed = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let rawEnd = word.alnumEndMs ?? word.allPiecesEndMs ?? word.startMs
+            let end = max(word.startMs, rawEnd)
+            output.append(.init(word:trimmed,start:Double(word.startMs)/1000,end:Double(end)/1000,probability:1))
         }
         for token in tokens {
             let time = Double(token.timestamp), duration = Double(token.duration)
@@ -38,8 +40,9 @@ public enum ParakeetWords {
             let piece = begins ? String(token.text.dropFirst()) : token.text
             if begins || current == nil { try flush(); current = Word(text:"",startMs:startMs) }
             current!.text += piece
+            current!.allPiecesEndMs = max(current!.allPiecesEndMs ?? Int64.min, endMs)
             if piece.unicodeScalars.contains(where:{ isLetterOrNumber($0) }) {
-                current!.endMs = max(current!.endMs ?? Int64.min,endMs)
+                current!.alnumEndMs = max(current!.alnumEndMs ?? Int64.min, endMs)
             }
         }
         try flush(); return output

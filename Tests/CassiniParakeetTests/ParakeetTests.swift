@@ -23,8 +23,15 @@ final class ParakeetTests: XCTestCase {
             XCTAssertEqual(result.first?.end,1.5,text)
         }
         for text in ["!","—","\u{0301}","🙂"] {
-            let result = try ParakeetWords.decode([.init(text:" " + text,timestamp:1,duration:20)])
-            XCTAssertEqual(result.first?.end,1,text)
+            // Trailing non-letter/number piece never extends a spoken word's end.
+            let attached = try ParakeetWords.decode([
+                .init(text:" a",timestamp:1,duration:0.5),
+                .init(text:text,timestamp:1.5,duration:20),
+            ])
+            XCTAssertEqual(attached.first?.end,1.5,text)
+            // Contract §3.2: a word with no letter/number piece falls back to max across all its pieces.
+            let standalone = try ParakeetWords.decode([.init(text:" " + text,timestamp:1,duration:20)])
+            XCTAssertEqual(standalone.first?.end,21,text)
         }
     }
     func testInvalidClockValuesNeverBecomeIntegerWordTimes() throws {

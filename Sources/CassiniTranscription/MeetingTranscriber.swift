@@ -420,7 +420,7 @@ public enum MeetingTranscriber {
             let reference: [String:Any] = ["kind":"sidecar", "file":"transcript.json", "format":"cassini.words.v1"]
             var fallbackDecisions: [[String:Any]] = []
             func publish(status: String) throws {
-                let ordered = progress.published(items,complete:status == "done")
+                let ordered = TranscriptQuoteNormalizer.normalize(progress.published(items,complete:status == "done"))
                 struct Body: Encodable { let language: String; let items: [LibraryTranscriptItem] }
                 // D53.2: an unknown language is written as "und", never the "auto" request.
                 let encoder = JSONEncoder()
@@ -557,12 +557,8 @@ public enum MeetingTranscriber {
                     } else {
                         found = try words(track, audio, segment)
                     }
-                    let count: Int
-                    if cohereProfile != nil {
-                        count = found.reduce(0) { $0 + (Self.writes(startMs: $1.startMs, endMs: $1.endMs, kept: track.kept, startSample: track.startSample) ? 1 : 0) }
-                    } else {
-                        count = found.count
-                    }
+                    // Stage 4.1 (D52.2 / D63 #3): count only post-presence/ownership words for fallback.
+                    let count = found.reduce(0) { $0 + (Self.writes(startMs: $1.startMs, endMs: $1.endMs, kept: track.kept, startSample: track.startSample) ? 1 : 0) }
                     trackVad[index] += count; personVad[person,default:0] += count
                     let end = track.ms(segment.endSample)
                     if held[index] == nil { append(found,track:index); progress.advance(track:index,to:end); try publish(status: "running"); continue }
@@ -587,7 +583,8 @@ public enum MeetingTranscriber {
                     } else { fallback += kept }
                     previousEnd = window.upperBound
                 }
-                return fallback
+                // Stage 4.1 (D52.2 / D63 #3): presence-filter fallback words before replacement decisions and provenance counts.
+                return fallback.filter { Self.writes(startMs: $0.startMs, endMs: $0.endMs, kept: track.kept, startSample: track.startSample) }
             }
             for (index, track) in tracks.enumerated() {
                 if track.silent { progress.finish(track:index); continue }
@@ -639,22 +636,38 @@ public enum MeetingTranscriber {
     /// declared size, bounded by what is on disk.
     static let silentFrameLimit = 32
     static func isSilent(wav url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom:url) else { return false }
+        guard let count = countNonZeroD56Frames(wav: url, limit: silentFrameLimit) else { return false }
+        return count < silentFrameLimit
+    }
+    /// D56 rotated-span verdict: each physical span file is framed from its own first sample
+    /// (discarding trailing partial frames) and complete non-zero frame counts are summed.
+    static func isSilent(wavs urls: [URL]) -> Bool {
+        var found = 0
+        for url in urls {
+            guard let count = countNonZeroD56Frames(wav: url, limit: silentFrameLimit - found) else { return false }
+            found += count
+            if found >= silentFrameLimit { return false }
+        }
+        return true
+    }
+    static func countNonZeroD56Frames(wav url: URL, limit: Int = silentFrameLimit) -> Int? {
+        guard limit > 0 else { return 0 }
+        guard let handle = try? FileHandle(forReadingFrom:url) else { return nil }
         defer { try? handle.close() }
         guard let header = try? handle.read(upToCount:12), header.count == 12,
-              header.prefix(4) == Data("RIFF".utf8), header[8..<12] == Data("WAVE".utf8) else { return false }
+              header.prefix(4) == Data("RIFF".utf8), header[8..<12] == Data("WAVE".utf8) else { return nil }
         func u32(_ d: Data, _ at: Int) -> Int { Int(d[d.startIndex+at]) | Int(d[d.startIndex+at+1]) << 8 | Int(d[d.startIndex+at+2]) << 16 | Int(d[d.startIndex+at+3]) << 24 }
         func u16(_ d: Data, _ at: Int) -> Int { Int(d[d.startIndex+at]) | Int(d[d.startIndex+at+1]) << 8 }
         var channels = 0, rate = 0, bits = 0, fmtSize = 0, offset: UInt64 = 12
         while let chunk = try? { try handle.seek(toOffset:offset); return try handle.read(upToCount:8) }(), chunk.count == 8 {
             let size = u32(chunk,4), body = offset + 8
             if chunk.prefix(4) == Data("fmt ".utf8) {
-                guard size >= 16, let fmt = try? handle.read(upToCount:16), fmt.count == 16, u16(fmt,0) == 1 || u16(fmt,0) == 0xFFFE else { return false }
+                guard size >= 16, let fmt = try? handle.read(upToCount:16), fmt.count == 16, u16(fmt,0) == 1 || u16(fmt,0) == 0xFFFE else { return nil }
                 channels = u16(fmt,2); rate = u32(fmt,4); bits = u16(fmt,14); fmtSize = size
             } else if chunk.prefix(4) == Data("data".utf8) {
-                guard channels > 0, rate > 0, bits == 16 else { return false }
+                guard channels > 0, rate > 0, bits == 16 else { return nil }
                 let frameBytes = rate * 32 / 1000 * channels * 2
-                guard frameBytes > 0 else { return false }
+                guard frameBytes > 0 else { return nil }
                 // nil: read to the end of the file, as the decoder does for a Cassini WAV.
                 var remaining: Int? = fmtSize == 16 && body == 44 ? nil : size / frameBytes
                 var found = 0
@@ -667,15 +680,15 @@ public enum MeetingTranscriber {
                         let samples = raw.bindMemory(to:Int16.self), per = frameBytes / 2
                         return (0..<complete).filter { f in samples[(f*per)..<((f+1)*per)].contains { $0 != 0 } }.count
                     }
-                    if found >= silentFrameLimit { return false }
+                    if found >= limit { return found }
                     if complete < count { break }
                     remaining = remaining.map { $0 - count }
                 }
-                return true
+                return found
             }
             offset = body + UInt64(size) + UInt64(size & 1)
         }
-        return false
+        return nil
     }
     /// Stored gap ranges as presence gaps. Gap frames are at the track's own rate;
     /// they are carried as milliseconds.
