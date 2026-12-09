@@ -255,7 +255,7 @@ public actor SearchIndex {
                   let turn = turns[key]?.dropFirst(index).first else { continue }
             let highlighted = statement.text(2)
             let parsed = Self.unmark(highlighted,begin:begin,end:end)
-            guard let paragraph = prose[key]?[index] else { continue }
+            guard prose[key]?[index] != nil else { continue }
             let matches = parsed.spans.map { span in
                 let pieces = zip(row.ranges,row.seeks).compactMap { range,seek -> SearchSpan? in
                     let lower = max(span.start,range.lowerBound), upper = min(span.start+span.length,range.upperBound)

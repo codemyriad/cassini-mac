@@ -77,9 +77,10 @@ public actor SemanticIndexCoordinator {
             )
             self.memorySource = source
             source.setEventHandler { [weak self] in
+                guard let coordinator = self else { return }
                 let event = source.data
                 let pressured = event.contains(.warning) || event.contains(.critical)
-                Task { await self?.updateMemoryPressure(pressured) }
+                Task { await coordinator.updateMemoryPressure(pressured) }
             }
             source.resume()
             self.thermalObserver = NotificationCenter.default.addObserver(
@@ -87,8 +88,9 @@ public actor SemanticIndexCoordinator {
                 object: nil,
                 queue: nil
             ) { [weak self] _ in
+                guard let coordinator = self else { return }
                 let state = ProcessInfo.processInfo.thermalState
-                Task { await self?.updateThermalState(state) }
+                Task { await coordinator.updateThermalState(state) }
             }
         } else {
             self.memorySource = nil
