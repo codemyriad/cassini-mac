@@ -1,6 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 
+/// Provenance of a speaker label shown in `"Transcript so far"` during recording (D118 / D-1367).
+public enum LiveSpeakerProvenance: String, Codable, Equatable, Sendable {
+    /// Tier 1 zero-ML track label (`You`, Browser Companion participant name, or `Others`).
+    case track
+    /// Tier 2 provisional Sortformer label (`Speaker 1`, `Speaker 2`, …; `speaker-0` stone).
+    case provisional
+    /// Tier 2 saved-voice CAM++ match (named participant with `common.autoTag`; `speaker-1`..`speaker-6`).
+    case auto
+}
+
+/// Resolved speaker metadata for `"Transcript so far"` headers and retroactive in-place relabeling.
+public struct LiveSpeakerInfo: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let provenance: LiveSpeakerProvenance
+    public let colourIndex: Int
+    public let voiceId: String?
+
+    public var isProvisional: Bool { provenance == .provisional }
+    public var isAutoRecognised: Bool { provenance == .auto }
+
+    public init(
+        id: String,
+        name: String,
+        provenance: LiveSpeakerProvenance,
+        colourIndex: Int,
+        voiceId: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.provenance = provenance
+        self.colourIndex = colourIndex
+        self.voiceId = voiceId
+    }
+}
+
 /// One closed VAD segment recognised during active recording, ordered by session time.
 public struct LiveTranscriptSegment: Codable, Equatable, Sendable, Identifiable {
     public let key: String
@@ -8,15 +44,27 @@ public struct LiveTranscriptSegment: Codable, Equatable, Sendable, Identifiable 
     public let startMs: Int64
     public let endMs: Int64
     public let text: String
+    public let speakerId: String?
+    public let speaker: LiveSpeakerInfo?
 
     public var id: String { "\(trackId):\(key)" }
 
-    public init(key: String, trackId: String, startMs: Int64, endMs: Int64, text: String) {
+    public init(
+        key: String,
+        trackId: String,
+        startMs: Int64,
+        endMs: Int64,
+        text: String,
+        speakerId: String? = nil,
+        speaker: LiveSpeakerInfo? = nil
+    ) {
         self.key = key
         self.trackId = trackId
         self.startMs = startMs
         self.endMs = endMs
         self.text = text
+        self.speakerId = speakerId ?? speaker?.id
+        self.speaker = speaker
     }
 
     /// Strict session-time ordering: earliest `startMs` first, then `trackId`, then `key`.
@@ -40,11 +88,28 @@ public struct LiveSegmentEvent: Codable, Equatable, Sendable {
     }
 }
 
-/// Thread-safe, session-time-sorted, deduplicated store of live transcript segments per recording.
+/// Wire envelope emitted by warm workers on stdout when a speaker is retroactively relabeled
+/// (e.g. provisional `Speaker 1` -> saved voice `Alex`, or Browser Companion participant name update).
+public struct LiveSpeakerUpdateEvent: Codable, Equatable, Sendable {
+    public static let eventName = "followSpeakerUpdate"
+
+    public let event: String
+    public let speaker: LiveSpeakerInfo
+
+    public init(speaker: LiveSpeakerInfo) {
+        self.event = Self.eventName
+        self.speaker = speaker
+    }
+}
+
+/// Thread-safe, session-time-sorted, deduplicated store of live transcript segments and
+/// speaker metadata per recording.
 ///
 /// - Deduplicates by `(trackId, key)` so restarted followers or cache hits never produce duplicates.
 /// - Inserts in session-time order via binary search (`O(log N)` locate, `O(1)` amortized append
 ///   for in-order arrivals).
+/// - Maintains a per-recording speaker table so retroactive provisional -> named relabeling
+///   updates existing turns in place in O(1) without changing segment IDs or jumping scroll.
 /// - Keeps at most `maxRecordings` (default 4) active recordings, evicting the oldest-touched one.
 /// - `snapshot(for:limit:)` returns at most the newest `limit` (default 300) segments in session
 ///   order so UI rendering stays bounded even on an 11-hour recording (BUG-CLASSES #1, #2).
@@ -55,6 +120,7 @@ public final class LiveTranscriptStore: @unchecked Sendable {
     private struct Bucket {
         var segments: [LiveTranscriptSegment] = []
         var seenIDs: Set<String> = []
+        var speakers: [String: LiveSpeakerInfo] = [:]
         var touchOrder: UInt64 = 0
     }
 
@@ -79,7 +145,9 @@ public final class LiveTranscriptStore: @unchecked Sendable {
                 trackId: segment.trackId,
                 startMs: segment.startMs,
                 endMs: segment.endMs,
-                text: trimmed
+                text: trimmed,
+                speakerId: segment.speakerId,
+                speaker: segment.speaker
             )
 
         lock.lock()
@@ -87,7 +155,11 @@ public final class LiveTranscriptStore: @unchecked Sendable {
 
         touchCounter &+= 1
         var bucket = buckets[folderPath] ?? Bucket()
+        if let info = normalized.speaker {
+            mergeSpeakerLocked(info, into: &bucket)
+        }
         guard bucket.seenIDs.insert(normalized.id).inserted else {
+            buckets[folderPath] = bucket
             return false
         }
         bucket.touchOrder = touchCounter
@@ -115,6 +187,23 @@ public final class LiveTranscriptStore: @unchecked Sendable {
         return true
     }
 
+    /// Retroactively updates speaker metadata for `folderPath` in place (e.g. `Speaker 1` -> `Alex`).
+    /// Returns `true` if the stored speaker changed.
+    @discardableResult
+    public func updateSpeaker(_ info: LiveSpeakerInfo, for folderPath: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+
+        touchCounter &+= 1
+        var bucket = buckets[folderPath] ?? Bucket()
+        let changed = mergeSpeakerLocked(info, into: &bucket, allowOverwrite: true)
+        guard changed else { return false }
+        bucket.touchOrder = touchCounter
+        buckets[folderPath] = bucket
+        evictIfNeededLocked()
+        return true
+    }
+
     /// Returns the newest `limit` segments for `folderPath` in session-time order.
     public func snapshot(for folderPath: String, limit: Int = defaultSnapshotLimit) -> [LiveTranscriptSegment] {
         guard limit > 0 else { return [] }
@@ -125,6 +214,24 @@ public final class LiveTranscriptStore: @unchecked Sendable {
             return segments
         }
         return Array(segments.suffix(limit))
+    }
+
+    /// Returns the current speaker table for `folderPath` (keyed by speaker ID).
+    public func speakers(for folderPath: String) -> [String: LiveSpeakerInfo] {
+        lock.lock()
+        defer { lock.unlock() }
+        return buckets[folderPath]?.speakers ?? [:]
+    }
+
+    /// Resolves the latest speaker info for `segment` in `folderPath`, reflecting any
+    /// retroactive relabeling without altering the segment's stable ID.
+    public func resolvedSpeaker(for segment: LiveTranscriptSegment, in folderPath: String) -> LiveSpeakerInfo? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let speakerId = segment.speakerId, let current = buckets[folderPath]?.speakers[speakerId] {
+            return current
+        }
+        return segment.speaker
     }
 
     /// Total number of deduplicated segments stored for `folderPath`.
@@ -141,7 +248,7 @@ public final class LiveTranscriptStore: @unchecked Sendable {
         return buckets.count
     }
 
-    /// Clears all live segments for `folderPath`.
+    /// Clears all live segments and speakers for `folderPath`.
     public func clear(folderPath: String) {
         lock.lock()
         buckets.removeValue(forKey: folderPath)
@@ -153,6 +260,22 @@ public final class LiveTranscriptStore: @unchecked Sendable {
         lock.lock()
         buckets.removeAll()
         lock.unlock()
+    }
+
+    @discardableResult
+    private func mergeSpeakerLocked(_ info: LiveSpeakerInfo, into bucket: inout Bucket, allowOverwrite: Bool = false) -> Bool {
+        if let existing = bucket.speakers[info.id] {
+            if existing == info { return false }
+            // Never downgrade a named/auto speaker back to provisional on a late segment arrival.
+            if !allowOverwrite && !existing.isProvisional && info.isProvisional {
+                return false
+            }
+            if existing.provenance == .auto && info.provenance == .provisional {
+                return false
+            }
+        }
+        bucket.speakers[info.id] = info
+        return true
     }
 
     private func evictIfNeededLocked() {

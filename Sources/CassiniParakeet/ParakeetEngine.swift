@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import CassiniSherpaBridge
+import CassiniTranscription
 import CassiniWhistle
 import Darwin
 
@@ -87,6 +88,141 @@ public enum VoiceEmbeddingEngine {
             samples.withUnsafeBufferPointer { cassini_voice_embedding(library,ort,model,$0.baseAddress,Int32($0.count),&output) }
         } } }
         guard ok == 1, output.allSatisfy(\.isFinite) else { throw ParakeetFailure.invalidAudio }
+        return output
+    }
+}
+
+/// One diarized speech span emitted by Nemotron/Sortformer over a 16 kHz mono PCM buffer.
+public struct SherpaDiarizationSpan: Equatable, Sendable {
+    public let startSeconds: Double
+    public let endSeconds: Double
+    public let speakerIndex: Int32
+
+    public init(startSeconds: Double, endSeconds: Double, speakerIndex: Int32) {
+        self.startSeconds = startSeconds
+        self.endSeconds = endSeconds
+        self.speakerIndex = speakerIndex
+    }
+}
+
+/// Worker-process wrapper around Nemotron-3-Diarization (Sortformer) via `CassiniSherpaBridge`.
+public final class NemotronDiarizationEngine: LiveDiarizerBackend, @unchecked Sendable {
+    private let handle: OpaquePointer
+    private let operations = NSLock()
+    public let modelIdentity: String
+
+    public init(
+        assets: ParakeetAssets,
+        numThreads: Int32 = 2,
+        minDurationOn: Float = 0.0,
+        minDurationOff: Float = 0.0,
+        modelIdentity: String = NemotronDiarizationPin.modelIdentity
+    ) throws {
+        guard let value = getenv("ORT_DISABLE_TELEMETRY"), String(cString: value) == "1" else {
+            throw ParakeetFailure.privacy
+        }
+        var error = [CChar](repeating: 0, count: 4096)
+        let handle = assets.library.path.withCString { library in
+            assets.ort.path.withCString { ort in
+                assets.model.path.withCString { model in
+                    cassini_diarizer_create(library, ort, model, numThreads, minDurationOn, minDurationOff, &error, error.count)
+                }
+            }
+        }
+        guard let handle else {
+            throw ParakeetFailure.runtime(String(decoding: error.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
+        }
+        self.handle = handle
+        self.modelIdentity = modelIdentity
+    }
+
+    deinit {
+        cassini_diarizer_destroy(handle)
+    }
+
+    public func diarize(samples: [Float]) throws -> [SherpaDiarizationSpan] {
+        guard !samples.isEmpty, samples.allSatisfy(\.isFinite) else {
+            throw ParakeetFailure.invalidAudio
+        }
+        operations.lock()
+        defer { operations.unlock() }
+        var rawSegments: UnsafeMutablePointer<CassiniDiarizerSegment>?
+        let count = samples.withUnsafeBufferPointer { buffer in
+            cassini_diarizer_process(handle, buffer.baseAddress, Int32(buffer.count), &rawSegments)
+        }
+        guard count >= 0 else {
+            throw ParakeetFailure.runtime("Nemotron/Sortformer diarization failed")
+        }
+        defer {
+            if let rawSegments {
+                cassini_diarizer_free_segments(rawSegments)
+            }
+        }
+        guard count > 0, let rawSegments else { return [] }
+        var spans: [SherpaDiarizationSpan] = []
+        spans.reserveCapacity(Int(count))
+        for i in 0..<Int(count) {
+            let seg = rawSegments[i]
+            let start = Double(seg.start)
+            let end = Double(seg.end)
+            guard start.isFinite, end.isFinite, end >= start else { continue }
+            spans.append(SherpaDiarizationSpan(startSeconds: max(0, start), endSeconds: max(0, end), speakerIndex: seg.speaker))
+        }
+        return spans
+    }
+
+    public func diarize(samples: [Float]) throws -> [LiveDiarizationSpan] {
+        let raw: [SherpaDiarizationSpan] = try diarize(samples: samples)
+        let sampleRate = 16_000.0
+        return raw.compactMap { span in
+            let s = max(0, min(samples.count, Int((span.startSeconds * sampleRate).rounded())))
+            let e = max(s, min(samples.count, Int((span.endSeconds * sampleRate).rounded())))
+            guard e > s else { return nil }
+            return LiveDiarizationSpan(startSample: s, endSample: e, speakerCluster: span.speakerIndex)
+        }
+    }
+}
+
+/// Reusable CAM++ voiceprint extractor session for opportunistic live speaker matching.
+public final class VoiceEmbeddingSession: LiveVoiceEmbeddingBackend, @unchecked Sendable {
+    private let handle: OpaquePointer
+    private let operations = NSLock()
+
+    public init(assets: ParakeetAssets, numThreads: Int32 = 2) throws {
+        guard let value = getenv("ORT_DISABLE_TELEMETRY"), String(cString: value) == "1" else {
+            throw ParakeetFailure.privacy
+        }
+        var error = [CChar](repeating: 0, count: 4096)
+        let handle = assets.library.path.withCString { library in
+            assets.ort.path.withCString { ort in
+                assets.model.path.withCString { model in
+                    cassini_voice_extractor_create(library, ort, model, numThreads, &error, error.count)
+                }
+            }
+        }
+        guard let handle else {
+            throw ParakeetFailure.runtime(String(decoding: error.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
+        }
+        self.handle = handle
+    }
+
+    deinit {
+        cassini_voice_extractor_destroy(handle)
+    }
+
+    public func computeEmbedding(samples: [Float]) throws -> [Float] {
+        guard samples.count >= 64000, samples.count <= 720000, samples.allSatisfy(\.isFinite) else {
+            throw ParakeetFailure.invalidAudio
+        }
+        operations.lock()
+        defer { operations.unlock() }
+        var output = [Float](repeating: 0, count: 512)
+        let ok = samples.withUnsafeBufferPointer { buffer in
+            cassini_voice_extractor_compute(handle, buffer.baseAddress, Int32(buffer.count), &output)
+        }
+        guard ok == 1, output.allSatisfy(\.isFinite) else {
+            throw ParakeetFailure.invalidAudio
+        }
         return output
     }
 }

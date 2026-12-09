@@ -251,7 +251,11 @@ struct MeetingView: View {
             if isTranscribing, model.displayEntries.isEmpty {
                 let liveSegments = liveTranscript.segments(for: meeting.folder)
                 if !liveSegments.isEmpty {
-                    LiveTranscriptSectionView(segments: liveSegments, durationMs: meeting.durationMs)
+                    LiveTranscriptSectionView(
+                        segments: liveSegments,
+                        speakers: liveTranscript.speakers(for: meeting.folder),
+                        durationMs: meeting.durationMs
+                    )
                 }
             }
             ForEach(model.displayEntries) { entry in

@@ -11,17 +11,29 @@ struct Request: Decodable {
     let action: String?
     let meeting: String?
     let me: String?
+    let you: String?
     let others: String?
     let uiLanguage: String?
     let cohereProfile: String?
+    let sheddingLevel: Int?
 }
 struct Response: Encodable {
     let id: String?
     let error: String?
     let code: String?
 }
+final class StdoutEmitter: @unchecked Sendable {
+    private let lock = NSLock()
+    func writeLine<T: Encodable>(_ value: T) throws {
+        let payload = try JSONEncoder().encode(value) + Data([10])
+        lock.lock()
+        defer { lock.unlock() }
+        try WhistleIO.write(payload, to: STDOUT_FILENO)
+    }
+}
+let stdoutEmitter = StdoutEmitter()
 func emit(_ response: Response) throws {
-    try WhistleIO.write(JSONEncoder().encode(response) + Data([10]), to: STDOUT_FILENO)
+    try stdoutEmitter.writeLine(response)
 }
 final class CohereVADBox: @unchecked Sendable {
     let assets: VADAssets
@@ -88,14 +100,39 @@ do {
             } else if action == "stopFollow" {
                 follower.stop(savePrefixes: true)
                 response = Response(id: request.id, error: nil, code: nil)
+            } else if action == "followPause" {
+                follower.pause()
+                response = Response(id: request.id, error: nil, code: nil)
+            } else if action == "followResume" {
+                follower.resume()
+                response = Response(id: request.id, error: nil, code: nil)
+            } else if action == "followLevel" {
+                if let raw = request.sheddingLevel, let level = LiveSheddingLevel(rawValue: raw) {
+                    follower.setSheddingLevel(level)
+                }
+                response = Response(id: request.id, error: nil, code: nil)
             } else if action == "follow" {
                 guard let meeting = request.meeting else { throw TranscriptionFailure.invalidMeeting }
+                let uiLanguage = request.uiLanguage.flatMap(CassiniLanguage.init(rawValue:)) ?? .system
+                let youLabel = request.you ?? LibraryLocalization.shared.text("live.speaker.you", language: uiLanguage)
+                let othersLabel = request.others ?? LibraryLocalization.shared.text("live.speaker.others", language: uiLanguage)
                 try follower.start(
                     directory: URL(fileURLWithPath: meeting),
                     modelIdentity: engine.cacheModelIdentity,
+                    youLabel: youLabel,
+                    othersLabel: othersLabel,
                     makeDetector: { try SpeechDetector(assets: vadBox.assets) },
-                    recognize: { try engine.transcribe(samples: $0) }
+                    recognize: { try engine.transcribe(samples: $0) },
+                    onSegment: { segment in
+                        try? stdoutEmitter.writeLine(LiveSegmentEvent(segment: segment))
+                    },
+                    onSpeakerUpdate: { speaker in
+                        try? stdoutEmitter.writeLine(LiveSpeakerUpdateEvent(speaker: speaker))
+                    }
                 )
+                if let raw = request.sheddingLevel, let level = LiveSheddingLevel(rawValue: raw) {
+                    follower.setSheddingLevel(level)
+                }
                 response = Response(id: request.id, error: nil, code: nil)
             } else if (action == nil || action == "transcribeMeeting"), let meeting = request.meeting {
                 let meetingURL = URL(fileURLWithPath: meeting)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import CassiniLibrary
+import CassiniModels
 import CassiniTranscription
 import CassiniSearch
 import CassiniWhistle
@@ -105,6 +106,7 @@ private final class OffMainModelBox: @unchecked Sendable {
     }
     private func sendFollowerControl(
         _ action: String,
+        sheddingLevel: LiveSheddingLevel? = nil,
         to lease: WarmWorkerLease,
         generation: UInt64,
         folderPath: String,
@@ -116,12 +118,12 @@ private final class OffMainModelBox: @unchecked Sendable {
             pausedByGuard: pausedByGuard
         ) { [weak self] in
             guard lease.worker.isAlive else { return }
-            struct ControlRequest: Encodable { let id: String; let action: String }
-            guard let payload = try? JSONEncoder().encode(ControlRequest(id: UUID().uuidString, action: action)) else { return }
+            struct ControlRequest: Encodable { let id: String; let action: String; let sheddingLevel: Int? }
+            guard let payload = try? JSONEncoder().encode(ControlRequest(id: UUID().uuidString, action: action, sheddingLevel: sheddingLevel?.rawValue)) else { return }
             _ = try? await lease.worker.send(payload, timeout: 10)
             if let self, !Task.isCancelled,
                self.followerControls.isCurrentMonitor(generation: generation, folderPath: folderPath) {
-                self.livePausedByResources = (action == "followPause")
+                self.livePausedByResources = pausedByGuard
             }
         }
         if enqueued, pausedByGuard {
@@ -162,6 +164,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         let probe = resourceProbe
         resourceMonitorTask = Task { @MainActor [weak self] in
             var gate = LiveTranscriptionGate()
+            var lastSentLevel: LiveSheddingLevel?
             while !Task.isCancelled {
                 guard let self,
                       self.followerControls.isCurrentMonitor(generation: generation, folderPath: path),
@@ -178,27 +181,39 @@ private final class OffMainModelBox: @unchecked Sendable {
                 guard !Task.isCancelled,
                       self.followerControls.isCurrentMonitor(generation: generation, folderPath: path) else { break }
 
-                let decision = gate.evaluate(sample)
-                switch decision {
-                case .allow:
+                let level = gate.evaluateLevel(sample)
+                if level.allowsASR {
                     self.livePausedByResources = false
                     if let lease = self.warmCoordinator.activeLease,
                        lease.followingFolder.path == path,
                        lease.worker.isAlive {
                         if self.followerControls.isPausedByGuard {
                             self.sendFollowerControl(
-                                "followResume",
+                                "followLevel",
+                                sheddingLevel: level,
                                 to: lease,
                                 generation: generation,
                                 folderPath: path,
                                 pausedByGuard: false
                             )
+                            lastSentLevel = level
+                        } else if lastSentLevel != level {
+                            self.sendFollowerControl(
+                                "followLevel",
+                                sheddingLevel: level,
+                                to: lease,
+                                generation: generation,
+                                folderPath: path,
+                                pausedByGuard: false
+                            )
+                            lastSentLevel = level
                         }
                     } else if !self.warmCoordinator.hasActiveOrStartingWorker {
                         self.followerControls.resetPausedByGuard()
-                        self.ensureFollowing(folder: folder)
+                        lastSentLevel = level
+                        self.ensureFollowing(folder: folder, initialSheddingLevel: level)
                     }
-                case .pause:
+                } else {
                     self.livePausedByResources = true
                     if let lease = self.warmCoordinator.activeLease,
                        lease.followingFolder.path == path,
@@ -206,11 +221,13 @@ private final class OffMainModelBox: @unchecked Sendable {
                        !self.followerControls.isPausedByGuard {
                         self.sendFollowerControl(
                             "followPause",
+                            sheddingLevel: .paused,
                             to: lease,
                             generation: generation,
                             folderPath: path,
                             pausedByGuard: true
                         )
+                        lastSentLevel = .paused
                     }
                 }
                 try? await Task.sleep(for: .seconds(2))
@@ -220,7 +237,7 @@ private final class OffMainModelBox: @unchecked Sendable {
             }
         }
     }
-    private func ensureFollowing(folder: URL) {
+    private func ensureFollowing(folder: URL, initialSheddingLevel: LiveSheddingLevel = .full) {
         let path = folder.path
         let canContinue: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
@@ -254,8 +271,34 @@ private final class OffMainModelBox: @unchecked Sendable {
                 let engine = model?.engineName ?? "whistle"
                 let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + (model?.workerExecutableName ?? "cassini-whistle-worker"))
                 let arguments: [String] = model.map { ["--model", $0.lease.directory.path] } ?? []
-                struct FollowRequest: Encodable { let id: String; let action: String; let meeting: String }
-                let requestData = try JSONEncoder().encode(FollowRequest(id: UUID().uuidString, action: "follow", meeting: path))
+                let diarizationModelDir = SpeechModelController.appData
+                    .appendingPathComponent("models/" + ModelPin.nemotronDiarization.id + "/" + ModelPin.nemotronDiarization.sourceSHA256)
+                let voiceModelDir = SavedVoicesController.modelDirectory
+                let voicesDir = SpeechModelController.appData.appendingPathComponent("voices", isDirectory: true)
+                struct FollowRequest: Encodable {
+                    let id: String
+                    let action: String
+                    let meeting: String
+                    let you: String
+                    let others: String
+                    let uiLanguage: String
+                    let sheddingLevel: Int
+                    let diarizationModel: String?
+                    let voiceModel: String?
+                    let voicesDirectory: String?
+                }
+                let requestData = try JSONEncoder().encode(FollowRequest(
+                    id: UUID().uuidString,
+                    action: "follow",
+                    meeting: path,
+                    you: UXText.text("live.speaker.you"),
+                    others: UXText.text("live.speaker.others"),
+                    uiLanguage: UXText.language.rawValue,
+                    sheddingLevel: initialSheddingLevel.rawValue,
+                    diarizationModel: engine == "parakeet" ? diarizationModelDir.path : nil,
+                    voiceModel: engine == "parakeet" ? voiceModelDir.path : nil,
+                    voicesDirectory: engine == "parakeet" ? voicesDir.path : nil
+                ))
                 let canonicalPath = LiveTranscriptFeed.canonicalPath(folder)
                 let onEvent: @Sendable (Data) -> Void = { line in
                     LiveTranscriptFeed.shared.ingest(eventData: line, for: canonicalPath)

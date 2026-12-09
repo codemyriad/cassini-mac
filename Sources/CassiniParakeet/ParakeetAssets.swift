@@ -23,6 +23,23 @@ public enum ParakeetPin {
         "libonnxruntime.dylib":[0x0100000c:"f1217a893bd4e619022264dbc4bad3490866552b48926ee4c09243e9200b4c53",0x01000007:"8dc3d87827183d659f65fc526bd9ea06ad7e9bd906b16bdae26338d3ef26863e"]
     ]
 }
+
+public enum NemotronDiarizationPin {
+    public static let id = ModelPin.nemotronDiarization.id
+    public static let sourceSHA256 = ModelPin.nemotronDiarization.sourceSHA256
+    public static let modelIdentity = id + "@" + sourceSHA256
+    public static let fileName = "model.int8.onnx"
+    public static let fileBytes: UInt64 = 103_967_426
+    public static let fileSHA256 = "47c221ea9b4d4e7f6c108bd098e769bc706cdc986c29f6133c93cae335fe6779"
+}
+
+public enum SavedVoiceModelPin {
+    public static let id = ModelPin.savedVoices.id
+    public static let sourceSHA256 = ModelPin.savedVoices.sourceSHA256
+    public static let fileName = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+    public static let fileBytes: UInt64 = 29_596_978
+    public static let fileSHA256 = "357a834f702b80161e5b981182c038e18553c1f2ca752ed6cec2052365d4129b"
+}
 /// Validated before dlopen or model parsing. An adjacent, writable checksum
 /// manifest never authorises a standalone runtime or a different model.
 public struct ParakeetAssets {
@@ -48,10 +65,30 @@ public struct ParakeetAssets {
     public static func voiceWorker(model: URL) throws -> Self {
         let seal = try SignedSpeechBundle.currentWorker()
         for name in ParakeetPin.runtimes.keys { _ = try seal.framework(name,manifest:"Parakeet") }
-        let file = try contained("3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",in:model)
-        guard try digest(file,size:29_596_978) == "357a834f702b80161e5b981182c038e18553c1f2ca752ed6cec2052365d4129b" else { throw ParakeetFailure.invalidModel }
+        let file = try contained(SavedVoiceModelPin.fileName,in:model)
+        guard try digest(file,size:SavedVoiceModelPin.fileBytes) == SavedVoiceModelPin.fileSHA256 else { throw ParakeetFailure.invalidModel }
         let runtime=seal.app.appendingPathComponent("Contents/Frameworks")
         return .init(library:try contained("libsherpa-onnx-c-api.dylib",in:runtime),ort:try contained("libonnxruntime.dylib",in:runtime),model:file,signedBundle:seal)
+    }
+    /// Verifies a pinned Nemotron-3-Diarization model file inside `modelDirectory`,
+    /// reusing this already-verified worker's Sherpa/ORT runtime libraries.
+    public func verifiedDiarizationModel(in modelDirectory: URL) throws -> ParakeetAssets {
+        let root = modelDirectory.resolvingSymlinksInPath()
+        let file = try Self.contained(NemotronDiarizationPin.fileName, in: root)
+        guard try Self.digest(file, size: NemotronDiarizationPin.fileBytes) == NemotronDiarizationPin.fileSHA256 else {
+            throw ParakeetFailure.invalidModel
+        }
+        return .init(library: library, ort: ort, model: file, signedBundle: signedBundle)
+    }
+    /// Verifies a pinned CAM++ speaker embedding model file inside `modelDirectory`,
+    /// reusing this already-verified worker's Sherpa/ORT runtime libraries.
+    public func verifiedVoiceModel(in modelDirectory: URL) throws -> ParakeetAssets {
+        let root = modelDirectory.resolvingSymlinksInPath()
+        let file = try Self.contained(SavedVoiceModelPin.fileName, in: root)
+        guard try Self.digest(file, size: SavedVoiceModelPin.fileBytes) == SavedVoiceModelPin.fileSHA256 else {
+            throw ParakeetFailure.invalidModel
+        }
+        return .init(library: library, ort: ort, model: file, signedBundle: signedBundle)
     }
     public static func pinned(runtime: URL, model: URL) throws -> Self {
         let root = runtime.resolvingSymlinksInPath()

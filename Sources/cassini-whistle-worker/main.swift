@@ -13,8 +13,10 @@ struct Request: Decodable {
     let wav: String?
     let meeting: String?
     let me: String?
+    let you: String?
     let others: String?
     let uiLanguage: String?
+    let sheddingLevel: Int?
 }
 struct Response: Encodable {
     let id: String?
@@ -120,20 +122,36 @@ do {
             } else if action == "followResume" {
                 follower.resume()
                 response = Response(id: id)
+            } else if action == "followLevel" {
+                if let raw = request.sheddingLevel, let level = LiveSheddingLevel(rawValue: raw) {
+                    follower.setSheddingLevel(level)
+                }
+                response = Response(id: id)
             } else if action == "follow" {
                 guard let meeting = request.meeting, request.wav == nil else { throw TranscriptionFailure.invalidMeeting }
                 let vad = try vadAssets ?? VADAssets.verified(for: assets)
                 vadAssets = vad
                 let vadBox = VADAssetsBox(vad)
+                let uiLanguage = request.uiLanguage.flatMap(CassiniLanguage.init(rawValue:)) ?? .system
+                let youLabel = request.you ?? LibraryLocalization.shared.text("live.speaker.you", language: uiLanguage)
+                let othersLabel = request.others ?? LibraryLocalization.shared.text("live.speaker.others", language: uiLanguage)
                 try follower.start(
                     directory: URL(fileURLWithPath: meeting),
                     modelIdentity: WhistleAssets.modelIdentity,
+                    youLabel: youLabel,
+                    othersLabel: othersLabel,
                     makeDetector: { try SpeechDetector(assets: vadBox.assets) },
                     recognize: { try engineBox.engine.transcribe(samples: $0) },
                     onSegment: { segment in
                         try? stdoutEmitter.writeLine(LiveSegmentEvent(segment: segment))
+                    },
+                    onSpeakerUpdate: { speaker in
+                        try? stdoutEmitter.writeLine(LiveSpeakerUpdateEvent(speaker: speaker))
                     }
                 )
+                if let raw = request.sheddingLevel, let level = LiveSheddingLevel(rawValue: raw) {
+                    follower.setSheddingLevel(level)
+                }
                 response = Response(id: id)
             } else if (action == nil || action == "transcribeMeeting"), let meeting = request.meeting, request.wav == nil {
                 let meetingURL = URL(fileURLWithPath: meeting)

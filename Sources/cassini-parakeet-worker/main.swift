@@ -11,8 +11,13 @@ struct Request: Decodable {
     let action: String?
     let meeting: String?
     let me: String?
+    let you: String?
     let others: String?
     let uiLanguage: String?
+    let sheddingLevel: Int?
+    let diarizationModel: String?
+    let voiceModel: String?
+    let voicesDirectory: String?
 }
 struct Response: Encodable {
     let id: String?
@@ -139,17 +144,56 @@ do {
             } else if action == "followResume" {
                 follower.resume()
                 response = Response(id: request.id, error: nil, code: nil)
+            } else if action == "followLevel" {
+                if let raw = request.sheddingLevel, let level = LiveSheddingLevel(rawValue: raw) {
+                    follower.setSheddingLevel(level)
+                }
+                response = Response(id: request.id, error: nil, code: nil)
             } else if action == "follow" {
                 guard let meeting = request.meeting else { throw TranscriptionFailure.invalidMeeting }
+                let uiLanguage = request.uiLanguage.flatMap(CassiniLanguage.init(rawValue:)) ?? .system
+                let youLabel = request.you ?? LibraryLocalization.shared.text("live.speaker.you", language: uiLanguage)
+                let othersLabel = request.others ?? LibraryLocalization.shared.text("live.speaker.others", language: uiLanguage)
+                var diarizationCoordinator: LiveDiarizationCoordinator?
+                if let diarDir = request.diarizationModel,
+                   let diarAssets = try? assets.verifiedDiarizationModel(in: URL(fileURLWithPath: diarDir)),
+                   let diarEngine = try? NemotronDiarizationEngine(assets: diarAssets) {
+                    var voiceSession: VoiceEmbeddingSession?
+                    var savedVoices: [SavedVoice] = []
+                    if let voiceDir = request.voiceModel,
+                       let voicesDir = request.voicesDirectory,
+                       let voiceAssets = try? assets.verifiedVoiceModel(in: URL(fileURLWithPath: voiceDir)) {
+                        let loaded = SavedVoicesStore.readVoicesReadOnly(directory: URL(fileURLWithPath: voicesDir))
+                        if !loaded.isEmpty, let session = try? VoiceEmbeddingSession(assets: voiceAssets) {
+                            voiceSession = session
+                            savedVoices = loaded
+                        }
+                    }
+                    diarizationCoordinator = LiveDiarizationCoordinator(
+                        diarizer: diarEngine,
+                        voiceBackend: voiceSession,
+                        savedVoices: savedVoices,
+                        uiLanguage: uiLanguage
+                    )
+                }
                 try follower.start(
                     directory: URL(fileURLWithPath: meeting),
                     modelIdentity: ParakeetPin.transcriptModel,
+                    youLabel: youLabel,
+                    othersLabel: othersLabel,
+                    diarizationCoordinator: diarizationCoordinator,
                     makeDetector: { try SpeechDetector(assets: vadBox.assets) },
                     recognize: { try engineBox.engine.transcribe(samples: $0) },
                     onSegment: { segment in
                         try? stdoutEmitter.writeLine(LiveSegmentEvent(segment: segment))
+                    },
+                    onSpeakerUpdate: { speaker in
+                        try? stdoutEmitter.writeLine(LiveSpeakerUpdateEvent(speaker: speaker))
                     }
                 )
+                if let raw = request.sheddingLevel, let level = LiveSheddingLevel(rawValue: raw) {
+                    follower.setSheddingLevel(level)
+                }
                 response = Response(id: request.id, error: nil, code: nil)
             } else if (action == nil || action == "transcribeMeeting"), let meeting = request.meeting {
                 let meetingURL = URL(fileURLWithPath: meeting)

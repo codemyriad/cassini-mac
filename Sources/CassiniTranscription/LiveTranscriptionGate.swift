@@ -47,7 +47,29 @@ public struct SystemResourceSample: Equatable, Sendable {
     }
 }
 
-/// Pure, deterministic resource guard for recording-time live transcription (D-1335).
+/// Canonical live-work shedding ladder (D118 / D-1367, HARMONY §3.1).
+///
+/// Recording durability always wins. Under CPU, memory, or thermal pressure,
+/// live work sheds strictly in order:
+/// 1. `noVoiceMatch`: shed live CAM++ voiceprint matching (keep provisional Speaker N).
+/// 2. `asrOnly`: shed live Sortformer diarization (keep live ASR + Tier 1 track labels).
+/// 3. `paused`: shed live ASR (freeze "Transcript so far"; never degrade capture).
+public enum LiveSheddingLevel: Int, Comparable, Codable, Equatable, Sendable {
+    case full = 0
+    case noVoiceMatch = 1
+    case asrOnly = 2
+    case paused = 3
+
+    public var allowsASR: Bool { self != .paused }
+    public var allowsDiarization: Bool { self == .full || self == .noVoiceMatch }
+    public var allowsVoiceMatching: Bool { self == .full }
+
+    public static func < (lhs: LiveSheddingLevel, rhs: LiveSheddingLevel) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+}
+
+/// Pure, deterministic resource guard for recording-time live transcription (D-1335, D-1369).
 ///
 /// Audio capture durability always wins over live preview:
 /// - Never runs on hosts with fewer than `minCPUs` cores (default 4).
@@ -58,6 +80,7 @@ public struct SystemResourceSample: Equatable, Sendable {
 /// - Starts/resumes only with thermal `.nominal`/`.fair`, `>= 1.5 GiB` available memory,
 ///   and `>= 3.0` free CPUs (requiring `roomySamplesToResume` consecutive roomy samples
 ///   after a pause to avoid oscillation).
+/// - Sheds Tier 2 live work strictly in canonical order (CAM++ -> Sortformer -> live ASR).
 public struct LiveTranscriptionGate: Sendable {
     public struct Config: Equatable, Sendable {
         public var minCPUs: Int
@@ -67,6 +90,10 @@ public struct LiveTranscriptionGate: Sendable {
         public var pauseAvailableMemoryBytes: UInt64
         public var busySamplesToPause: Int
         public var roomySamplesToResume: Int
+        public var diarizationFreeCPUs: Double
+        public var diarizationAvailableMemoryBytes: UInt64
+        public var voiceMatchFreeCPUs: Double
+        public var voiceMatchAvailableMemoryBytes: UInt64
 
         public init(
             minCPUs: Int = 4,
@@ -75,7 +102,11 @@ public struct LiveTranscriptionGate: Sendable {
             startAvailableMemoryBytes: UInt64 = 1_536 * 1024 * 1024,
             pauseAvailableMemoryBytes: UInt64 = 768 * 1024 * 1024,
             busySamplesToPause: Int = 2,
-            roomySamplesToResume: Int = 2
+            roomySamplesToResume: Int = 2,
+            diarizationFreeCPUs: Double = 3.5,
+            diarizationAvailableMemoryBytes: UInt64 = 2_048 * 1024 * 1024,
+            voiceMatchFreeCPUs: Double = 4.0,
+            voiceMatchAvailableMemoryBytes: UInt64 = 2_560 * 1024 * 1024
         ) {
             self.minCPUs = minCPUs
             self.startFreeCPUs = startFreeCPUs
@@ -84,6 +115,10 @@ public struct LiveTranscriptionGate: Sendable {
             self.pauseAvailableMemoryBytes = pauseAvailableMemoryBytes
             self.busySamplesToPause = max(1, busySamplesToPause)
             self.roomySamplesToResume = max(1, roomySamplesToResume)
+            self.diarizationFreeCPUs = diarizationFreeCPUs
+            self.diarizationAvailableMemoryBytes = diarizationAvailableMemoryBytes
+            self.voiceMatchFreeCPUs = voiceMatchFreeCPUs
+            self.voiceMatchAvailableMemoryBytes = voiceMatchAvailableMemoryBytes
         }
     }
 
@@ -94,9 +129,11 @@ public struct LiveTranscriptionGate: Sendable {
 
     public let config: Config
     public private(set) var decision: Decision = .pause
+    public private(set) var sheddingLevel: LiveSheddingLevel = .paused
     public private(set) var hasEverAllowed = false
     public private(set) var busyStreak = 0
     public private(set) var roomyStreak = 0
+    private var tierRecoveryStreak = 0
 
     public init(config: Config = Config()) {
         self.config = config
@@ -104,17 +141,28 @@ public struct LiveTranscriptionGate: Sendable {
 
     @discardableResult
     public mutating func evaluate(_ sample: SystemResourceSample) -> Decision {
-        // Hard guards: small host, thermal throttling, or low memory pause immediately.
+        _ = evaluateLevel(sample)
+        return decision
+    }
+
+    /// Evaluates `sample` and returns the active `LiveSheddingLevel` following
+    /// the D118 canonical shedding ladder (CAM++ -> Sortformer -> live ASR).
+    @discardableResult
+    public mutating func evaluateLevel(_ sample: SystemResourceSample) -> LiveSheddingLevel {
+        // Hard guards: small host, thermal throttling, or low memory shed all live work immediately.
         if sample.processorCount < config.minCPUs
             || sample.thermal >= .serious
             || sample.availableMemoryBytes < config.pauseAvailableMemoryBytes
         {
             decision = .pause
+            sheddingLevel = .paused
             busyStreak = 0
             roomyStreak = 0
-            return decision
+            tierRecoveryStreak = 0
+            return sheddingLevel
         }
 
+        let wasPaused = (decision == .pause)
         switch decision {
         case .pause:
             if sample.availableMemoryBytes >= config.startAvailableMemoryBytes,
@@ -147,7 +195,55 @@ public struct LiveTranscriptionGate: Sendable {
             }
         }
 
-        return decision
+        guard decision == .allow else {
+            sheddingLevel = .paused
+            tierRecoveryStreak = 0
+            return sheddingLevel
+        }
+
+        let supported = supportedTierLevel(for: sample)
+        if wasPaused {
+            sheddingLevel = supported
+            tierRecoveryStreak = 0
+        } else if supported > sheddingLevel {
+            // Shed strictly one rung at a time under non-hard pressure:
+            // full (CAM++ + Sortformer + ASR) -> noVoiceMatch -> asrOnly.
+            tierRecoveryStreak = 0
+            if let next = LiveSheddingLevel(rawValue: sheddingLevel.rawValue + 1), next < .paused {
+                sheddingLevel = next
+            }
+        } else if supported < sheddingLevel {
+            tierRecoveryStreak += 1
+            if tierRecoveryStreak >= config.roomySamplesToResume {
+                if let prev = LiveSheddingLevel(rawValue: sheddingLevel.rawValue - 1) {
+                    sheddingLevel = prev
+                }
+                tierRecoveryStreak = 0
+            }
+        } else {
+            tierRecoveryStreak = 0
+        }
+
+        return sheddingLevel
+    }
+
+    private func supportedTierLevel(for sample: SystemResourceSample) -> LiveSheddingLevel {
+        guard let free = sample.freeCPUs, free.isFinite else {
+            return .asrOnly
+        }
+        if sample.thermal == .nominal
+            && free >= config.voiceMatchFreeCPUs
+            && sample.availableMemoryBytes >= config.voiceMatchAvailableMemoryBytes
+        {
+            return .full
+        }
+        if sample.thermal <= .fair
+            && free >= config.diarizationFreeCPUs
+            && sample.availableMemoryBytes >= config.diarizationAvailableMemoryBytes
+        {
+            return .noVoiceMatch
+        }
+        return .asrOnly
     }
 
     /// Computes free CPUs on the host while subtracting the recognition child's own CPU usage
