@@ -517,7 +517,6 @@ struct TranscriptionParityVectorTests {
             let value = amplitude * sin(2.0 * .pi * 300.0 * Double(i) / Double(rate))
             return Int16(max(-1.0, min(1.0, value)) * 32767.0)
         }
-        let pcmData = pcm.withUnsafeBytes { Data($0) }
 
         final class TailSpeechDetector: SpeechProbabilityProvider, @unchecked Sendable {
             private var frame = 0
@@ -538,7 +537,12 @@ struct TranscriptionParityVectorTests {
 
             let session = try RecordingSession(parent: root, title: "Fallback Endpoint \(label)", source: "macos")
             try session.addTrack(id: "mic", label: "Mic", kind: "microphone", sampleRate: rate, channels: 1)
-            try session.appendNative(id: "mic", pcm: pcmData, offsetMs: 0)
+            for start in stride(from: 0, to: pcm.count, by: 80_000) {
+                let chunk = Array(pcm[start..<min(pcm.count, start + 80_000)])
+                try chunk.withUnsafeBytes { raw in
+                    try session.appendNative(id: "mic", pcm: Data(raw), offsetMs: Double(start) / 16.0)
+                }
+            }
             try session.finish()
             try MeetingMetadataWriter(directory: session.directory, id: session.manifest.id).createIfNeeded()
             try MeetingTranscriber.setStatus(directory: session.directory, id: session.manifest.id, status: "queued")
