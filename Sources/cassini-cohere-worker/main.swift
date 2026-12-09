@@ -92,7 +92,7 @@ do {
                 guard let meeting = request.meeting else { throw TranscriptionFailure.invalidMeeting }
                 try follower.start(
                     directory: URL(fileURLWithPath: meeting),
-                    modelIdentity: CoherePin.transcriptModel,
+                    modelIdentity: engine.cacheModelIdentity,
                     makeDetector: { try SpeechDetector(assets: vadBox.assets) },
                     recognize: { try engine.transcribe(samples: $0) }
                 )
@@ -113,7 +113,7 @@ do {
                     directory: meetingURL,
                     detector: detector,
                     model: CoherePin.transcriptModel,
-                    modelIdentity: CoherePin.transcriptModel,
+                    modelIdentity: engine.cacheModelIdentity,
                     initialETA: 0.25,
                     initialLanguage: "und",
                     me: request.me ?? "Me",

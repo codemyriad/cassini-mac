@@ -556,6 +556,12 @@ struct CohereFinalTests {
             )
         }
 
+        let liveCacheIdentity = CoherePin.cacheModelIdentity(
+            runtimeIdentity: "0.6.0@" + String(repeating: "a", count: 64),
+            architecture: "arm64",
+            backend: "metal"
+        )
+
         for profile in CohereFinalProfile.allCases {
             // Path A: cold afterStop (no follower, empty cache).
             let coldDir = try Self.makeRecordedWAVMeeting(root: root, audioURL: wavURL, frameCount: 96_000)
@@ -563,7 +569,7 @@ struct CohereFinalTests {
                 directory: coldDir,
                 detector: IndexedSpeechDetector(speechRanges: [span1, span2]),
                 model: CoherePin.transcriptModel,
-                modelIdentity: CoherePin.transcriptModel,
+                modelIdentity: liveCacheIdentity,
                 initialETA: 0.25,
                 initialLanguage: "und",
                 cohereProfile: profile,
@@ -578,7 +584,7 @@ struct CohereFinalTests {
             try MeetingMetadataWriter(directory: liveSession.directory, id: liveSession.manifest.id).createIfNeeded()
             let follower = try SessionFollower(
                 directory: liveSession.directory,
-                modelIdentity: CoherePin.transcriptModel,
+                modelIdentity: liveCacheIdentity,
                 makeDetector: { IndexedSpeechDetector(speechRanges: [span1, span2]) },
                 recognize: recognize
             )
@@ -601,7 +607,7 @@ struct CohereFinalTests {
                 directory: liveSession.directory,
                 detector: IndexedSpeechDetector(speechRanges: [span1, span2]),
                 model: CoherePin.transcriptModel,
-                modelIdentity: CoherePin.transcriptModel,
+                modelIdentity: liveCacheIdentity,
                 initialETA: 0.25,
                 initialLanguage: "und",
                 precomputedPrefixes: prefixes,
@@ -611,6 +617,206 @@ struct CohereFinalTests {
             let liveTranscript = try Self.readTranscript(liveSession.directory)
             #expect(try Self.readRecognitionProfile(liveSession.directory) == profile.rawValue)
             #expect(liveTranscript == coldTranscript, "Live follower diverged from cold afterStop for \(profile.rawValue)")
+        }
+    }
+
+    @Test func cacheIdentityMismatchForcesDecodingWhileMatchingIdentityReusesComponentSpans() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-cache-identity-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let wavURL = root.appendingPathComponent("meeting.wav")
+        try Self.writePCM16Wav(to: wavURL, sampleCount: 96_000)
+
+        let span1 = 0..<16_000        // 1.0s
+        let span2 = 44_800..<76_800   // 2.0s; after VAD padding, gap is within <= 1.5s so cohere-final-v1 joins them
+
+        let probeAudio = try SegmentedAudio(url: wavURL, detector: IndexedSpeechDetector(speechRanges: [span1, span2]))
+        #expect(probeAudio.segments.count == 2)
+        let seg0 = probeAudio.segments[0]
+        let seg1 = probeAudio.segments[1]
+        #expect(seg1.startSample > seg0.endSample)
+        #expect(seg1.startSample - seg0.endSample <= CohereFinalPolicy.maxGapSamples)
+        let seg0Samples = try probeAudio.samples(seg0)
+        let seg1Samples = try probeAudio.samples(seg1)
+        let joinedSeg = SpeechSegment(
+            startSample: seg0.startSample,
+            endSample: seg1.endSample,
+            reason: CohereFinalPolicy.contextReason
+        )
+        let joinedSamples = try probeAudio.samples(joinedSeg)
+        let gapMidSeconds = Double(seg0.endSample + seg1.startSample) / 32_000.0
+
+        let runtimeA = "0.6.0@" + String(repeating: "a", count: 64)
+        let runtimeB = "0.6.0@" + String(repeating: "b", count: 64)
+        let cachedIdentity = CoherePin.cacheModelIdentity(runtimeIdentity: runtimeA, architecture: "arm64", backend: "metal")
+
+        // Cached component spans represent prior arm64/metal follower output (distinct timestamps from fresh decode).
+        let cachedSeg0 = WhistleTranscript(
+            text: "Buongiorno a tutti.",
+            language: "und",
+            words: [
+                .init(word: "Buongiorno", start: 0.10, end: 0.40, probability: 1),
+                .init(word: "a", start: 0.40, end: 0.50, probability: 1),
+                .init(word: "tutti.", start: 0.50, end: 0.90, probability: 1)
+            ]
+        )
+        let cachedSeg1 = WhistleTranscript(
+            text: "Oggi parliamo della riunione.",
+            language: "und",
+            words: [
+                .init(word: "Oggi", start: 0.10, end: 0.40, probability: 1),
+                .init(word: "parliamo", start: 0.40, end: 0.90, probability: 1),
+                .init(word: "della", start: 0.90, end: 1.30, probability: 1),
+                .init(word: "riunione.", start: 1.30, end: 1.90, probability: 1)
+            ]
+        )
+        let entry0 = try #require(SegmentRecognitionCache.entry(from: cachedSeg0, sampleCount: seg0Samples.count))
+        let entry1 = try #require(SegmentRecognitionCache.entry(from: cachedSeg1, sampleCount: seg1Samples.count))
+        let key0 = try #require(SegmentRecognitionCache.deriveKey(modelIdentity: cachedIdentity, samples: seg0Samples))
+        let key1 = try #require(SegmentRecognitionCache.deriveKey(modelIdentity: cachedIdentity, samples: seg1Samples))
+
+        func seedComponentCache(in dir: URL) throws {
+            var cache = SegmentRecognitionCache.Store(modelIdentity: cachedIdentity)
+            cache.insert(key: key0, entry: entry0)
+            cache.insert(key: key1, entry: entry1)
+            try cache.saveAtomically(to: dir)
+        }
+
+        final class DecodeLog: @unchecked Sendable {
+            private let lock = NSLock()
+            private var storage: [Int] = []
+            func append(_ count: Int) {
+                lock.lock()
+                storage.append(count)
+                lock.unlock()
+            }
+            var counts: [Int] {
+                lock.lock()
+                defer { lock.unlock() }
+                return storage
+            }
+        }
+
+        // Fresh recognizer simulates shifted timestamps (e.g. CPU vs Metal) and rejects joined spans so
+        // cohere-final-v1 falls back to the two component spans.
+        func makeCountingRecognizer(log: DecodeLog) -> @Sendable ([Float]) throws -> WhistleTranscript {
+            return { samples in
+                log.append(samples.count)
+                if samples.count == joinedSamples.count {
+                    // Gap-centered word triggers CohereFinalPolicy.accept == false -> component span fallback.
+                    return WhistleTranscript(
+                        text: "REJECTED_JOIN",
+                        language: "und",
+                        words: [.init(word: "REJECTED_JOIN", start: gapMidSeconds - 0.02, end: gapMidSeconds + 0.02, probability: 1)]
+                    )
+                }
+                if samples.count == seg0Samples.count {
+                    return WhistleTranscript(
+                        text: "Buongiorno a tutti.",
+                        language: "und",
+                        words: [
+                            .init(word: "Buongiorno", start: 0.14, end: 0.44, probability: 1),
+                            .init(word: "a", start: 0.44, end: 0.54, probability: 1),
+                            .init(word: "tutti.", start: 0.54, end: 0.94, probability: 1)
+                        ]
+                    )
+                }
+                return WhistleTranscript(
+                    text: "Oggi parliamo della riunione.",
+                    language: "und",
+                    words: [
+                        .init(word: "Oggi", start: 0.14, end: 0.44, probability: 1),
+                        .init(word: "parliamo", start: 0.44, end: 0.94, probability: 1),
+                        .init(word: "della", start: 0.94, end: 1.34, probability: 1),
+                        .init(word: "riunione.", start: 1.34, end: 1.94, probability: 1)
+                    ]
+                )
+            }
+        }
+
+        // 1. Matching identity reuses cached component spans:
+        //    - cohere-vad-final-v1: 0 decodes
+        //    - cohere-final-v1 (joined rejected): 1 decode (joined only), 0 component decodes
+        do {
+            let vadDir = try Self.makeRecordedWAVMeeting(root: root, audioURL: wavURL, frameCount: 96_000)
+            try seedComponentCache(in: vadDir)
+            let vadLog = DecodeLog()
+            try MeetingTranscriber.run(
+                directory: vadDir,
+                detector: IndexedSpeechDetector(speechRanges: [span1, span2]),
+                model: CoherePin.transcriptModel,
+                modelIdentity: cachedIdentity,
+                initialETA: 0.25,
+                initialLanguage: "und",
+                cohereProfile: .vadFinalV1,
+                recognize: makeCountingRecognizer(log: vadLog)
+            )
+            #expect(vadLog.counts.isEmpty)
+            let vadTranscript = try Self.readTranscript(vadDir)
+            #expect(vadTranscript.items.first?.startMs == 100)
+
+            let finalDir = try Self.makeRecordedWAVMeeting(root: root, audioURL: wavURL, frameCount: 96_000)
+            try seedComponentCache(in: finalDir)
+            let finalLog = DecodeLog()
+            try MeetingTranscriber.run(
+                directory: finalDir,
+                detector: IndexedSpeechDetector(speechRanges: [span1, span2]),
+                model: CoherePin.transcriptModel,
+                modelIdentity: cachedIdentity,
+                initialETA: 0.25,
+                initialLanguage: "und",
+                cohereProfile: .finalV1,
+                recognize: makeCountingRecognizer(log: finalLog)
+            )
+            #expect(finalLog.counts == [joinedSamples.count])
+            let finalTranscript = try Self.readTranscript(finalDir)
+            #expect(finalTranscript.items.first?.startMs == 100)
+        }
+
+        // 2. Mismatched identities (backend, architecture, runtime replacement, or checkpoint-only)
+        //    must invalidate the cached component spans and force fresh decoding.
+        let mismatchedIdentities: [(label: String, identity: String)] = [
+            ("backend-cpu-vs-metal", CoherePin.cacheModelIdentity(runtimeIdentity: runtimeA, architecture: "arm64", backend: "cpu")),
+            ("arch-x86_64-vs-arm64", CoherePin.cacheModelIdentity(runtimeIdentity: runtimeA, architecture: "x86_64", backend: "metal")),
+            ("runtime-replaced", CoherePin.cacheModelIdentity(runtimeIdentity: runtimeB, architecture: "arm64", backend: "metal")),
+            ("checkpoint-only", CoherePin.transcriptModel)
+        ]
+
+        for (label, identity) in mismatchedIdentities {
+            let vadDir = try Self.makeRecordedWAVMeeting(root: root, audioURL: wavURL, frameCount: 96_000)
+            try seedComponentCache(in: vadDir)
+            let vadLog = DecodeLog()
+            try MeetingTranscriber.run(
+                directory: vadDir,
+                detector: IndexedSpeechDetector(speechRanges: [span1, span2]),
+                model: CoherePin.transcriptModel,
+                modelIdentity: identity,
+                initialETA: 0.25,
+                initialLanguage: "und",
+                cohereProfile: .vadFinalV1,
+                recognize: makeCountingRecognizer(log: vadLog)
+            )
+            #expect(vadLog.counts == [seg0Samples.count, seg1Samples.count], "Expected fresh component decodes for \(label) in vadFinalV1")
+            let vadTranscript = try Self.readTranscript(vadDir)
+            #expect(vadTranscript.items.first?.startMs == 140, "Expected fresh timestamps for \(label) in vadFinalV1")
+
+            let finalDir = try Self.makeRecordedWAVMeeting(root: root, audioURL: wavURL, frameCount: 96_000)
+            try seedComponentCache(in: finalDir)
+            let finalLog = DecodeLog()
+            try MeetingTranscriber.run(
+                directory: finalDir,
+                detector: IndexedSpeechDetector(speechRanges: [span1, span2]),
+                model: CoherePin.transcriptModel,
+                modelIdentity: identity,
+                initialETA: 0.25,
+                initialLanguage: "und",
+                cohereProfile: .finalV1,
+                recognize: makeCountingRecognizer(log: finalLog)
+            )
+            #expect(finalLog.counts == [joinedSamples.count, seg0Samples.count, seg1Samples.count], "Expected fresh joined + component decodes for \(label) in finalV1")
+            let finalTranscript = try Self.readTranscript(finalDir)
+            #expect(finalTranscript.items.first?.startMs == 140, "Expected fresh timestamps for \(label) in finalV1")
         }
     }
 
@@ -665,7 +871,7 @@ struct CohereFinalTests {
                 directory: meetingDir,
                 detector: detector,
                 model: CoherePin.transcriptModel,
-                modelIdentity: CoherePin.transcriptModel,
+                modelIdentity: engine.cacheModelIdentity,
                 initialETA: 0.25,
                 initialLanguage: "und",
                 cohereProfile: profile,

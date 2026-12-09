@@ -27,7 +27,14 @@ public struct CohereRawOutput: Sendable, Equatable {
 }
 
 public protocol CohereRuntimeBackend: Sendable {
+    var selectedBackend: String { get }
+    var runtimeIdentity: String { get }
     func decode(samples: [Float], language: String?) throws -> CohereRawOutput
+}
+
+public extension CohereRuntimeBackend {
+    var selectedBackend: String { CohereEngine.defaultUseMetal ? "metal" : "cpu" }
+    var runtimeIdentity: String { "stub" }
 }
 
 public enum CohereWords {
@@ -56,6 +63,8 @@ public enum CohereWords {
 private final class NativeCohereBackend: CohereRuntimeBackend, @unchecked Sendable {
     private let handle: OpaquePointer
     private let operations = NSLock()
+    let selectedBackend: String
+    let runtimeIdentity: String
 
     init(assets: CohereAssets, threads: Int, useMetal: Bool) throws {
         guard let value = getenv("DO_NOT_TRACK"), String(cString: value) == "1" else {
@@ -72,6 +81,10 @@ private final class NativeCohereBackend: CohereRuntimeBackend, @unchecked Sendab
             throw CohereFailure.runtime(message)
         }
         self.handle = handle
+        let rawBackend = cassini_cohere_backend(handle).flatMap { String(validatingCString: $0) }?.lowercased()
+        self.selectedBackend = (rawBackend?.isEmpty == false ? rawBackend! : (useMetal ? "metal" : "cpu"))
+        let rawVersion = cassini_cohere_version(handle).flatMap { String(validatingCString: $0) } ?? "unknown"
+        self.runtimeIdentity = "\(rawVersion)@\(assets.librarySHA256)"
     }
 
     deinit {
@@ -116,8 +129,22 @@ private final class NativeCohereBackend: CohereRuntimeBackend, @unchecked Sendab
 public final class CohereEngine: Sendable {
     private let backend: any CohereRuntimeBackend
     public let threads: Int
-    public let usesMetal: Bool
+    public let selectedBackend: String
+    public let runtimeIdentity: String
+    public let architecture: String
     public let defaultLanguage: String?
+
+    public var usesMetal: Bool { selectedBackend == "metal" }
+
+    /// Canonical cache identity for `cassini.recognition-cache.v2`, shared by both the live follower
+    /// and final transcription so mismatched runtime/arch/backend caches always force fresh decoding.
+    public var cacheModelIdentity: String {
+        CoherePin.cacheModelIdentity(
+            runtimeIdentity: runtimeIdentity,
+            architecture: architecture,
+            backend: selectedBackend
+        )
+    }
 
     public static var defaultUseMetal: Bool {
         #if arch(arm64)
@@ -134,22 +161,30 @@ public final class CohereEngine: Sendable {
         defaultLanguage: String? = nil
     ) throws {
         let capped = max(1, min(4, threads))
+        let native = try NativeCohereBackend(assets: assets, threads: capped, useMetal: useMetal)
         self.threads = capped
-        self.usesMetal = useMetal
+        self.backend = native
+        self.selectedBackend = native.selectedBackend
+        self.runtimeIdentity = native.runtimeIdentity
+        self.architecture = CoherePin.currentArchitecture
         self.defaultLanguage = CoherePin.resolvedLanguage(defaultLanguage)
-        self.backend = try NativeCohereBackend(assets: assets, threads: capped, useMetal: useMetal)
     }
 
     /// Dependency-injection initializer for deterministic offline unit tests.
     public init(
         backend: any CohereRuntimeBackend,
         threads: Int = 4,
-        useMetal: Bool = CohereEngine.defaultUseMetal,
-        defaultLanguage: String? = nil
+        useMetal: Bool? = nil,
+        defaultLanguage: String? = nil,
+        runtimeIdentity: String? = nil,
+        architecture: String = CoherePin.currentArchitecture,
+        selectedBackend: String? = nil
     ) {
         self.backend = backend
         self.threads = max(1, min(4, threads))
-        self.usesMetal = useMetal
+        self.selectedBackend = (selectedBackend ?? useMetal.map { $0 ? "metal" : "cpu" } ?? backend.selectedBackend).lowercased()
+        self.runtimeIdentity = runtimeIdentity ?? backend.runtimeIdentity
+        self.architecture = architecture.lowercased()
         self.defaultLanguage = CoherePin.resolvedLanguage(defaultLanguage)
     }
 

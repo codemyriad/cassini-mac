@@ -32,6 +32,13 @@ CassiniCohere *cassini_cohere_create(
 
 void cassini_cohere_destroy(CassiniCohere *engine);
 
+// Returns the actual backend bound to the loaded model (e.g. "metal" or "cpu"),
+// reflecting any runtime CPU fallback. Borrowed pointer valid until destroy.
+const char *cassini_cohere_backend(const CassiniCohere *engine);
+
+// Returns the loaded transcribe.cpp runtime version string. Borrowed pointer valid until destroy.
+const char *cassini_cohere_version(const CassiniCohere *engine);
+
 CassiniCohereResult *cassini_cohere_decode(
     CassiniCohere *engine,
     const float *samples,

@@ -4,16 +4,25 @@ import Testing
 @testable import CassiniCohere
 import CassiniModels
 import CassiniLibrary
+import CassiniTranscription
 import CassiniWhistle
 
 private final class StubCohereBackend: CohereRuntimeBackend, @unchecked Sendable {
     private let lock = NSLock()
+    let selectedBackend: String
+    let runtimeIdentity: String
     var lastLanguage: String?
     var lastSampleCount: Int = 0
     var output: CohereRawOutput
 
-    init(output: CohereRawOutput) {
+    init(
+        output: CohereRawOutput,
+        selectedBackend: String = CohereEngine.defaultUseMetal ? "metal" : "cpu",
+        runtimeIdentity: String = "0.6.0@" + String(repeating: "a", count: 64)
+    ) {
         self.output = output
+        self.selectedBackend = selectedBackend
+        self.runtimeIdentity = runtimeIdentity
     }
 
     func decode(samples: [Float], language: String?) throws -> CohereRawOutput {
@@ -170,5 +179,41 @@ struct CohereTests {
 
         let none = RecordingDetailsReport(.init(lifecycle: .saved, title: "Sync", session: nil, transcriptModel: nil))
         #expect(none.transcriptModel == nil)
+    }
+
+    @Test func cacheModelIdentityBindsCheckpointRuntimeArchitectureAndActualBackend() throws {
+        let runtimeA = "0.6.0@" + String(repeating: "a", count: 64)
+        let runtimeB = "0.6.0@" + String(repeating: "b", count: 64)
+
+        let arm64Metal = CoherePin.cacheModelIdentity(runtimeIdentity: runtimeA, architecture: "arm64", backend: "metal")
+        let arm64CPU = CoherePin.cacheModelIdentity(runtimeIdentity: runtimeA, architecture: "arm64", backend: "cpu")
+        let x86CPU = CoherePin.cacheModelIdentity(runtimeIdentity: runtimeA, architecture: "x86_64", backend: "cpu")
+        let replacedRuntime = CoherePin.cacheModelIdentity(runtimeIdentity: runtimeB, architecture: "arm64", backend: "metal")
+
+        for identity in [arm64Metal, arm64CPU, x86CPU, replacedRuntime] {
+            #expect(SegmentRecognitionCache.isValidModelIdentity(identity))
+            #expect(identity.utf8.count <= SegmentRecognitionCache.maxModelIdentityBytes)
+            #expect(identity.hasPrefix(CoherePin.transcriptModel + ";"))
+        }
+
+        #expect(Set([arm64Metal, arm64CPU, x86CPU, replacedRuntime, CoherePin.transcriptModel]).count == 5)
+
+        let samples = [Float](repeating: 0.05, count: 1_600)
+        let keys = try [arm64Metal, arm64CPU, x86CPU, replacedRuntime, CoherePin.transcriptModel].map {
+            try #require(SegmentRecognitionCache.deriveKey(modelIdentity: $0, samples: samples))
+        }
+        #expect(Set(keys).count == 5)
+
+        // Engine reflects the actual backend reported by its runtime (e.g. CPU fallback on arm64).
+        let fallbackBackend = StubCohereBackend(
+            output: .init(text: "ok", words: [.init(text: "ok", t0Ms: 0, t1Ms: 100)]),
+            selectedBackend: "cpu",
+            runtimeIdentity: runtimeA
+        )
+        let engine = CohereEngine(backend: fallbackBackend, architecture: "arm64")
+        #expect(engine.selectedBackend == "cpu")
+        #expect(!engine.usesMetal)
+        #expect(engine.runtimeIdentity == runtimeA)
+        #expect(engine.cacheModelIdentity == arm64CPU)
     }
 }

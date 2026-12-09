@@ -37,6 +37,41 @@ public enum CoherePin {
         return max(1, ProcessInfo.processInfo.activeProcessorCount)
     }
 
+    /// Current CPU architecture string included in the Cohere segment recognition cache identity.
+    public static var currentArchitecture: String {
+        #if arch(arm64)
+        return "arm64"
+        #elseif arch(x86_64)
+        return "x86_64"
+        #else
+        return "unknown"
+        #endif
+    }
+
+    /// Cache identity for `cassini.recognition-cache.v2`: binds checkpoint, runtime identity
+    /// (`<version>@<libtranscribe-sha256>`), architecture, and actual selected backend (`metal` / `cpu`)
+    /// so resuming across runtime replacements, architectures, or CPU/Metal backends never reuses
+    /// incompatible word timings or text.
+    public static func cacheModelIdentity(
+        transcriptModel: String = CoherePin.transcriptModel,
+        runtimeIdentity: String,
+        architecture: String = CoherePin.currentArchitecture,
+        backend: String
+    ) -> String {
+        func clean(_ value: String, lowercase: Bool) -> String {
+            let filtered = value
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .filter { $0 != "\n" && $0 != "\r" && $0 != "\0" && $0 != ";" }
+            let normalized = lowercase ? filtered.lowercased() : filtered
+            return normalized.isEmpty ? "unknown" : normalized
+        }
+        let modelPart = clean(transcriptModel, lowercase: false)
+        let runtimePart = clean(runtimeIdentity, lowercase: false)
+        let archPart = clean(architecture, lowercase: true)
+        let backendPart = clean(backend, lowercase: true)
+        return "\(modelPart);runtime=\(runtimePart);arch=\(archPart);backend=\(backendPart)"
+    }
+
     /// Normalize a BCP-47 tag (e.g. "en-US", "pt-BR") to one of Cohere Nano's 14 ISO codes, or nil.
     public static func resolvedLanguage(_ language: String?) -> String? {
         guard let raw = language?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
@@ -48,11 +83,13 @@ public enum CoherePin {
 /// Validated before dlopen or GGUF loading.
 public struct CohereAssets {
     public let library: URL
+    public let librarySHA256: String
     public let modelFile: URL
     public let signedBundle: SignedSpeechBundle?
 
-    private init(library: URL, modelFile: URL, signedBundle: SignedSpeechBundle? = nil) {
+    private init(library: URL, librarySHA256: String, modelFile: URL, signedBundle: SignedSpeechBundle? = nil) {
         self.library = library
+        self.librarySHA256 = librarySHA256
         self.modelFile = modelFile
         self.signedBundle = signedBundle
     }
@@ -89,6 +126,7 @@ public struct CohereAssets {
     }
 
     private static func validated(library: URL, model: URL, signedBundle: SignedSpeechBundle? = nil) throws -> Self {
+        let librarySHA256 = try digestLibrary(library)
         let root = model.resolvingSymlinksInPath()
         let file: URL
         do {
@@ -101,7 +139,7 @@ public struct CohereAssets {
         } catch {
             throw CohereFailure.invalidModel
         }
-        return .init(library: library, modelFile: file, signedBundle: signedBundle)
+        return .init(library: library, librarySHA256: librarySHA256, modelFile: file, signedBundle: signedBundle)
     }
 
     private static func contained(_ name: String, in root: URL) throws -> URL {
@@ -125,6 +163,26 @@ public struct CohereAssets {
             throw CohereFailure.invalidModel
         }
         return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    private static func digestLibrary(_ url: URL, maximum: UInt64 = 128 * 1024 * 1024) throws -> String {
+        let file: FileHandle
+        do {
+            file = try opened(url, maximum: maximum)
+        } catch {
+            throw CohereFailure.invalidRuntime
+        }
+        defer { try? file.close() }
+        var hash = SHA256()
+        var total: UInt64 = 0
+        while let bytes = try file.read(upToCount: 1 << 20), !bytes.isEmpty {
+            try Task.checkCancellation()
+            total += UInt64(bytes.count)
+            guard total <= maximum else { throw CohereFailure.invalidRuntime }
+            hash.update(data: bytes)
+        }
+        guard total > 0 else { throw CohereFailure.invalidRuntime }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private static func digest(_ url: URL, size: UInt64) throws -> String {

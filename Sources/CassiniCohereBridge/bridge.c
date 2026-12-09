@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "CassiniCohere.h"
 #include "vendor/transcribe.h"
+#include <ctype.h>
 #include <dlfcn.h>
 #include <math.h>
 #include <stdio.h>
@@ -13,6 +14,7 @@ struct CassiniCohere {
     struct transcribe_session *session;
     const char *(*version)(void);
     const char *(*status_string)(int);
+    const char *(*model_backend)(const struct transcribe_model *);
     void (*load_params_init)(struct transcribe_model_load_params *);
     transcribe_status (*model_load_file)(const char *, const struct transcribe_model_load_params *, struct transcribe_model **);
     void (*model_free)(struct transcribe_model *);
@@ -25,6 +27,7 @@ struct CassiniCohere {
     int (*n_words)(const struct transcribe_session *);
     void (*word_init)(struct transcribe_word *);
     transcribe_status (*get_word)(const struct transcribe_session *, int, struct transcribe_word *);
+    char backend[32];
 };
 
 static void error_text(char *out, size_t capacity, const char *text) {
@@ -68,6 +71,7 @@ CassiniCohere *cassini_cohere_create(
 } while (0)
     BIND(version, "transcribe_version");
     BIND(status_string, "transcribe_status_string");
+    BIND(model_backend, "transcribe_model_backend");
     BIND(load_params_init, "transcribe_model_load_params_init");
     BIND(model_load_file, "transcribe_model_load_file");
     BIND(model_free, "transcribe_model_free");
@@ -106,6 +110,23 @@ CassiniCohere *cassini_cohere_create(
         goto fail;
     }
 
+    const char *reported_backend = e->model_backend(e->model);
+    if (!reported_backend || reported_backend[0] == '\0') {
+        reported_backend = (lp.backend == TRANSCRIBE_BACKEND_METAL) ? "metal" : "cpu";
+    }
+    size_t bi = 0;
+    for (size_t i = 0; reported_backend[i] != '\0' && bi + 1 < sizeof(e->backend); i++) {
+        unsigned char ch = (unsigned char)reported_backend[i];
+        if (isalnum(ch) || ch == '_' || ch == '-') {
+            e->backend[bi++] = (char)tolower(ch);
+        }
+    }
+    if (bi == 0) {
+        snprintf(e->backend, sizeof(e->backend), "%s", (lp.backend == TRANSCRIBE_BACKEND_METAL) ? "metal" : "cpu");
+    } else {
+        e->backend[bi] = '\0';
+    }
+
     struct transcribe_session_params sp;
     e->session_params_init(&sp);
     sp.n_threads = threads;
@@ -118,6 +139,14 @@ CassiniCohere *cassini_cohere_create(
 fail:
     cassini_cohere_destroy(e);
     return NULL;
+}
+
+const char *cassini_cohere_backend(const CassiniCohere *engine) {
+    return engine ? engine->backend : NULL;
+}
+
+const char *cassini_cohere_version(const CassiniCohere *engine) {
+    return (engine && engine->version) ? engine->version() : NULL;
 }
 
 void cassini_cohere_result_destroy(CassiniCohereResult *result) {
