@@ -29,6 +29,7 @@ struct TranscriptProgress {
         }
         return (fresh + tail).sorted {
             if $0.word.startMs != $1.word.startMs { return $0.word.startMs < $1.word.startMs }
+            if $0.word.endMs != $1.word.endMs { return $0.word.endMs < $1.word.endMs }
             if $0.track != $1.track { return $0.track < $1.track }
             return $0.ordinal < $1.ordinal
         }.map(\.word)

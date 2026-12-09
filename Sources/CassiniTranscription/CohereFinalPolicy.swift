@@ -16,6 +16,17 @@ public enum CohereFinalProfile: String, Sendable, Equatable, CaseIterable {
     public static let contextProfile: Self = .finalV1
     public static let environmentKey = "CASSINI_COHERE_FINAL_PROFILE"
 
+    /// Resolves a profile identifier per `contract/TRANSCRIPTION-PARITY.md` §3.3:
+    /// `nil`, empty, or unknown values fall back to `.vadFinalV1`.
+    public static func resolve(_ raw: String?) -> Self {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              let parsed = Self(rawValue: trimmed) else {
+            return .defaultProfile
+        }
+        return parsed
+    }
+
     public static func fromEnvironment(_ environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Self {
         guard let raw = environment[environmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else {

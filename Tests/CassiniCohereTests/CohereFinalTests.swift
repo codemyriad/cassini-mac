@@ -213,12 +213,12 @@ struct CohereFinalTests {
         return writing?["recognitionProfile"] as? String
     }
 
-    @Test func pinnedGnomeFixturesAndLanguageModelMatchExpectedRevisionAndChecksums() throws {
+    @Test func pinnedSharedParityFixturesAndLanguageModelMatchExpectedRevisionAndChecksums() throws {
         let dir = try Self.fixtureDirectory()
         let upstream = try JSONDecoder().decode(UpstreamFixturePin.self, from: Data(contentsOf: dir.appendingPathComponent("UPSTREAM.json")))
-        #expect(upstream.repository == "codemyriad/cassini-gnome")
-        #expect(upstream.commit == "c555771345984cd1cd4d2a4b66906658ea5324e9")
-        #expect(upstream.path == "tests/fixtures/cohere-final-v1")
+        #expect(upstream.repository == "codemyriad/cassini-ux")
+        #expect(upstream.commit == "0c0b938f4eaaab048b07dd9f29fbde0dd6b5332b")
+        #expect(upstream.path == "vectors/transcription-parity/cohere-final-v1")
         for (name, expectedHash) in upstream.files {
             #expect(try Self.sha256(dir.appendingPathComponent(name)) == expectedHash, "SHA-256 mismatch for \(name)")
         }

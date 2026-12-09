@@ -1,7 +1,7 @@
 {
-  "repository": "codemyriad/cassini-gnome",
-  "commit": "c555771345984cd1cd4d2a4b66906658ea5324e9",
-  "path": "tests/fixtures/cohere-final-v1",
+  "repository": "codemyriad/cassini-ux",
+  "commit": "0c0b938f4eaaab048b07dd9f29fbde0dd6b5332b",
+  "path": "vectors/transcription-parity/cohere-final-v1",
   "files": {
     "policy.json": "ea6f312089f3058438aa37012f0e553335096efa476d788dfb693c38188968c5",
     "italian.wav": "6575c10f6d9525512c1baee698ccd34e025deb22467b62067dfe754e69870b2e",
