@@ -13,7 +13,8 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 PROFILES = {'':'Cassini/Cassini.entitlements','.quicklook':'QuickLook/CassiniQuickLook.entitlements',
     '.browser-setup':'BrowserSetup/BrowserSetup.entitlements','.models':'ModelDownloads/ModelDownloads.entitlements',
-    '.whistle-worker':'Whistle/worker.entitlements','.parakeet-worker':'Whistle/worker.entitlements'}
+    '.whistle-worker':'Whistle/worker.entitlements','.parakeet-worker':'Whistle/worker.entitlements',
+    '.cohere-worker':'Whistle/worker.entitlements'}
 
 class SigningIdentifiersTests(unittest.TestCase):
     @classmethod
@@ -46,11 +47,12 @@ class SigningIdentifiersTests(unittest.TestCase):
             (macos/'Fixture').write_bytes(self.binary.read_bytes())
             (bundle/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(CFBundleExecutable='Fixture',
                 CFBundleIdentifier='io.codemyriad.cassini'+suffix, CFBundlePackageType='APPL' if not relative else 'XPC!')))
-        for name in ['browser-host','control-host','whistle-worker','parakeet-worker']:
+        for name in ['browser-host','control-host','whistle-worker','parakeet-worker','cohere-worker']:
             path = self.app/'Contents/MacOS'/('cassini-'+name)
             path.write_bytes(self.binary.read_bytes()); self.sign(path, 'io.codemyriad.cassini.'+name)
         for engine, names in [('Whistle',['libneedle3.dylib','libonnxruntime.1.23.2.dylib']),
-                              ('Parakeet',['libsherpa-onnx-c-api.dylib','libonnxruntime.dylib'])]:
+                              ('Parakeet',['libsherpa-onnx-c-api.dylib','libonnxruntime.dylib']),
+                              ('Cohere',['libtranscribe.dylib'])]:
             resources = self.app/'Contents/Resources'/engine; resources.mkdir(parents=True)
             frameworks = self.app/'Contents/Frameworks'; frameworks.mkdir(exist_ok=True)
             paths = [self.app/'Contents/MacOS'/('cassini-'+engine.lower()+'-worker')]
@@ -117,7 +119,7 @@ class SigningIdentifiersTests(unittest.TestCase):
             check=True,capture_output=True,text=True,timeout=90)
         expected={'Cassini':'','CassiniQuickLook':'.quicklook','CassiniBrowserSetup':'.browser-setup',
             'CassiniModelDownloads':'.models','CassiniBrowserHost':'.browser-host','CassiniControlHost':'.control-host',
-            'CassiniWhistleWorker':'.whistle-worker','CassiniParakeetWorker':'.parakeet-worker','CassiniWindowScreenshots':'.screenshots'}
+            'CassiniWhistleWorker':'.whistle-worker','CassiniParakeetWorker':'.parakeet-worker','CassiniCohereWorker':'.cohere-worker','CassiniWindowScreenshots':'.screenshots'}
         found=set()
         for entry in json.loads(result.stdout):
             name=entry['target'];settings=entry['buildSettings']
@@ -126,7 +128,7 @@ class SigningIdentifiersTests(unittest.TestCase):
             self.assertEqual(settings['ENABLE_HARDENED_RUNTIME'],'NO' if name=='CassiniWindowScreenshots' else 'YES',name)
             self.assertEqual(settings['CODE_SIGN_INJECT_BASE_ENTITLEMENTS'],'YES' if name=='CassiniWindowScreenshots' else 'NO',name)
             self.assertIn('--timestamp',settings['OTHER_CODE_SIGN_FLAGS'],name)
-            if name in ['CassiniBrowserHost','CassiniControlHost','CassiniWhistleWorker','CassiniParakeetWorker']:
+            if name in ['CassiniBrowserHost','CassiniControlHost','CassiniWhistleWorker','CassiniParakeetWorker','CassiniCohereWorker']:
                 self.assertIn('-i '+settings['PRODUCT_BUNDLE_IDENTIFIER'],settings['OTHER_CODE_SIGN_FLAGS'],name)
             if name in ['CassiniBrowserHost','CassiniControlHost']:
                 self.assertEqual(plistlib.loads((ROOT/settings['CODE_SIGN_ENTITLEMENTS']).read_bytes()),{})

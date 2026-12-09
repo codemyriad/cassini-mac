@@ -18,12 +18,12 @@ PRODUCTS = {
     'swiftpm': ['.build'],
     'assets': ['build/Whistle', 'build/Opus'],
     'parakeet': ['build/Parakeet', 'build/ParakeetModel'],
-    # The Parakeet runtime alone (no model), for the Release build (D66 mac-P2-2).
-    'runtime': ['build/Parakeet'],
+    # The Parakeet and Cohere runtimes alone (no models), for the Release build (D66 mac-P2-2).
+    'runtime': ['build/Parakeet', 'build/Cohere'],
     'debug': ['build/Build/Products/Debug', 'build/Build/Products'],
     'release': ['build/Build/Products/Release'],
 }
-PINS = ['project.yml', 'scripts/fetch-sparkle.py', 'Distribution/sparkle-public-key.txt', 'Package.swift', 'Whistle/pins.json', 'Opus/pins.json', 'scripts/fetch-opus.py', 'scripts/fetch-vad.py', 'Parakeet/pins.json', 'Parakeet/UPSTREAM.json', 'Parakeet/model-manifest.json']
+PINS = ['project.yml', 'scripts/fetch-sparkle.py', 'Distribution/sparkle-public-key.txt', 'Package.swift', 'Whistle/pins.json', 'Opus/pins.json', 'scripts/fetch-opus.py', 'scripts/fetch-vad.py', 'Parakeet/pins.json', 'Parakeet/UPSTREAM.json', 'Parakeet/model-manifest.json', 'Cohere/pins.json', 'Cohere/model-manifest.json', 'scripts/fetch-cohere-runtime.py']
 
 
 def digest(path):
@@ -240,6 +240,11 @@ def stage_assets(kind, destination):
             if digest(ROOT/name) != expected: raise ValueError('Parakeet header/notice pin mismatch')
             if name.startswith('Parakeet/') and digest(source/Path(name).name) != expected:
                 raise ValueError('Staged Parakeet metadata mismatch: '+name)
+    if kind == 'Cohere':
+        if json.loads((source/'pins.json').read_text()) != json.loads((ROOT/'Cohere/pins.json').read_text()):
+            raise ValueError('Cohere pin mismatch')
+        if digest(source/'model-manifest.json') != digest(ROOT/'Cohere/model-manifest.json'):
+            raise ValueError('Cohere manifest mismatch')
     if kind == 'Whistle':
         if json.loads((source/'pins.json').read_text()) != json.loads((ROOT/'Whistle/pins.json').read_text()):
             raise ValueError('Whistle pin mismatch')
@@ -259,7 +264,7 @@ def stage_assets(kind, destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['pack', 'unpack', 'restore', 'stage-assets'])
-    parser.add_argument('kind', choices=list(PRODUCTS)+['Whistle', 'Opus', 'Parakeet'])
+    parser.add_argument('kind', choices=list(PRODUCTS)+['Whistle', 'Opus', 'Parakeet', 'Cohere'])
     parser.add_argument('directory', type=Path)
     args = parser.parse_args()
     if args.action == 'stage-assets':

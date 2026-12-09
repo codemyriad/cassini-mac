@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 
-/// D78: first verification adopts the recommended model. A later explicit choice
-/// survives inventory refresh and relaunch until that installation goes away.
+/// D78: first verification adopts the recommended model (Parakeet Ultra). A later
+/// explicit choice survives inventory refresh and relaunch until that installation
+/// goes away. Optional models (such as Cohere Transcribe 2 Nano) never auto-promote.
 public struct SpeechModelAdoption: Sendable, Equatable {
-    public enum Choice: String, Sendable { case whistle, parakeet }
+    public enum Choice: String, Sendable { case whistle, parakeet, cohereNano }
     public private(set) var choice: Choice
     public private(set) var adoptedRevision: String?
     public private(set) var verifiedRevision: String?
+    public private(set) var cohereVerifiedRevision: String?
     public private(set) var announcedRevision: String?
     public private(set) var pendingAnnouncementRevision: String?
     public var canAnnounce: Bool { choice == .parakeet && verifiedRevision != nil && pendingAnnouncementRevision == verifiedRevision && announcedRevision != verifiedRevision }
     public init(choice: Choice = .whistle, adoptedRevision: String? = nil,
-                announcedRevision: String? = nil, pendingAnnouncementRevision: String? = nil) {
+                announcedRevision: String? = nil, pendingAnnouncementRevision: String? = nil,
+                cohereVerifiedRevision: String? = nil) {
         self.choice = choice; self.adoptedRevision = adoptedRevision
         self.announcedRevision = announcedRevision; self.pendingAnnouncementRevision = pendingAnnouncementRevision
+        self.cohereVerifiedRevision = cohereVerifiedRevision
     }
     public mutating func verified(_ revision: String) {
         verifiedRevision = revision
@@ -23,13 +27,31 @@ public struct SpeechModelAdoption: Sendable, Equatable {
             choice = .parakeet; adoptedRevision = revision
         }
     }
+    /// Optional model verification: makes Cohere Nano selectable without ever auto-promoting it.
+    public mutating func cohereVerified(_ revision: String) {
+        cohereVerifiedRevision = revision
+    }
     public mutating func choose(_ value: Choice) {
-        guard value == .whistle || verifiedRevision != nil else { return }
-        choice = value
-        if value == .whistle { pendingAnnouncementRevision = nil }
+        switch value {
+        case .whistle:
+            choice = .whistle
+            pendingAnnouncementRevision = nil
+        case .parakeet:
+            guard verifiedRevision != nil else { return }
+            choice = .parakeet
+        case .cohereNano:
+            guard cohereVerifiedRevision != nil else { return }
+            choice = .cohereNano
+            pendingAnnouncementRevision = nil
+        }
     }
     public mutating func unavailable() {
-        choice = .whistle; adoptedRevision = nil; verifiedRevision = nil; pendingAnnouncementRevision = nil
+        if choice == .parakeet { choice = .whistle }
+        adoptedRevision = nil; verifiedRevision = nil; pendingAnnouncementRevision = nil
+    }
+    public mutating func cohereUnavailable() {
+        if choice == .cohereNano { choice = .whistle }
+        cohereVerifiedRevision = nil
     }
     public mutating func takeAnnouncement() -> Bool {
         guard canAnnounce else { return false }

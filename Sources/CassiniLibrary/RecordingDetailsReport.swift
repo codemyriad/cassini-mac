@@ -81,6 +81,8 @@ public struct RecordingDetailsReport: Equatable, Sendable {
     /// D-1172: structured reason + optional timestamp (ms) for one-row grouped "How it ended".
     public let endReason: Line?
     public let endTimeMs: Int64?
+    /// Localized display name for the speech model recorded in meeting.json's transcript metadata.
+    public let transcriptModel: Line?
 
     /// Every catalog id this report can emit (checked against the catalog in tests).
     public static let catalogIDs: [String] = ["details.title","details.liveSubtitle","details.updates","details.unknown",
@@ -88,7 +90,8 @@ public struct RecordingDetailsReport: Equatable, Sendable {
         "details.sources.silent.othersPermissionHint",
         "details.sources.notSelected","details.sources.gap","details.sources.computerBusy","details.sources.empty","details.sources.overlap","details.health.dropped",
         "common.yourMicrophone","recordFirst.sound.title","details.source.unknown","details.end.title","details.end.recording",
-        "details.end.saving","details.end.at","recording.sourceProblem","details.source.microphone","details.source.system","details.source.browser"]
+        "details.end.saving","details.end.at","recording.sourceProblem","details.source.microphone","details.source.system","details.source.browser",
+        "details.writing.title","details.writing.model","details.model.whistle","details.model.parakeet","details.model.cohereNano","details.model.nemotron"]
         + (knownFallbackCauses.union(["other"]).sorted().map { "details.othersFallback.cause."+$0 })
         + CaptureEndReason.allCases.map { "details.end."+$0.rawValue } + refusedCodes.sorted().map { "details.sources.refused."+$0 }
 
@@ -103,12 +106,16 @@ public struct RecordingDetailsReport: Equatable, Sendable {
         public var transcriptDone: Bool
         /// recordingDetails.writingDown.silentTracks of the last completed write-down (D56, D67.3).
         public var silentTracks: Set<String>
+        /// Stored transcript.model from meeting.json (e.g. "whistle", "parakeet-ultra-...@...", "cohere-transcribe-2-nano-...@...").
+        public var transcriptModel: String?
         public init(lifecycle: Lifecycle, title: String, session: JSON?, captureRecord: JSON? = nil, storedEnd: JSON? = nil,
-                    sourceSpansSeparated: Bool = false, transcriptDone: Bool = false, silentTracks: Set<String> = [], othersRoute: JSON? = nil) {
+                    sourceSpansSeparated: Bool = false, transcriptDone: Bool = false, silentTracks: Set<String> = [], othersRoute: JSON? = nil,
+                    transcriptModel: String? = nil) {
             self.lifecycle = lifecycle; self.title = title; self.session = session; self.captureRecord = captureRecord
             self.storedEnd = storedEnd; self.sourceSpansSeparated = sourceSpansSeparated; self.transcriptDone = transcriptDone
             self.othersRoute = othersRoute
             self.silentTracks = silentTracks
+            self.transcriptModel = transcriptModel
         }
         /// Bounded, symlink-refusing reads of session.json and meeting.json in a meeting folder.
         public static func load(folder: URL, lifecycle: Lifecycle, title: String, transcriptDone: Bool) -> Inputs {
@@ -128,8 +135,26 @@ public struct RecordingDetailsReport: Equatable, Sendable {
             let silent = listed.flatMap { list in list.allSatisfy { RecordingDetailsReport.identity($0) != nil } ? Set(list.compactMap(\.string)) : nil } ?? []
             return .init(lifecycle:lifecycle,title:title,session:read("session.json",limit:SessionManifestLimit.bytes),captureRecord:details?["captureRecord"],
                          storedEnd:details?["end"],sourceSpansSeparated:details?["writingDown"]?["sourceSpansSeparated"]?.bool == true,transcriptDone:transcriptDone,
-                         silentTracks:silent,othersRoute:details?["othersRoute"])
+                         silentTracks:silent,othersRoute:details?["othersRoute"],transcriptModel:meeting?["transcript"]?["model"]?.string)
         }
+    }
+
+    public static func modelLine(_ stored: String?) -> Line? {
+        guard let raw = stored?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let normalized = raw.lowercased()
+        if normalized == "whistle" || normalized.hasPrefix("whistle@") {
+            return .init(text: .catalog("details.model.whistle"))
+        }
+        if normalized == "parakeet" || normalized.hasPrefix("parakeet-ultra-") {
+            return .init(text: .catalog("details.model.parakeet"))
+        }
+        if normalized == "cohere-nano" || normalized.hasPrefix("cohere-transcribe-2-nano-") {
+            return .init(text: .catalog("details.model.cohereNano"))
+        }
+        if normalized == "nemotron" || normalized.hasPrefix("nemotron") {
+            return .init(text: .catalog("details.model.nemotron"))
+        }
+        return .init(text: .text(raw))
     }
 
     public init(_ input: Inputs) {
@@ -162,6 +187,7 @@ public struct RecordingDetailsReport: Equatable, Sendable {
             + (input.othersRoute?["source"]?.string == "system" && input.othersRoute?["reason"]?.string == "mixedSiteSignal" && Self.routeSite(input.othersRoute?["site"]) != nil ? [.init("details.othersRoute.mixedGeneric")] : [])
             + Self.fallbackCauseLines(input.session?["events"] ?? record?["events"])
         (ended,endKnown,endReason,endTimeMs) = Self.end(input,events:input.session?["events"] ?? record?["events"])
+        transcriptModel = Self.modelLine(input.transcriptModel)
     }
 
     private static func routeSite(_ value: JSON?) -> String? {

@@ -30,6 +30,9 @@ final class ModelDownloadConnection: NSObject, CassiniModelDownloadService, @unc
     func installVoices(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
         installModel(.savedVoices,destinationBookmark:destinationBookmark,expectedDirectory:expectedDirectory,reply:reply)
     }
+    func installCohereNano(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
+        installModel(.cohereNano,destinationBookmark:destinationBookmark,expectedDirectory:expectedDirectory,reply:reply)
+    }
     private func installModel(_ pin: ModelPin, destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
         lock.lock()
         guard operation == nil else { lock.unlock(); reply(nil,Self.failure(ModelDownloadError.busy)); return }

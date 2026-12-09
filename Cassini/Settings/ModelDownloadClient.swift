@@ -19,7 +19,19 @@ final class ModelDownloadClient: NSObject, CassiniModelDownloadProgress, @unchec
         connection.invalidationHandler = { [weak self] in self?.finish(.failure(ModelDownloadError.response)) }
         connection.interruptionHandler = { [weak self] in self?.finish(.failure(ModelDownloadError.response)) }
     }
+    enum Target: Sendable { case parakeetUltra, savedVoices, cohereNano
+        var pin: ModelPin {
+            switch self {
+            case .parakeetUltra: return .parakeetUltra
+            case .savedVoices: return .savedVoices
+            case .cohereNano: return .cohereNano
+            }
+        }
+    }
     func install(appData: URL, voices: Bool = false) async throws -> URL {
+        try await install(appData: appData, target: voices ? .savedVoices : .parakeetUltra)
+    }
+    func install(appData: URL, target: Target) async throws -> URL {
         try await withTaskCancellationHandler {
             let scope = try await Task.detached(priority:.utility) {
                 try FileManager.default.createDirectory(at:appData,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
@@ -41,15 +53,18 @@ final class ModelDownloadClient: NSObject, CassiniModelDownloadProgress, @unchec
                     }
                     let reply: @Sendable (String?,NSError?) -> Void = { [weak self] path,error in
                         if let error { self?.finish(.failure(Self.decode(error))); return }
-                        let pin: ModelPin = voices ? .savedVoices : .parakeetUltra
+                        let pin = target.pin
                         let expected = scope.0.appendingPathComponent("models/" + pin.id + "/" + pin.sourceSHA256)
                         guard let path, URL(fileURLWithPath:path).standardizedFileURL.path == expected.path else {
                             self?.finish(.failure(ModelDownloadError.installation)); return
                         }
                         self?.finish(.success(expected))
                     }
-                    if voices { proxy.installVoices(destinationBookmark:scope.1,expectedDirectory:scope.0.path,reply:reply) }
-                    else { proxy.install(destinationBookmark:scope.1,expectedDirectory:scope.0.path,reply:reply) }
+                    switch target {
+                    case .savedVoices: proxy.installVoices(destinationBookmark:scope.1,expectedDirectory:scope.0.path,reply:reply)
+                    case .cohereNano: proxy.installCohereNano(destinationBookmark:scope.1,expectedDirectory:scope.0.path,reply:reply)
+                    case .parakeetUltra: proxy.install(destinationBookmark:scope.1,expectedDirectory:scope.0.path,reply:reply)
+                    }
                 }
             }
         } onCancel: { self.cancel() }

@@ -80,6 +80,24 @@ struct RecordingDetailsSheet: View {
                             }
                         }
                     }
+                    if let report, let modelLine = report.transcriptModel {
+                        VStack(alignment:.leading,spacing:6) {
+                            Text(UXText.text("details.writing.title")).font(.system(size:13,weight:.semibold)).accessibilityAddTraits(.isHeader)
+                            HStack(spacing: 12) {
+                                Text(UXText.text("details.writing.model"))
+                                    .foregroundStyle(CassiniTheme.ink2)
+                                Spacer(minLength: 8)
+                                Text(text(modelLine))
+                                    .foregroundStyle(CassiniTheme.primaryInk)
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(CassiniTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(CassiniTheme.cardStroke, lineWidth: 1))
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("recording-details-model")
+                        }
+                    }
                     if let report, report.endKnown {
                         VStack(alignment:.leading,spacing:6) {
                             Text(UXText.text("details.end.title")).font(.system(size:13,weight:.semibold)).accessibilityAddTraits(.isHeader)

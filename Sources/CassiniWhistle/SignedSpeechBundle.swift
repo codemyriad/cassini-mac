@@ -17,7 +17,7 @@ public struct SignedSpeechBundle {
         guard _NSGetExecutablePath(&bytes,&count) == 0 else { throw WhistleFailure.library("worker path unavailable") }
         let executable = URL(fileURLWithPath:String(decoding:bytes.prefix { $0 != 0 }.map { UInt8(bitPattern:$0) },as:UTF8.self)).resolvingSymlinksInPath()
         let contents = executable.deletingLastPathComponent().deletingLastPathComponent(), app = contents.deletingLastPathComponent()
-        let names = ["cassini-whistle-worker":"Whistle","cassini-parakeet-worker":"Parakeet"]
+        let names = ["cassini-whistle-worker":"Whistle","cassini-parakeet-worker":"Parakeet","cassini-cohere-worker":"Cohere"]
         guard let namespace = names[executable.lastPathComponent], executable.deletingLastPathComponent().lastPathComponent == "MacOS",
               contents.lastPathComponent == "Contents", app.pathExtension == "app" else { throw WhistleFailure.library("not a bundled speech helper") }
         var code: SecStaticCode?

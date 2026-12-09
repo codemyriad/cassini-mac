@@ -40,7 +40,7 @@ private final class ModelProbeReply: @unchecked Sendable {
             }
             guard result.0 && result.1 else { throw ModelDownloadError.response }
             var denied: [String:Bool] = [:]
-            for name in ["cassini-whistle-worker","cassini-parakeet-worker"] {
+            for name in ["cassini-whistle-worker","cassini-parakeet-worker","cassini-cohere-worker"] {
                 let worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + name)
                 let output = try await WhistleSubprocess.run(executable:worker,arguments:["--network-probe",String(port)],environment:WhistleEnvironment.worker(),input:Data(),timeout:10)
                 let reply = try JSONSerialization.jsonObject(with:output.stdout) as? [String:Any]

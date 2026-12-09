@@ -18,7 +18,8 @@ prefix = 'io.codemyriad.cassini'
 root = Path(__file__).resolve().parent.parent
 profiles = {'':'Cassini/Cassini.entitlements','.quicklook':'QuickLook/CassiniQuickLook.entitlements',
     '.browser-setup':'BrowserSetup/BrowserSetup.entitlements','.models':'ModelDownloads/ModelDownloads.entitlements',
-    '.whistle-worker':'Whistle/worker.entitlements','.parakeet-worker':'Whistle/worker.entitlements'}
+    '.whistle-worker':'Whistle/worker.entitlements','.parakeet-worker':'Whistle/worker.entitlements',
+    '.cohere-worker':'Whistle/worker.entitlements'}
 bundles = {
     '.': '',
     'Contents/PlugIns/CassiniQuickLook.appex': '.quicklook',
@@ -30,6 +31,7 @@ tools = {
     'cassini-control-host': '.control-host',
     'cassini-whistle-worker': '.whistle-worker',
     'cassini-parakeet-worker': '.parakeet-worker',
+    'cassini-cohere-worker': '.cohere-worker',
 }
 
 def signature(path, expected, require_runtime=False):
@@ -82,6 +84,7 @@ for engine, paths in {
                 'whistle.cact': 'Resources/Whistle'},
     'Parakeet': {'cassini-parakeet-worker': 'MacOS', 'libsherpa-onnx-c-api.dylib': 'Frameworks',
                  'libonnxruntime.dylib': 'Frameworks'},
+    'Cohere': {'cassini-cohere-worker': 'MacOS', 'libtranscribe.dylib': 'Frameworks'},
 }.items():
     manifest = json.loads((app / 'Contents/Resources' / engine / 'bundle-sha256.json').read_text())
     for name, parent in paths.items():
