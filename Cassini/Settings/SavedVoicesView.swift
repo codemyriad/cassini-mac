@@ -265,7 +265,13 @@ struct SavedVoiceModelRow: View {
                 if voices.downloading {
                     Button(UXText.text("common.cancel")) { voices.cancelDownload() }
                 } else if voices.modelReady {
-                    Button(UXText.text("models.remove")) { voices.removeModel() }.disabled(voices.busy)
+                    Button(UXText.text("models.remove")) { voices.requestModelRemoval() }
+                        .buttonStyle(.borderless)
+                        .font(.system(size:12))
+                        .foregroundStyle(CassiniTheme.ink2)
+                        .padding(.top,2)
+                        .disabled(!voices.canRemoveModel)
+                        .accessibilityIdentifier("settings-remove-voices-model")
                 } else {
                     Button(UXText.text("models.download")) { voices.download() }.disabled(voices.busy)
                 }
@@ -274,6 +280,16 @@ struct SavedVoiceModelRow: View {
                 Text(message).font(.caption).foregroundStyle(CassiniTheme.warnInk)
                     .accessibilityIdentifier("settings-voice-model-message")
             }
+        }
+        .alert(
+            UXText.text("confirm.removeModel.title",["model":UXText.text("models.recogniseVoices.name")]),
+            isPresented:$voices.confirmingModelRemoval
+        ) {
+            Button(UXText.text("confirm.removeModel.primary"),role:.destructive) { voices.confirmModelRemoval() }
+            Button(UXText.text("common.cancel"),role:.cancel) { voices.cancelModelRemoval() }
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text(UXText.text("confirm.removeModel.body",["size":LibraryFormat.size(bytes:voices.installedBytes)]))
         }
     }
 }

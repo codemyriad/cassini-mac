@@ -38,6 +38,12 @@ import CassiniTranscription
     private(set) var progress: Double?
     private(set) var message: String?
     private(set) var failedDownload = false
+    private var removalConfirmation = ModelRemovalConfirmation()
+    var confirmingRemoval: Bool {
+        get { removalConfirmation.pending }
+        set { if !newValue { removalConfirmation.cancel() } }
+    }
+    var canRemove: Bool { downloaded && !busy && progress == nil }
     @ObservationIgnored private var recommendationSerial: UInt64 = 0
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var refreshed = false
@@ -143,6 +149,10 @@ import CassiniTranscription
         let url = Bundle.main.url(forResource:"model-manifest",withExtension:"json",subdirectory:"Parakeet")!
         return Int64(try! ModelManifest.plan(Data(contentsOf:url),pin:.parakeetUltra).compressedBytes)
     }
+    nonisolated static var installedBytes: Int64 {
+        let url = Bundle.main.url(forResource:"model-manifest",withExtension:"json",subdirectory:"Parakeet")!
+        return Int64(try! ModelManifest.plan(Data(contentsOf:url),pin:.parakeetUltra).rawBytes)
+    }
     func refresh() async {
         await refreshRecommendation()
         guard !refreshed,!busy else { return }
@@ -161,8 +171,8 @@ import CassiniTranscription
         guard token == generation else { return }
         inventory = nil; refreshed = true; downloaded = status.valid
         if status.valid { await adoptVerifiedInstallation() }
-        else if usesParakeet || status.exists { await invalidModel(generation:token) }
-        else { adoption.unavailable(); persistChoice() }
+        else if usesParakeet || status.exists { removalConfirmation.cancel(); await invalidModel(generation:token) }
+        else { removalConfirmation.cancel(); adoption.unavailable(); persistChoice() }
     }
     func chooseParakeet(_ value: Bool) {
         guard !value || downloaded else { return }
@@ -171,6 +181,7 @@ import CassiniTranscription
     }
     func download() {
         guard !busy else { return }
+        removalConfirmation.cancel()
         invalidateInventory()
         generation = UUID(); let token = generation
         busy = true; progress = 0; message = nil; failedDownload = false
@@ -201,8 +212,19 @@ import CassiniTranscription
     #if DEBUG
     @ObservationIgnored var fixtureRemovalLockWaiting: (@Sendable () -> Void)?
     #endif
+    func requestRemoval() {
+        _ = removalConfirmation.request(removable:downloaded,idle:!busy && progress == nil,generation:generation)
+    }
+    func cancelRemoval() {
+        removalConfirmation.cancel()
+    }
+    func confirmRemoval() {
+        guard removalConfirmation.confirm(removable:downloaded,idle:!busy && progress == nil,generation:generation) else { return }
+        remove()
+    }
     func remove() {
-        guard !busy else { return }
+        guard downloaded, !busy, progress == nil else { return }
+        removalConfirmation.cancel()
         invalidateInventory()
         let previousAdoption = adoption
         generation = UUID(); busy = true; adoption.unavailable(); persistChoice(); dismissSuggestion()
@@ -251,6 +273,7 @@ import CassiniTranscription
         // An old worker must not remove a replacement download or overwrite the
         // explicit Remove message after the person has changed the installation.
         guard token == generation else { return }
+        removalConfirmation.cancel()
         invalidateInventory()
         let wasSelected = usesParakeet, previousAdoption = adoption
         generation = UUID(); adoption.unavailable(); persistChoice()

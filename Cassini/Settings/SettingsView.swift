@@ -367,6 +367,7 @@ private struct SettingsTranscriptionView: View {
     @State private var models = SpeechModelController.shared
     @State private var weightSize = ""
     @State private var downloadBytes: Int64 = 0
+    @State private var installedBytes: Int64 = 0
     var body: some View {
         SettingsPage(footnote: "settings.transcription.footnote") {
             VStack(alignment:.leading,spacing:0) {
@@ -429,7 +430,13 @@ private struct SettingsTranscriptionView: View {
                         if models.progress != nil {
                             Button(UXText.text("common.cancel")) { models.cancelDownload() }.accessibilityIdentifier("settings-cancel-model")
                         } else if models.downloaded {
-                            Button(UXText.text("models.remove")) { models.remove() }.disabled(models.busy).accessibilityIdentifier("settings-remove-parakeet")
+                            Button(UXText.text("models.remove")) { models.requestRemoval() }
+                                .buttonStyle(.borderless)
+                                .font(.system(size:12))
+                                .foregroundStyle(CassiniTheme.ink2)
+                                .padding(.top,2)
+                                .disabled(!models.canRemove)
+                                .accessibilityIdentifier("settings-remove-parakeet")
                         } else {
                             Button(UXText.text(models.failedDownload ? "common.retry" : "models.download")) { models.download() }
                                 .disabled(models.busy).accessibilityIdentifier("settings-download-parakeet")
@@ -465,12 +472,24 @@ private struct SettingsTranscriptionView: View {
                 url.flatMap { try? $0.resourceValues(forKeys:[.fileSizeKey]).fileSize }
             }.value
             if let bytes { weightSize = LibraryFormat.size(bytes:Int64(bytes)) }
-            downloadBytes = await Task.detached(priority:.utility) { SpeechModelController.downloadBytes }.value
+            (downloadBytes, installedBytes) = await Task.detached(priority:.utility) {
+                (SpeechModelController.downloadBytes, SpeechModelController.installedBytes)
+            }.value
             await models.refresh()
             await SavedVoicesController.shared.refresh()
             #if DEBUG
             SettingsRenderReadiness.shared.transcription = true
             #endif
+        }
+        .alert(
+            UXText.text("confirm.removeModel.title",["model":UXText.text("models.parakeetUltra.name")]),
+            isPresented:$models.confirmingRemoval
+        ) {
+            Button(UXText.text("confirm.removeModel.primary"),role:.destructive) { models.confirmRemoval() }
+            Button(UXText.text("common.cancel"),role:.cancel) { models.cancelRemoval() }
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text(UXText.text("confirm.removeModel.body",["size":LibraryFormat.size(bytes:installedBytes)]))
         }
     }
 }

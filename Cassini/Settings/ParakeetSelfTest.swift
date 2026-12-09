@@ -133,11 +133,24 @@ import CassiniModels
             let release = DispatchSemaphore(value:0)
             defer { release.signal() }
             Thread.detachNewThread { release.wait(); flock(held,LOCK_UN); close(held) }
+            phase("two-step model removal confirmation before delete")
+            models.requestRemoval()
+            guard models.confirmingRemoval, !models.busy, models.downloaded, models.usesParakeet,
+                  FileManager.default.fileExists(atPath:SpeechModelController.modelDirectory.path) else { throw POSIXError(.EINVAL) }
+            models.cancelRemoval()
+            guard !models.confirmingRemoval, !models.busy, models.downloaded, models.usesParakeet,
+                  FileManager.default.fileExists(atPath:SpeechModelController.modelDirectory.path) else { throw POSIXError(.EINVAL) }
+            models.confirmRemoval()
+            guard !models.busy, models.downloaded, models.usesParakeet,
+                  FileManager.default.fileExists(atPath:SpeechModelController.modelDirectory.path) else { throw POSIXError(.EINVAL) }
             phase("removing accepted model while lock held")
             let (lockEvents,lockWaiting) = AsyncStream<Void>.makeStream(bufferingPolicy:.bufferingNewest(1))
             models.fixtureRemovalLockWaiting = { lockWaiting.yield(()) }
             defer { models.fixtureRemovalLockWaiting = nil; lockWaiting.finish() }
-            models.remove()
+            models.requestRemoval()
+            guard models.confirmingRemoval else { throw POSIXError(.EINVAL) }
+            models.confirmRemoval()
+            guard !models.confirmingRemoval else { throw POSIXError(.EINVAL) }
             try FileManager.default.removeItem(at:SpeechModelController.modelDirectory.appendingPathComponent("NOTICE.txt"))
             var waiting = lockEvents.makeAsyncIterator()
             guard await waiting.next() != nil else { throw POSIXError(.EINVAL) }

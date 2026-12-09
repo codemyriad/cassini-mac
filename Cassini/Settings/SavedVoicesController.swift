@@ -21,6 +21,13 @@ import CassiniWhistle
     private(set) var downloading=false
     private(set) var progress: Double=0
     private(set) var message: String?
+    private var modelRemovalConfirmation=ModelRemovalConfirmation()
+    @ObservationIgnored private var modelGeneration=UUID()
+    var confirmingModelRemoval: Bool {
+        get { modelRemovalConfirmation.pending }
+        set { if !newValue { modelRemovalConfirmation.cancel() } }
+    }
+    var canRemoveModel: Bool { modelReady && !busy && !downloading && !recording }
     private var playingID: String?
     var playing:String? { sample.active ? playingID:nil }
     private(set) var recording=false
@@ -72,6 +79,7 @@ import CassiniWhistle
                   let data=try? Data(contentsOf:file,options:.mappedIfSafe) else { return false }
             return SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined() == Voiceprint.model
         }.value
+        if !modelReady { modelRemovalConfirmation.cancel() }
     }
     func open() {
         SettingsNavigation.shared.tab = .transcription
@@ -80,6 +88,7 @@ import CassiniWhistle
     }
     func download() {
         guard !downloading else { return }
+        modelRemovalConfirmation.cancel(); modelGeneration=UUID()
         message=nil; downloading=true; progress=0
         let client=ModelDownloadClient { value in Task { @MainActor in Self.shared.progress=value } }
         self.client=client
@@ -94,8 +103,19 @@ import CassiniWhistle
         }
     }
     func cancelDownload() { downloadTask?.cancel(); client?.cancel() }
+    func requestModelRemoval() {
+        _ = modelRemovalConfirmation.request(removable:modelReady,idle:!busy && !downloading && !recording,generation:modelGeneration)
+    }
+    func cancelModelRemoval() {
+        modelRemovalConfirmation.cancel()
+    }
+    func confirmModelRemoval() {
+        guard modelRemovalConfirmation.confirm(removable:modelReady,idle:!busy && !downloading && !recording,generation:modelGeneration) else { return }
+        removeModel()
+    }
     func removeModel() {
-        guard !busy, !downloading, !recording else { return }
+        guard modelReady, !busy, !downloading, !recording else { return }
+        modelRemovalConfirmation.cancel(); modelGeneration=UUID()
         busy=true
         Task {
             do {
