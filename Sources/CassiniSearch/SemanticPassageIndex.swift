@@ -53,16 +53,52 @@ public struct PassageSearchResult: Sendable, Equatable {
 
 /// Coordinates embedding inference with ASR/diarization and system memory/thermal pressure (D119).
 ///
-/// - Serializes the embedding session with ASR and diarization: calls registered release handlers
-///   before ASR or diarization begins so ORT memory is freed.
+/// - Serializes the embedding session with ASR and diarization: atomically admits inference work,
+///   awaits any already-admitted inference before releasing sessions on ASR/pressure handoff,
+///   and blocks new inference while ASR or pressure is active.
 /// - Suspends embedding under memory pressure or `.serious`/`.critical` thermal states.
 /// - Resumes queued embedding work only after pressure clears.
 public actor SemanticIndexCoordinator {
     public static let shared = SemanticIndexCoordinator(observeSystem: true)
 
+    /// Idempotent exclusion lease held by an ASR/diarization worker (saved or live).
+    /// Releases automatically if dropped without an explicit `await release()`.
+    public final class ExclusionLease: @unchecked Sendable {
+        private let coordinator: SemanticIndexCoordinator
+        private let lock = NSLock()
+        private var released = false
+
+        fileprivate init(coordinator: SemanticIndexCoordinator) {
+            self.coordinator = coordinator
+        }
+
+        private func takeRelease() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            let shouldRelease = !released
+            released = true
+            return shouldRelease
+        }
+
+        deinit {
+            if takeRelease() {
+                let coordinator = self.coordinator
+                Task { await coordinator.endASROrDiarization() }
+            }
+        }
+
+        public func release() async {
+            if takeRelease() {
+                await coordinator.endASROrDiarization()
+            }
+        }
+    }
+
     private var asrActiveCount = 0
     private var memoryPressure = false
     private var thermalState: ProcessInfo.ThermalState
+    private var activeInferenceIDs: Set<UUID> = []
+    private var drainWaiters: [CheckedContinuation<Void, Never>] = []
     private var releaseHandlers: [UUID: @Sendable () -> Void] = [:]
     private var resumeHandlers: [UUID: @Sendable () async -> Void] = [:]
     private let memorySource: DispatchSourceMemoryPressure?
@@ -128,10 +164,75 @@ public actor SemanticIndexCoordinator {
         resumeHandlers.removeValue(forKey: id)
     }
 
-    /// Call before ASR or diarization begins; immediately yields and releases embedding memory.
-    public func beginASROrDiarization() {
+    /// Atomically checks admission and registers an active inference permit.
+    /// Returns `nil` when ASR/diarization or system pressure disallows embedding.
+    private func acquireInferencePermit() -> UUID? {
+        guard isEmbeddingAllowed else { return nil }
+        let id = UUID()
+        activeInferenceIDs.insert(id)
+        return id
+    }
+
+    private func finishInferencePermit(_ id: UUID) {
+        guard activeInferenceIDs.remove(id) != nil else { return }
+        if activeInferenceIDs.isEmpty {
+            let waiters = drainWaiters
+            drainWaiters.removeAll()
+            for waiter in waiters {
+                waiter.resume()
+            }
+        }
+    }
+
+    private func waitForActiveInferencesToDrain() async {
+        while !activeInferenceIDs.isEmpty {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                drainWaiters.append(continuation)
+            }
+        }
+    }
+
+    /// Runs `work` under an atomically admitted inference lease on a non-cooperative
+    /// background queue, guaranteeing that ASR/diarization and pressure handoffs await
+    /// completion before releasing sessions. Returns `nil` without invoking `work` if
+    /// embedding is currently disallowed.
+    public nonisolated func withEmbeddingPermit<T: Sendable>(
+        _ work: @escaping @Sendable () throws -> T
+    ) async throws -> T? {
+        guard let permit = await acquireInferencePermit() else { return nil }
+        do {
+            let result: T = try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    do {
+                        continuation.resume(returning: try work())
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+            await finishInferencePermit(permit)
+            return result
+        } catch {
+            await finishInferencePermit(permit)
+            throw error
+        }
+    }
+
+    /// Acquires an idempotent exclusion lease for ASR/diarization, awaiting any
+    /// admitted embedding inference and releasing embedding sessions before returning.
+    public func acquireASRExclusion() async -> ExclusionLease {
+        await beginASROrDiarization()
+        return ExclusionLease(coordinator: self)
+    }
+
+    /// Call before ASR or diarization begins; blocks new embedding admission, awaits any
+    /// already-admitted embedding inference, and then releases embedding sessions.
+    public func beginASROrDiarization() async {
         asrActiveCount += 1
-        releaseAllSessions()
+        await waitForActiveInferencesToDrain()
+        if !isEmbeddingAllowed {
+            releaseAllSessions()
+        }
     }
 
     /// Call when ASR or diarization finishes.
@@ -146,7 +247,10 @@ public actor SemanticIndexCoordinator {
         let wasAllowed = isEmbeddingAllowed
         memoryPressure = active
         if active {
-            releaseAllSessions()
+            await waitForActiveInferencesToDrain()
+            if !isEmbeddingAllowed {
+                releaseAllSessions()
+            }
         } else if !wasAllowed && isEmbeddingAllowed {
             await notifyResume()
         }
@@ -156,7 +260,10 @@ public actor SemanticIndexCoordinator {
         let wasAllowed = isEmbeddingAllowed
         thermalState = state
         if state == .serious || state == .critical {
-            releaseAllSessions()
+            await waitForActiveInferencesToDrain()
+            if !isEmbeddingAllowed {
+                releaseAllSessions()
+            }
         } else if !wasAllowed && isEmbeddingAllowed {
             await notifyResume()
         }
@@ -411,12 +518,13 @@ public actor SemanticPassageIndex {
         // 1. Lexical FTS5 scores (larger = more relevant; SQLite bm25 is negative for better matches).
         let lexicalScores = try database.lexicalScores(libraryID: libraryID, query: trimmed)
 
-        // 2. Dense query embedding (if embedder available, allowed by coordinator, and <= 512 tokens).
+        // 2. Dense query embedding (atomically admitted by coordinator, and <= 512 tokens).
         var queryCodes: [Int8]? = nil
         if let embedder,
-           await coordinator.isEmbeddingAllowed,
            embedder.tokenCount(forQueryText: trimmed) <= EmbeddingGemmaPin.maxTokens {
-            if let raw = try? embedder.embedQuery(trimmed) {
+            if let maybeRaw = try? await coordinator.withEmbeddingPermit({
+                try embedder.embedQuery(trimmed)
+            }), let raw = maybeRaw {
                 queryCodes = EmbeddingQuantizer.quantize(raw)
             }
         }
@@ -514,7 +622,6 @@ public actor SemanticPassageIndex {
         for rid in targets {
             guard !Task.isCancelled else { return }
             guard await coordinator.isEmbeddingAllowed else {
-                embedder.releaseSession()
                 return
             }
             guard let state = states[rid], let passages = passagesByRecording[rid] else {
@@ -530,10 +637,9 @@ public actor SemanticPassageIndex {
             computed.reserveCapacity(workItems.count)
 
             var interrupted = false
+            var transientFailure = false
             for item in workItems {
-                let allowed = await coordinator.isEmbeddingAllowed
-                if Task.isCancelled || !allowed {
-                    embedder.releaseSession()
+                if Task.isCancelled {
                     interrupted = true
                     break
                 }
@@ -542,10 +648,33 @@ public actor SemanticPassageIndex {
                     interrupted = true
                     break
                 }
-                if let raw = try? embedder.embedPassage(item.text),
-                   let codes = EmbeddingQuantizer.quantize(raw) {
-                    computed[item.ordinal] = codes
+                do {
+                    guard let maybeRaw = try await coordinator.withEmbeddingPermit({
+                        try embedder.embedPassage(item.text)
+                    }) else {
+                        // Disallowed by coordinator (ASR/diarization or system pressure).
+                        interrupted = true
+                        break
+                    }
+                    if Task.isCancelled {
+                        interrupted = true
+                        break
+                    }
+                    if let raw = maybeRaw, let codes = EmbeddingQuantizer.quantize(raw) {
+                        computed[item.ordinal] = codes
+                    }
+                    // When maybeRaw == nil or quantize(raw) == nil, this passage is deliberately
+                    // excluded from dense scoring (over-budget or non-finite/zero-norm); continue.
+                } catch {
+                    // Transient runtime/allocation error: never publish partial vectors or mark
+                    // lexical_only = 0; retain this recording in pendingDenseRecordings for retry.
+                    transientFailure = true
+                    break
                 }
+            }
+
+            if transientFailure {
+                continue
             }
 
             if interrupted {
@@ -557,7 +686,7 @@ public actor SemanticPassageIndex {
             }
 
             // Atomically publish complete vectors only if the recording still exists with the same key.
-            guard states[rid]?.embedKey == expectedKey else { continue }
+            guard !Task.isCancelled, states[rid]?.embedKey == expectedKey else { continue }
             do {
                 let published = try database.publishVectorsAtomically(
                     libraryID: libraryID,

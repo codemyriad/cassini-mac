@@ -6,6 +6,7 @@ import Testing
 import CassiniKit
 import CassiniLibrary
 import CassiniRecording
+import CassiniTranscription
 @testable import CassiniSearch
 
 // MARK: - Deterministic Offline Test Embedder
@@ -576,5 +577,379 @@ private func makeBasisVector(index: Int, value: Float = 1.0) -> [Float] {
         // Linear scaling: 2N should take < 3.5x the thread CPU time of N (allowing noise margin).
         let ratio = Double(cpu2N) / Double(cpuN)
         #expect(ratio < 3.5, "Expected linear scaling on long input, got ratio \(ratio)")
+    }
+
+    @Test func atomicAdmissionAwaitsInFlightInferenceBeforeASRRelease() async throws {
+        // Finding #1: checking admission and owning inference must be atomic; ASR handoff
+        // must await admitted work before releasing sessions and block new query/passage embeds.
+        final class EventGate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var opened = false
+            private var waiters: [CheckedContinuation<Void, Never>] = []
+            private let sem = DispatchSemaphore(value: 0)
+
+            func open() {
+                lock.lock()
+                let wasOpened = opened
+                opened = true
+                let pending = waiters
+                waiters.removeAll()
+                lock.unlock()
+                if !wasOpened {
+                    for _ in 0..<16 { sem.signal() }
+                }
+                for w in pending { w.resume() }
+            }
+
+            func waitBlocking() {
+                lock.lock()
+                if opened { lock.unlock(); return }
+                lock.unlock()
+                sem.wait()
+            }
+
+            func waitAsync() async {
+                await withCheckedContinuation { cont in
+                    lock.lock()
+                    if opened {
+                        lock.unlock()
+                        cont.resume()
+                    } else {
+                        waiters.append(cont)
+                        lock.unlock()
+                    }
+                }
+            }
+        }
+
+        final class GatedEmbedder: TextEmbedder, @unchecked Sendable {
+            let modelRevision = EmbeddingGemmaPin.sourceSHA256
+            let embedEntered = EventGate()
+            let embedRelease = EventGate()
+            private let lock = NSLock()
+            private var _events: [String] = []
+            private var _queryCalls = 0
+
+            var events: [String] { lock.lock(); defer { lock.unlock() }; return _events }
+            var queryCalls: Int { lock.lock(); defer { lock.unlock() }; return _queryCalls }
+
+            func tokenCount(forPassageText text: String) -> Int { 2 + 8 + text.split(separator: " ").count }
+            func tokenCount(forQueryText text: String) -> Int { 2 + 8 + text.split(separator: " ").count }
+
+            func embedPassage(_ text: String) throws -> [Float]? {
+                lock.lock(); _events.append("passage-start"); lock.unlock()
+                embedEntered.open()
+                embedRelease.waitBlocking()
+                lock.lock(); _events.append("passage-end"); lock.unlock()
+                return makeBasisVector(index: 0, value: 1.0)
+            }
+
+            func embedQuery(_ text: String) throws -> [Float]? {
+                lock.lock()
+                _queryCalls += 1
+                _events.append("query")
+                lock.unlock()
+                return makeBasisVector(index: 0, value: 1.0)
+            }
+
+            func releaseSession() {
+                lock.lock(); _events.append("release"); lock.unlock()
+            }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SemAtomic-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let meeting = try makeMeeting(
+            in: root,
+            title: "Interleaving",
+            speakers: [["id": "spk-1", "name": "Sam", "provenance": "user", "colourIndex": 0]],
+            items: [
+                ["speaker": "spk-1", "startMs": 0, "endMs": 500, "text": "atomic"],
+                ["speaker": "spk-1", "startMs": 500, "endMs": 1000, "text": "handoff"],
+            ]
+        )
+
+        let embedder = GatedEmbedder()
+        let coordinator = SemanticIndexCoordinator(observeSystem: false)
+        let index = try SemanticPassageIndex(
+            cache: root.appendingPathComponent("cache"),
+            embedder: embedder,
+            coordinator: coordinator
+        )
+        await index.attachCoordinator()
+
+        // Start background dense indexing; wait until embedPassage is inside the admitted permit.
+        try await index.replace([meeting], embedSynchronously: false)
+        await embedder.embedEntered.waitAsync()
+
+        // Begin ASR handoff concurrently: it must immediately disallow new admission,
+        // wait for the admitted embedPassage to complete, and only then release the session.
+        let asrBegan = EventGate()
+        let asrTask = Task {
+            await coordinator.beginASROrDiarization()
+            asrBegan.open()
+        }
+
+        // Spin-free deterministic yield until coordinator has registered ASR exclusion.
+        while await coordinator.isEmbeddingAllowed {
+            await Task.yield()
+        }
+
+        // Session must NOT be released yet while the admitted embedPassage is still running.
+        #expect(!embedder.events.contains("release"))
+
+        // Query search while ASR handoff is waiting must NOT call embedQuery (atomic denial).
+        let lexicalDuringASR = try await index.searchPassages(query: "atomic")
+        #expect(lexicalDuringASR.count == 1)
+        #expect(lexicalDuringASR[0].lexicalScore != nil)
+        #expect(lexicalDuringASR[0].denseScore == nil)
+        #expect(embedder.queryCalls == 0)
+
+        // Unblock the admitted embedPassage; ASR handoff should finish and release session AFTER it ends.
+        embedder.embedRelease.open()
+        await asrBegan.waitAsync()
+        await asrTask.value
+        await index.waitForDenseIndexing()
+
+        #expect(embedder.events == ["passage-start", "passage-end", "release"])
+        await coordinator.endASROrDiarization()
+    }
+
+    @Test @MainActor func liveFollowerHoldsCoordinatorExclusionAcrossLifecycle() async throws {
+        // Finding #2: live "transcribe while recording" follower must hold a SemanticIndexCoordinator
+        // exclusion lease across startup, active following, and termination so Search never embeds alongside ASR.
+        final class LiveWorkerStub: WarmWorkerManaging, @unchecked Sendable {
+            private let lock = NSLock()
+            private var alive = true
+            var isAlive: Bool { lock.lock(); defer { lock.unlock() }; return alive }
+            func shutdown() { lock.lock(); alive = false; lock.unlock() }
+            func terminateImmediately() { lock.lock(); alive = false; lock.unlock() }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SemLive-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let meeting = try makeMeeting(
+            in: root,
+            title: "Live",
+            speakers: [["id": "spk-1", "name": "Sam", "provenance": "user", "colourIndex": 0]],
+            items: [
+                ["speaker": "spk-1", "startMs": 0, "endMs": 500, "text": "architecture"],
+                ["speaker": "spk-1", "startMs": 500, "endMs": 1000, "text": "review"],
+            ]
+        )
+
+        let embedder = StubTextEmbedder { _ in makeBasisVector(index: 0, value: 1.0) }
+        let coordinator = SemanticIndexCoordinator(observeSystem: false)
+        let index = try SearchIndex(cache: root.appendingPathComponent("cache"), embedder: embedder, coordinator: coordinator)
+
+        let warmCoordinator = WarmWorkerCoordinator<LiveWorkerStub, Int>()
+        warmCoordinator.onAcquireExclusion = {
+            let lease = await coordinator.acquireASRExclusion()
+            return { await lease.release() }
+        }
+
+        // Start a live follower; verify exclusion is already held before the worker starts.
+        var allowedDuringStart = true
+        let started = AsyncStream.makeStream(of: Void.self)
+        warmCoordinator.ensureFollowing(folder: meeting.folder, canContinue: { true }) { _ in
+            allowedDuringStart = await coordinator.isEmbeddingAllowed
+            let lease = WarmWorkerCoordinator<LiveWorkerStub, Int>.Lease(
+                worker: LiveWorkerStub(),
+                engine: "whistle",
+                token: 1,
+                followingFolder: meeting.folder
+            )
+            started.continuation.yield()
+            return lease
+        }
+        var iter = started.stream.makeAsyncIterator()
+        _ = await iter.next()
+        while warmCoordinator.activeLease == nil {
+            await Task.yield()
+        }
+
+        #expect(allowedDuringStart == false)
+        #expect(await coordinator.isEmbeddingAllowed == false)
+
+        // Indexing and searching while live follower is active must not invoke embedder.
+        try await index.replace([meeting], embedSynchronously: true)
+        let hitsDuringLive = try await index.searchPassages(query: "architecture")
+        #expect(hitsDuringLive.count == 1)
+        #expect(hitsDuringLive[0].lexicalScore != nil)
+        #expect(hitsDuringLive[0].denseScore == nil)
+        #expect(embedder.embedCallCount == 0)
+
+        // Terminating the live follower releases the exclusion and resumes dense indexing.
+        await warmCoordinator.terminateAndWait()
+        #expect(await coordinator.isEmbeddingAllowed == true)
+
+        // Search now produces hybrid lexical + dense results once indexing resumes.
+        try await index.replace([meeting], embedSynchronously: true)
+        let hitsAfterLive = try await index.searchPassages(query: "architecture")
+        #expect(hitsAfterLive.count == 1)
+        #expect(hitsAfterLive[0].lexicalScore != nil)
+        #expect(hitsAfterLive[0].denseScore != nil)
+        #expect(embedder.embedCallCount > 0)
+    }
+
+    @Test func transientEmbeddingErrorRetainsRecordingForRetryWithUnchangedKey() async throws {
+        // Finding #3: transient runtime errors must not publish incomplete vectors or set lexical_only=0;
+        // retrying with the exact same EmbedKey (including after restart) must recover.
+        final class ThrowOnceEmbedder: TextEmbedder, @unchecked Sendable {
+            let modelRevision = EmbeddingGemmaPin.sourceSHA256
+            private let lock = NSLock()
+            private var passageCalls = 0
+
+            func tokenCount(forPassageText text: String) -> Int { 2 + 8 + text.split(separator: " ").count }
+            func tokenCount(forQueryText text: String) -> Int { 2 + 8 + text.split(separator: " ").count }
+
+            func embedPassage(_ text: String) throws -> [Float]? {
+                lock.lock()
+                passageCalls += 1
+                let call = passageCalls
+                lock.unlock()
+                if call == 2 {
+                    throw SemanticEmbedderError.runtime("transient allocation failure")
+                }
+                return makeBasisVector(index: 0, value: 1.0)
+            }
+
+            func embedQuery(_ text: String) throws -> [Float]? {
+                makeBasisVector(index: 0, value: 1.0)
+            }
+
+            func releaseSession() {}
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SemRetry-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let meeting = try makeMeeting(
+            in: root,
+            title: "Retry",
+            speakers: [
+                ["id": "spk-a", "name": "Alice", "provenance": "user", "colourIndex": 0],
+                ["id": "spk-b", "name": "Bob", "provenance": "user", "colourIndex": 1],
+            ],
+            items: [
+                ["speaker": "spk-a", "startMs": 0, "endMs": 500, "text": "first"],
+                ["speaker": "spk-b", "startMs": 1000, "endMs": 1500, "text": "second"],
+            ]
+        )
+
+        let cache = root.appendingPathComponent("cache")
+        let embedder = ThrowOnceEmbedder()
+        let coordinator = SemanticIndexCoordinator(observeSystem: false)
+
+        // First attempt: passage 2 throws transiently -> must remain lexical-only and pending.
+        let index1 = try SemanticPassageIndex(cache: cache, embedder: embedder, coordinator: coordinator)
+        try await index1.replace([meeting], embedSynchronously: true)
+        #expect(await index1.hasDenseVectors(for: meeting.libraryKey) == false)
+        #expect(await index1.pendingDenseCount == 1)
+
+        // Simulate app restart reopening the same SQLite cache with the exact same unchanged EmbedKey.
+        let index2 = try SemanticPassageIndex(cache: cache, embedder: embedder, coordinator: coordinator)
+        try await index2.replace([meeting], embedSynchronously: true)
+        #expect(await index2.hasDenseVectors(for: meeting.libraryKey) == true)
+        #expect(await index2.pendingDenseCount == 0)
+
+        let recovered = try await index2.searchPassages(query: "second")
+        #expect(recovered.count == 2)
+        #expect(recovered[0].text == "second")
+        #expect(recovered.allSatisfy { $0.denseScore != nil })
+    }
+
+    @Test func adjacentAndOverlappingTurnsMapByWordPositionNotTimestamp() async throws {
+        // Finding #4: SearchIndex must map passages to visible turns via retained word positions,
+        // never by inclusive timestamp bounds.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SemWordMap-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        // Adjacent boundary: spk-a ends at 1000ms, spk-b starts at 1000ms.
+        let adjacent = try makeMeeting(
+            in: root,
+            title: "Adjacent",
+            speakers: [
+                ["id": "spk-a", "name": "Alice", "provenance": "user", "colourIndex": 0],
+                ["id": "spk-b", "name": "Bob", "provenance": "user", "colourIndex": 1],
+            ],
+            items: [
+                ["speaker": "spk-a", "startMs": 0, "endMs": 500, "text": "alpha"],
+                ["speaker": "spk-a", "startMs": 500, "endMs": 1000, "text": "protocol"],
+                ["speaker": "spk-b", "startMs": 1000, "endMs": 1500, "text": "beta"],
+                ["speaker": "spk-b", "startMs": 1500, "endMs": 2000, "text": "roadmap"],
+            ]
+        )
+
+        // Overlapping turns: spk-a speaks 0..3000ms; spk-b overlaps 500..2800ms (>2000ms so separate turn).
+        let overlapping = try makeMeeting(
+            in: root,
+            title: "Overlapping",
+            speakers: [
+                ["id": "spk-a", "name": "Alice", "provenance": "user", "colourIndex": 0],
+                ["id": "spk-b", "name": "Bob", "provenance": "user", "colourIndex": 1],
+            ],
+            items: [
+                ["speaker": "spk-a", "startMs": 0, "endMs": 1500, "text": "alpha"],
+                ["speaker": "spk-a", "startMs": 1500, "endMs": 3000, "text": "discussion"],
+                ["speaker": "spk-b", "startMs": 500, "endMs": 1600, "text": "gamma"],
+                ["speaker": "spk-b", "startMs": 1600, "endMs": 2800, "text": "proposal"],
+            ]
+        )
+
+        let embedder = StubTextEmbedder { text in
+            let lower = text.lowercased()
+            if lower.contains("beta") || lower.contains("roadmap") || lower.contains("planning") {
+                return makeBasisVector(index: 1, value: 1.0)
+            }
+            if lower.contains("gamma") || lower.contains("proposal") || lower.contains("blueprint") {
+                return makeBasisVector(index: 2, value: 1.0)
+            }
+            return makeBasisVector(index: 10, value: 1.0)
+        }
+
+        let coordinator = SemanticIndexCoordinator(observeSystem: false)
+        let index = try SearchIndex(cache: root.appendingPathComponent("cache"), embedder: embedder, coordinator: coordinator)
+        try await index.replace([adjacent, overlapping], embedSynchronously: true)
+
+        // 1. Adjacent lexical+semantic hit on spk-b must map to spk-b's turn (1) with lexical spans.
+        let adjacentLexical = try await index.search("roadmap")
+        let adjLexHit = try #require(adjacentLexical.first)
+        #expect(adjLexHit.meetingKey == adjacent.libraryKey)
+        #expect(adjLexHit.turn == 1)
+        #expect(adjLexHit.speaker == "spk-b")
+        #expect(adjLexHit.text == "beta roadmap")
+        #expect(!adjLexHit.spans.isEmpty)
+
+        // 2. Adjacent pure semantic hit on spk-b must show spk-b's paragraph, not spk-a's.
+        let adjacentSemantic = try await index.search("planning")
+        let adjSemHit = try #require(adjacentSemantic.first)
+        #expect(adjSemHit.meetingKey == adjacent.libraryKey)
+        #expect(adjSemHit.turn == 1)
+        #expect(adjSemHit.speaker == "spk-b")
+        #expect(adjSemHit.text == "beta roadmap")
+
+        // 3. Overlapping lexical+semantic hit on spk-b must map to spk-b's turn (1) with lexical spans.
+        let overlapLexical = try await index.search("proposal")
+        let ovLexHit = try #require(overlapLexical.first)
+        #expect(ovLexHit.meetingKey == overlapping.libraryKey)
+        #expect(ovLexHit.turn == 1)
+        #expect(ovLexHit.speaker == "spk-b")
+        #expect(ovLexHit.text == "gamma proposal")
+        #expect(!ovLexHit.spans.isEmpty)
+
+        // 4. Overlapping pure semantic hit on spk-b must show spk-b's paragraph, not spk-a's.
+        let overlapSemantic = try await index.search("blueprint")
+        let ovSemHit = try #require(overlapSemantic.first)
+        #expect(ovSemHit.meetingKey == overlapping.libraryKey)
+        #expect(ovSemHit.turn == 1)
+        #expect(ovSemHit.speaker == "spk-b")
+        #expect(ovSemHit.text == "gamma proposal")
     }
 }

@@ -93,6 +93,7 @@ public actor SearchIndex {
         let ranges: [Range<Int>]
     }
     private var spoken: [String:[SpokenRow]] = [:]
+    private var wordToVisibleTurn: [String:[Int:Int]] = [:]
     public init(cache: URL, embedder: (any TextEmbedder)? = nil, coordinator: SemanticIndexCoordinator = .shared) throws {
         database = try SearchDatabase(cache:cache)
         semantic = try SemanticPassageIndex(cache:cache, embedder:embedder, coordinator:coordinator)
@@ -114,7 +115,7 @@ public actor SearchIndex {
         do {
             for removed in Set(meetings.keys).subtracting(incoming.keys) { try database.remove(removed) }
             var nextFingerprints: [String:Data] = [:], nextTurns: [String:[MeetingPresentation.Turn]] = [:], nextProse: [String:[MeetingPresentation.Prose]] = [:]
-            var nextSpoken: [String:[SpokenRow]] = [:]
+            var nextSpoken: [String:[SpokenRow]] = [:], nextWordToVisibleTurn: [String:[Int:Int]] = [:]
             for meeting in snapshot {
                 // D63 #2: the turns also follow the speakers' gap ranges, so they are in the fingerprint.
                 // D112 (L-86): background speaker flags also affect what is indexed, so include them.
@@ -123,15 +124,20 @@ public actor SearchIndex {
                 let backgroundIDs = meeting.backgroundSpeakerIDs
                 let hash = Data(SHA256.hash(data:try JSONEncoder().encode(meeting.transcriptItems) + JSONEncoder().encode(ranges) + JSONEncoder().encode(meeting.speakers.map(\.displayName)) + JSONEncoder().encode(meeting.speakers.map(\.background)) + JSONEncoder().encode(meeting.wordEndsBoundedByAudio)))
                 nextFingerprints[meeting.libraryKey] = hash
-                if fingerprints[meeting.libraryKey] == hash { nextTurns[meeting.libraryKey] = turns[meeting.libraryKey]; nextProse[meeting.libraryKey] = prose[meeting.libraryKey]; nextSpoken[meeting.libraryKey] = spoken[meeting.libraryKey]; continue }
+                if fingerprints[meeting.libraryKey] == hash { nextTurns[meeting.libraryKey] = turns[meeting.libraryKey]; nextProse[meeting.libraryKey] = prose[meeting.libraryKey]; nextSpoken[meeting.libraryKey] = spoken[meeting.libraryKey]; nextWordToVisibleTurn[meeting.libraryKey] = wordToVisibleTurn[meeting.libraryKey]; continue }
                 let all = MeetingPresentation.turns(meeting.transcriptItems,gaps:gaps,endsBoundedByAudio:meeting.wordEndsBoundedByAudio)
                 let grouped = MeetingPresentation.foregroundTurns(in:all,background:backgroundIDs)
                 let names = Dictionary(uniqueKeysWithValues:meeting.speakers.map { ($0.id,$0.displayName) })
                 let text = grouped.map { MeetingPresentation.prose($0,in:all,names:names,excluding:backgroundIDs) }
                 try database.remove(meeting.libraryKey)
                 var rows: [SpokenRow] = []
+                var wordMap: [Int:Int] = [:]
+                wordMap.reserveCapacity(meeting.transcriptItems.count)
                 for (index,turn) in grouped.enumerated() {
                     for source in [turn] + turn.asides.map({ all[$0.turn] }) where !backgroundIDs.contains(source.speaker) {
+                        for wordIndex in source.wordIndices {
+                            wordMap[wordIndex] = index
+                        }
                         // Labels and other speakers never interrupt a speaker's spoken phrase.
                         let seeks = text[index].seeks.filter { $0.turnID == source.id }
                         var offset = 0
@@ -146,9 +152,10 @@ public actor SearchIndex {
                 nextSpoken[meeting.libraryKey] = rows
                 nextTurns[meeting.libraryKey] = grouped
                 nextProse[meeting.libraryKey] = text
+                nextWordToVisibleTurn[meeting.libraryKey] = wordMap
             }
             try database.execute("COMMIT")
-            fingerprints = nextFingerprints; turns = nextTurns; prose = nextProse; spoken = nextSpoken; meetings = incoming
+            fingerprints = nextFingerprints; turns = nextTurns; prose = nextProse; spoken = nextSpoken; wordToVisibleTurn = nextWordToVisibleTurn; meetings = incoming
         } catch { try? database.execute("ROLLBACK"); throw error }
         try await semantic.replace(snapshot, visibleKeys: visibleKeys, embedSynchronously: embedSynchronously)
     }
@@ -198,26 +205,32 @@ public actor SearchIndex {
                       spk.name?.compare(name, options: .caseInsensitive) == .orderedSame
                 else { continue }
             }
-            let turnIndex = findVisibleTurnIndex(for: passage, in: passage.recordingID) ?? 0
-            let turnKey = "\(passage.recordingID):\(turnIndex)"
-            if let existing = hitsByKeyTurn[turnKey] {
-                if emittedTurnKeys.insert(turnKey).inserted {
-                    combined.append(contentsOf: existing)
+            let mappedTurns = visibleTurnIndices(for: passage, in: passage.recordingID)
+            guard let primaryTurn = mappedTurns.first else { continue }
+            var matchedLexical = false
+            for turnIndex in mappedTurns {
+                let turnKey = "\(passage.recordingID):\(turnIndex)"
+                if let existing = hitsByKeyTurn[turnKey] {
+                    matchedLexical = true
+                    if emittedTurnKeys.insert(turnKey).inserted {
+                        combined.append(contentsOf: existing)
+                    }
                 }
-            } else {
-                let paragraphText = prose[passage.recordingID].flatMap { $0.indices.contains(turnIndex) ? $0[turnIndex].text : nil } ?? passage.text
+            }
+            if !matchedLexical {
+                let paragraphText = prose[passage.recordingID].flatMap { $0.indices.contains(primaryTurn) ? $0[primaryTurn].text : nil } ?? passage.text
                 var hit = SearchHit(
                     meetingKey: passage.recordingID,
-                    turn: turnIndex,
+                    turn: primaryTurn,
                     positionMs: passage.startMs,
                     speaker: passage.resolvedSpeaker,
                     text: paragraphText,
                     spans: [],
                     occurrence: passage.ordinal
                 )
-                if let all = turns[passage.recordingID], all.indices.contains(turnIndex) {
+                if let all = turns[passage.recordingID], all.indices.contains(primaryTurn) {
                     let backgroundIDs = meeting.backgroundSpeakerIDs
-                    let range = (max(0, turnIndex - 1)...min(all.count - 1, turnIndex + 1)).filter { !backgroundIDs.contains(all[$0].speaker) }
+                    let range = (max(0, primaryTurn - 1)...min(all.count - 1, primaryTurn + 1)).filter { !backgroundIDs.contains(all[$0].speaker) }
                     hit.context = range.map { ($0, all[$0]) }
                     hit.contextText = Dictionary(uniqueKeysWithValues: range.map { ($0, prose[passage.recordingID]?[$0].text ?? "") })
                 }
@@ -226,12 +239,16 @@ public actor SearchIndex {
         }
         return combined
     }
-    private func findVisibleTurnIndex(for passage: PassageSearchResult, in key: String) -> Int? {
-        guard let all = turns[key], !all.isEmpty else { return nil }
-        if let idx = all.firstIndex(where: { $0.startMs <= passage.startMs && passage.startMs <= $0.endMs }) {
-            return idx
+    private func visibleTurnIndices(for passage: PassageSearchResult, in key: String) -> [Int] {
+        guard let wordMap = wordToVisibleTurn[key] else { return [] }
+        var seen: Set<Int> = []
+        var result: [Int] = []
+        for pos in passage.positions {
+            if let turnIndex = wordMap[pos], seen.insert(turnIndex).inserted {
+                result.append(turnIndex)
+            }
         }
-        return all.enumerated().min(by: { abs($0.element.startMs - passage.startMs) < abs($1.element.startMs - passage.startMs) })?.offset
+        return result
     }
     private func searchLexical(_ query: String, filter: SearchFilter = .init(), now: Date = Date(), timeZone: TimeZone = .current) throws -> [SearchHit] {
         let query = query.replacingOccurrences(of:"\0",with:" ").trimmingCharacters(in:.whitespacesAndNewlines)
