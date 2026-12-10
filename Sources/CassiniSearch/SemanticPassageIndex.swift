@@ -363,15 +363,19 @@ public actor SemanticPassageIndex {
         }
     }
 
-    /// Drain admitted work before removing model files or opening a new index on this cache.
+    /// Finish a handoff after the owner has drained foreground queries. Release the session
+    /// before removing model files or opening a new index on this cache.
     public func shutdown() async {
         await stopDenseIndexing()
         embedder?.releaseSession()
+        await detachCoordinator()
     }
 
+    /// Begin a handoff while preserving ASR release hooks until `shutdown()`.
     public func stopDenseIndexing() async {
         stopped = true
-        await detachCoordinator()
+        // Keep the release hook registered while the caller drains foreground queries.
+        // ASR may acquire exclusion during that handoff and must release this session too.
         denseTask?.cancel()
         await denseTask?.value
         denseTask = nil

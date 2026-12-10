@@ -339,6 +339,31 @@ private func makeBasisVector(index: Int, value: Float = 1.0) -> [Float] {
 // MARK: - End-to-End SemanticPassageIndex, Lifecycle & Coordinator Tests
 
 @Suite struct SemanticPassageIndexTests {
+    @Test func modelHandoffRetainsASRReleaseHookUntilSessionShutdown() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SemHandoff-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at:root) }
+        let embedder = StubTextEmbedder { _ in makeBasisVector(index:0,value:1) }
+        let coordinator = SemanticIndexCoordinator(observeSystem:false)
+        let index = try SemanticPassageIndex(cache:root,embedder:embedder,coordinator:coordinator)
+        await index.attachCoordinator()
+
+        // Model replacement stops background work first, then waits for the UI's current
+        // query. An ASR acquisition in that interval must still release the old session.
+        await index.stopDenseIndexing()
+        #expect(embedder.releaseCount == 0)
+        await coordinator.beginASROrDiarization()
+        #expect(embedder.releaseCount == 1)
+        await coordinator.endASROrDiarization()
+
+        await index.shutdown()
+        let released = embedder.releaseCount
+        await coordinator.beginASROrDiarization()
+        withExtendedLifetime(index) {
+            #expect(embedder.releaseCount == released,"The completed handoff must unregister its release hook")
+        }
+        await coordinator.endASROrDiarization()
+    }
+
     private func makeMeeting(
         in root: URL,
         title: String,
