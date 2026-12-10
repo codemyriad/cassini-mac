@@ -299,8 +299,6 @@ public enum MeetingTranscriber {
                 func ms(_ local: Int) -> Int64 { MeetingTranscriber.sessionMs(startSample:startSample,local:local) }
                 /// Speech segments clipped to the half-open ranges this source owns.
                 let segments: [SpeechSegment]
-                /// For `cohere-final-v1`, maps a joined segment's `startSample` to its original component spans.
-                let joinedParts: [Int: [SpeechSegment]]
                 let id: String
                 /// Track-local 16 kHz sample ranges inside D52.2 presence and ownership.
                 let kept: [Range<Int>]
@@ -347,7 +345,7 @@ public enum MeetingTranscriber {
                 // the meeting and the mixdown, and captureOutcome is unchanged.
                 if !received, Self.isSilent(wav:url) {
                     silentTracks.append(id)
-                    var track = Track(url: url, sampleCount: 0, speaker: speaker, startSample: startSample, segments: [], joinedParts: [:], id: id, kept: [], active: [])
+                    var track = Track(url: url, sampleCount: 0, speaker: speaker, startSample: startSample, segments: [], id: id, kept: [], active: [])
                     track.silent = true; tracks.append(track)
                     continue
                 }
@@ -376,20 +374,7 @@ public enum MeetingTranscriber {
                 // D52.4 R71: activity inside this track's present, owned time (never the mix).
                 let meter = try activity(audio,kept:kept)
                 let active = meter.active()
-                var joinedParts: [Int: [SpeechSegment]] = [:]
-                if cohereProfile == .finalV1 {
-                    var grouped: [SpeechSegment] = []
-                    for parts in CohereFinalPolicy.groups(spans: segments, kept: kept) {
-                        if parts.count > 1, let first = parts.first, let last = parts.last {
-                            joinedParts[first.startSample] = parts
-                            grouped.append(.init(startSample: first.startSample, endSample: last.endSample, reason: CohereFinalPolicy.contextReason))
-                        } else if let only = parts.first {
-                            grouped.append(only)
-                        }
-                    }
-                    segments = grouped
-                }
-                tracks.append(.init(url: url, sampleCount: audio.sampleCount, speaker: speaker, startSample: startSample, segments: segments, joinedParts: joinedParts, id: id, kept: kept,
+                tracks.append(.init(url: url, sampleCount: audio.sampleCount, speaker: speaker, startSample: startSample, segments: segments, id: id, kept: kept,
                                     active: active))
                 // The planning scratch is released here (end of scope), before the next track.
             }
@@ -469,7 +454,7 @@ public enum MeetingTranscriber {
                         if silentTracks.isEmpty { writing.removeValue(forKey:"silentTracks") } else { writing["silentTracks"] = silentTracks }
                         // D55 (M9): replaced with each attempt; absent unless an offset was assumed.
                         if assumedZero { writing["offsetsAssumedZero"] = true } else { writing.removeValue(forKey:"offsetsAssumedZero") }
-                        // D-1350: Cohere final transcription profile; omitted for non-Cohere models.
+                        // D120 / D-1392: Canonical Cohere final transcription profile; omitted for non-Cohere models.
                         if let cohereProfile { writing["recognitionProfile"] = cohereProfile.rawValue }
                         else { writing.removeValue(forKey:"recognitionProfile") }
                         details["writingDown"] = writing
@@ -540,23 +525,7 @@ public enum MeetingTranscriber {
                 guard audio.sampleCount == track.sampleCount else { throw TranscriptionFailure.audioFormat }
                 if candidate[person] == true && !released.contains(person) { held[index] = [] }
                 for segment in track.segments {
-                    let found: [RecognitionFallback.Word]
-                    if let parts = track.joinedParts[segment.startSample] {
-                        let candidate = try words(track, audio, segment)
-                        let presentCandidate = candidate.filter { Self.writes(startMs: $0.startMs, endMs: $0.endMs, kept: track.kept, startSample: track.startSample) }
-                        if CohereFinalPolicy.accept(words: presentCandidate, parts: parts, startSample: track.startSample) {
-                            found = presentCandidate
-                        } else {
-                            remaining += parts.reduce(0.0) { $0 + Double($1.endSample - $1.startSample) / 16000 }
-                            var original: [RecognitionFallback.Word] = []
-                            for part in parts {
-                                original += try words(track, audio, part)
-                            }
-                            found = original
-                        }
-                    } else {
-                        found = try words(track, audio, segment)
-                    }
+                    let found = try words(track, audio, segment)
                     // Stage 4.1 (D52.2 / D63 #3): count only post-presence/ownership words for fallback.
                     let count = found.reduce(0) { $0 + (Self.writes(startMs: $1.startMs, endMs: $1.endMs, kept: track.kept, startSample: track.startSample) ? 1 : 0) }
                     trackVad[index] += count; personVad[person,default:0] += count
