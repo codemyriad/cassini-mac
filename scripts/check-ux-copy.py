@@ -27,11 +27,19 @@ decision_approved={'errors.diskStopped.line'}
 # D-1335 / D-1334: Mac shows the shared "Transcript so far" heading during live transcription
 # while the catalog entry currently lists gnome/ios/android.
 platform_decision_approved={'common.close','errors.deviceUnavailable.others','savedVoices.peopleCount','transcribing.transcriptSoFar'}
-for file in (root/'Cassini').rglob('*.swift'):
-    for key in re.findall(r'UXText\.text\("([^"]+)"',file.read_text()):
+def shared_keys(source):
+    keys = re.findall(r'UXText\.text\(\s*"([^"]+)"', source)
+    for group in re.finditer(r'SettingsGroup\(\s*"([^"]+)"((?:\s*,\s*(?:subtitle|caption):\s*(?:"[^"]*"|nil))*)', source):
+        keys.append(group[1])
+        keys.extend(re.findall(r'(?:subtitle|caption):\s*"([^"]+)"', group[2]))
+    return keys
+
+def validate_shared_keys(file, source):
+    for key in shared_keys(source):
         assert key in entries and (entries[key]['status']!='pending' or key in decision_approved), (file,key)
         assert 'mac' in entries[key]['platforms'] or key in platform_decision_approved, (file,key)
 for file in (root/'Cassini').rglob('*.swift'):
+    validate_shared_keys(file, file.read_text())
     for key in re.findall(r'UXText\.mac\("([^"]+)"',file.read_text()):
         assert 'mac.'+key in mac_entries,(file,key)
 print('Shared catalog hash and every used Mac string id verified')

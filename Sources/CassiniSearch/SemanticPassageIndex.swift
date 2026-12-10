@@ -628,102 +628,117 @@ public actor SemanticPassageIndex {
     // MARK: - Background dense indexing
 
     private func schedulePendingDenseIndexing() {
-        guard !stopped else { return }
-        denseTask?.cancel()
+        guard !stopped, denseTask == nil else { return }
         denseTask = Task(priority: .utility) { [weak self] in
-            await self?.embedPendingRecordings()
+            await self?.runPendingDenseIndexing()
         }
+    }
+
+    private func runPendingDenseIndexing() async {
+        defer { denseTask = nil }
+        await embedPendingRecordings()
     }
 
     private func embedPendingRecordings() async {
         guard !stopped, let embedder else { return }
-        let targets = pendingDenseRecordings.sorted(by: SemanticFusion.recordingIDPrecedes)
-
-        for rid in targets {
-            guard !Task.isCancelled else { return }
-            guard await coordinator.isEmbeddingAllowed else {
-                return
-            }
-            guard let state = states[rid], let passages = passagesByRecording[rid] else {
-                pendingDenseRecordings.remove(rid)
-                continue
-            }
-            let expectedKey = state.embedKey
-            let workItems: [(ordinal: Int, text: String)] = passages
-                .filter(\.denseEligible)
-                .map { ($0.ordinal, $0.text) }
-
-            var computed: [Int: [Int8]] = [:]
-            computed.reserveCapacity(workItems.count)
-
-            var interrupted = false
-            var transientFailure = false
-            for item in workItems {
-                if Task.isCancelled {
-                    interrupted = true
-                    break
+        // Refreshes can enqueue or replace meetings while inference is off-actor. Drain the
+        // current queue without restarting work already admitted for an unchanged EmbedKey.
+        // Failed recordings wait for an explicit retry, avoiding a busy loop on runtime/I/O errors.
+        var failedRecordings: Set<String> = []
+        while true {
+            let targets = pendingDenseRecordings.subtracting(failedRecordings)
+                .sorted(by: SemanticFusion.recordingIDPrecedes)
+            guard !targets.isEmpty else { return }
+            for rid in targets {
+                guard !Task.isCancelled else { return }
+                guard await coordinator.isEmbeddingAllowed else {
+                    return
                 }
-                // Recheck that the recording still exists with the same EmbedKey before each embed.
-                guard states[rid]?.embedKey == expectedKey else {
-                    interrupted = true
-                    break
+                guard let state = states[rid], let passages = passagesByRecording[rid] else {
+                    pendingDenseRecordings.remove(rid)
+                    continue
                 }
-                do {
-                    guard let maybeRaw = try await coordinator.withEmbeddingPermit({
-                        try embedder.embedPassage(item.text)
-                    }) else {
-                        // Disallowed by coordinator (ASR/diarization or system pressure).
-                        interrupted = true
-                        break
-                    }
+                let expectedKey = state.embedKey
+                let workItems: [(ordinal: Int, text: String)] = passages
+                    .filter(\.denseEligible)
+                    .map { ($0.ordinal, $0.text) }
+
+                var computed: [Int: [Int8]] = [:]
+                computed.reserveCapacity(workItems.count)
+
+                var interrupted = false
+                var transientFailure = false
+                for item in workItems {
                     if Task.isCancelled {
                         interrupted = true
                         break
                     }
-                    if let raw = maybeRaw, let codes = EmbeddingQuantizer.quantize(raw) {
-                        computed[item.ordinal] = codes
+                    // Recheck that the recording still exists with the same EmbedKey before each embed.
+                    guard states[rid]?.embedKey == expectedKey else {
+                        interrupted = true
+                        break
                     }
-                    // When maybeRaw == nil or quantize(raw) == nil, this passage is deliberately
-                    // excluded from dense scoring (over-budget or non-finite/zero-norm); continue.
-                } catch {
-                    // Transient runtime/allocation error: never publish partial vectors or mark
-                    // lexical_only = 0; retain this recording in pendingDenseRecordings for retry.
-                    transientFailure = true
-                    break
+                    do {
+                        guard let maybeRaw = try await coordinator.withEmbeddingPermit({
+                            try embedder.embedPassage(item.text)
+                        }) else {
+                            // Disallowed by coordinator (ASR/diarization or system pressure).
+                            interrupted = true
+                            break
+                        }
+                        if Task.isCancelled {
+                            interrupted = true
+                            break
+                        }
+                        if let raw = maybeRaw, let codes = EmbeddingQuantizer.quantize(raw) {
+                            computed[item.ordinal] = codes
+                        }
+                        // When maybeRaw == nil or quantize(raw) == nil, this passage is deliberately
+                        // excluded from dense scoring (over-budget or non-finite/zero-norm); continue.
+                    } catch {
+                        // Transient runtime/allocation error: never publish partial vectors or mark
+                        // lexical_only = 0; retain this recording in pendingDenseRecordings for retry.
+                        transientFailure = true
+                        break
+                    }
                 }
-            }
 
-            if transientFailure {
-                continue
-            }
-
-            if interrupted {
-                if states[rid]?.embedKey != expectedKey {
-                    // Key changed mid-build; leave pending if still queued for new key.
+                if transientFailure {
+                    failedRecordings.insert(rid)
                     continue
                 }
-                return
-            }
 
-            // Atomically publish complete vectors only if the recording still exists with the same key.
-            guard !Task.isCancelled, states[rid]?.embedKey == expectedKey else { continue }
-            do {
-                let published = try database.publishVectorsAtomically(
-                    libraryID: libraryID,
-                    recordingID: rid,
-                    expectedEmbedKey: expectedKey,
-                    vectors: computed
-                )
-                if published, var updated = passagesByRecording[rid] {
-                    for i in updated.indices {
-                        updated[i].vector = computed[updated[i].ordinal]
+                if interrupted {
+                    if states[rid]?.embedKey != expectedKey {
+                        // Key changed mid-build; leave pending if still queued for new key.
+                        continue
                     }
-                    passagesByRecording[rid] = updated
-                    pendingDenseRecordings.remove(rid)
+                    return
                 }
-            } catch {
-                // Keep lexical-only rows intact and leave recording pending for retry.
-                continue
+
+                // Atomically publish complete vectors only if the recording still exists with the same key.
+                guard !Task.isCancelled, states[rid]?.embedKey == expectedKey else { continue }
+                do {
+                    let published = try database.publishVectorsAtomically(
+                        libraryID: libraryID,
+                        recordingID: rid,
+                        expectedEmbedKey: expectedKey,
+                        vectors: computed
+                    )
+                    if published, var updated = passagesByRecording[rid] {
+                        for i in updated.indices {
+                            updated[i].vector = computed[updated[i].ordinal]
+                        }
+                        passagesByRecording[rid] = updated
+                        pendingDenseRecordings.remove(rid)
+                    } else {
+                        failedRecordings.insert(rid)
+                    }
+                } catch {
+                    // Keep lexical-only rows intact and leave recording pending for retry.
+                    failedRecordings.insert(rid)
+                    continue
+                }
             }
         }
     }

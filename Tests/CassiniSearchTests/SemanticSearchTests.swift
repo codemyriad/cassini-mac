@@ -61,6 +61,46 @@ private final class StubTextEmbedder: TextEmbedder, @unchecked Sendable {
     }
 }
 
+private final class EventGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private let sem = DispatchSemaphore(value: 0)
+
+    func open() {
+        lock.lock()
+        let wasOpened = opened
+        opened = true
+        let pending = waiters
+        waiters.removeAll()
+        lock.unlock()
+        if !wasOpened {
+            for _ in 0..<16 { sem.signal() }
+        }
+        for w in pending { w.resume() }
+    }
+
+    func waitBlocking() {
+        lock.lock()
+        if opened { lock.unlock(); return }
+        lock.unlock()
+        sem.wait()
+    }
+
+    func waitAsync() async {
+        await withCheckedContinuation { cont in
+            lock.lock()
+            if opened {
+                lock.unlock()
+                cont.resume()
+            } else {
+                waiters.append(cont)
+                lock.unlock()
+            }
+        }
+    }
+}
+
 private func makeBasisVector(index: Int, value: Float = 1.0) -> [Float] {
     var v = [Float](repeating: 0, count: 768)
     v[index] = value
@@ -604,49 +644,54 @@ private func makeBasisVector(index: Int, value: Float = 1.0) -> [Float] {
         #expect(ratio < 3.5, "Expected linear scaling on long input, got ratio \(ratio)")
     }
 
+    @Test func refreshPreservesDenseProgressAndDrainsNewMeetings() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SemRefresh-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let speakers: [[String: Any]] = [["id": "spk-1", "name": "Sam", "provenance": "user", "colourIndex": 0]]
+        // Three passages. Gate the second so one vector has already been computed at refresh.
+        let meeting = try makeMeeting(in: root, title: "Long", speakers: speakers,
+            items: (0..<360).map { i in
+                ["speaker": "spk-1", "startMs": i * 100, "endMs": i * 100 + 90, "text": "word\(i)"]
+            })
+        let added = try makeMeeting(in: root, title: "Added", speakers: speakers,
+            items: [["speaker": "spk-1", "startMs": 0, "endMs": 100, "text": "added"]])
+        let entered = EventGate()
+        let release = EventGate()
+        defer { release.open() }
+        let embedder = StubTextEmbedder { text in
+            if text.hasPrefix("word120 ") {
+                entered.open()
+                release.waitBlocking()
+            }
+            return makeBasisVector(index: 0)
+        }
+        let index = try SemanticPassageIndex(cache: root.appendingPathComponent("cache"),
+            embedder: embedder, coordinator: SemanticIndexCoordinator(observeSystem: false))
+        try await index.replace([meeting])
+        await entered.waitAsync()
+        #expect(embedder.embedCallCount == 2)
+        try await index.replace([meeting])
+        try await index.replace([meeting, added])
+        release.open()
+        await index.waitForDenseIndexing()
+        #expect(await index.hasDenseVectors(for: meeting.libraryKey))
+        #expect(await index.hasDenseVectors(for: added.libraryKey))
+        #expect(await index.pendingDenseCount == 0)
+        #expect(embedder.embedCallCount == 4)
+
+        // The worker clears its handle after finishing, allowing a later refresh to start it again.
+        try await index.replace([added])
+        try await index.replace([meeting, added])
+        await index.waitForDenseIndexing()
+        #expect(await index.hasDenseVectors(for: meeting.libraryKey))
+        #expect(embedder.embedCallCount == 7)
+        await index.shutdown()
+    }
+
     @Test func atomicAdmissionAwaitsInFlightInferenceBeforeASRRelease() async throws {
         // Finding #1: checking admission and owning inference must be atomic; ASR handoff
         // must await admitted work before releasing sessions and block new query/passage embeds.
-        final class EventGate: @unchecked Sendable {
-            private let lock = NSLock()
-            private var opened = false
-            private var waiters: [CheckedContinuation<Void, Never>] = []
-            private let sem = DispatchSemaphore(value: 0)
-
-            func open() {
-                lock.lock()
-                let wasOpened = opened
-                opened = true
-                let pending = waiters
-                waiters.removeAll()
-                lock.unlock()
-                if !wasOpened {
-                    for _ in 0..<16 { sem.signal() }
-                }
-                for w in pending { w.resume() }
-            }
-
-            func waitBlocking() {
-                lock.lock()
-                if opened { lock.unlock(); return }
-                lock.unlock()
-                sem.wait()
-            }
-
-            func waitAsync() async {
-                await withCheckedContinuation { cont in
-                    lock.lock()
-                    if opened {
-                        lock.unlock()
-                        cont.resume()
-                    } else {
-                        waiters.append(cont)
-                        lock.unlock()
-                    }
-                }
-            }
-        }
-
         final class GatedEmbedder: TextEmbedder, @unchecked Sendable {
             let modelRevision = EmbeddingGemmaPin.sourceSHA256
             let embedEntered = EventGate()

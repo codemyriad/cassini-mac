@@ -278,6 +278,7 @@ jobs:
       run: |
         mkdir -p build
         python3 scripts/check-ux-copy.py
+        python3 scripts/test-ux-copy.py
         swiftc Spikes/Spectrogram/Budget.swift Spikes/Spectrogram/CheckBudget.swift -o "$RUNNER_TEMP/spectrogram-budget"
         "$RUNNER_TEMP/spectrogram-budget"
         python3 scripts/test-spectrogram-harness.py
