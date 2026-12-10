@@ -1005,16 +1005,19 @@ struct LiveSpeakerDiarizationTests {
 
     // MARK: - Bounded Memory Finalization on Long Recordings (BUG-CLASSES #1, #17)
 
-    private static func currentPhysicalFootprintBytes() -> UInt64? {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    private static func isReadOnlyMappedRegion(_ pointer: UnsafeRawPointer) -> Bool {
+        var address = vm_address_t(UInt(bitPattern: pointer))
+        var size: vm_size_t = 0
+        var info = vm_region_basic_info_data_64_t()
+        var infoCount = mach_msg_type_number_t(MemoryLayout<vm_region_basic_info_data_64_t>.size / MemoryLayout<natural_t>.size)
+        var objectName: mach_port_t = 0
         let kr = withUnsafeMutablePointer(to: &info) { ptr in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(infoCount)) {
+                vm_region_64(mach_task_self_, &address, &size, VM_REGION_BASIC_INFO_64, $0, &infoCount, &objectName)
             }
         }
-        guard kr == KERN_SUCCESS else { return nil }
-        return info.phys_footprint
+        guard kr == KERN_SUCCESS else { return false }
+        return (info.protection & VM_PROT_READ) != 0 && (info.protection & VM_PROT_WRITE) == 0
     }
 
     @Test func finalizationUsesFileBackedPCMStreamingHashAndBoundedVoiceClipsOnLongRecording() throws {
@@ -1057,21 +1060,27 @@ struct LiveSpeakerDiarizationTests {
         try session.finish()
         let meetingDir = session.directory
 
-        // Verify streaming pcmSha256() works cleanly on the 61.4 MiB mono.f32 file.
+        // Verify streaming pcmSha256() works cleanly on the 61.4 MiB mono.f32 file and that
+        // unbounded full-track reads via readSamples(in:) are rejected by construction.
         let wavURL = try #require(
             FileManager.default.contentsOfDirectory(at: meetingDir, includingPropertiesForKeys: nil)
                 .first { $0.pathExtension == "wav" }
         )
         let segmented = try SegmentedAudio(url: wavURL)
         #expect(segmented.sampleCount == totalSamples)
-        let hashBefore = Self.currentPhysicalFootprintBytes()
         let fileHash = try segmented.pcmSha256()
-        let hashAfter = Self.currentPhysicalFootprintBytes()
         #expect(fileHash.count == 64)
-        if let before = hashBefore, let after = hashAfter, after > before {
-            // Streaming SHA-256 reads 256 KiB chunks and must not allocate a full-track copy (~61.4 MiB).
-            #expect(after - before < 24 * Self.mib)
+        #expect(throws: TranscriptionFailure.self) {
+            _ = try segmented.readSamples(in: 0..<totalSamples)
         }
+
+        // Verify streaming pcmSha256() matches canonical in-memory SHA-256 across multiple 256 KiB chunks.
+        let multiChunkSamples = (0..<140_000).map { Float(sin(Double($0) * 0.01)) * 0.25 }
+        let multiChunkWAV = root.appendingPathComponent("multi-chunk.wav")
+        try Self.writeWAV(url: multiChunkWAV, samples: multiChunkSamples)
+        let multiChunkSeg = try SegmentedAudio(url: multiChunkWAV)
+        let quantizedSamples = try multiChunkSeg.readSamples(in: 0..<multiChunkSeg.sampleCount)
+        #expect(try multiChunkSeg.pcmSha256() == LiveDiarizationSnapshot.pcmSha256(quantizedSamples))
 
         let maxClipSamples = 8 * 16_000 // 8 s cap
         let config = LiveDiarizationConfig(
@@ -1089,6 +1098,10 @@ struct LiveSpeakerDiarizationTests {
             },
             bufferHandler: { buffer in
                 #expect(buffer.count == totalSamples)
+                if let base = buffer.baseAddress {
+                    // Proves the 61.4 MiB buffer is a read-only file-backed mmap, not a writable heap [Float].
+                    #expect(Self.isReadOnlyMappedRegion(UnsafeRawPointer(base)))
+                }
                 // Emit 2 speakers across the entire 16-minute track (each > maxClipSamples).
                 let mid = buffer.count / 2
                 return [
@@ -1110,7 +1123,6 @@ struct LiveSpeakerDiarizationTests {
         }
         let savedVoices = [Self.savedVoice(id: "v-bounded", name: "Sam", axis: 5, slot: 0)]
 
-        let footprintBefore = Self.currentPhysicalFootprintBytes()
         try MeetingTranscriber.run(
             directory: meetingDir,
             detector: ConstantSpeechDetector(),
@@ -1131,7 +1143,6 @@ struct LiveSpeakerDiarizationTests {
                 WhistleTranscript(text: "Ping", language: "en", words: [.init(word: "Ping", start: 0.1, end: 0.5, probability: 0.99)])
             }
         )
-        let footprintAfter = Self.currentPhysicalFootprintBytes()
 
         // Zero-copy mmap path was invoked; [Float] path was never called.
         #expect(diarizer.bufferCallCount == 1)
@@ -1141,10 +1152,6 @@ struct LiveSpeakerDiarizationTests {
         for clipSize in clipRecorder.recorded {
             #expect(clipSize <= maxClipSamples)
             #expect(clipSize >= config.minCleanSpeechSamplesForVoiceMatch)
-        }
-        // Anonymous physical footprint delta stays well below the 61.4 MiB mono.f32 file size.
-        if let before = footprintBefore, let after = footprintAfter, after > before {
-            #expect(after - before < 32 * Self.mib)
         }
 
         // Verify 11-hour scale (633.6M samples, 10,000 spans) clean-clip range extraction and O(log S) lookup.
