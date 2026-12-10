@@ -84,20 +84,33 @@ public struct BrowserCallPolicy: Sendable {
     public static func standInPending(source: String, keyed: Bool, events: [CaptureEvent]) -> Bool {
         source == "macos" && keyed && !events.contains { $0.type == "othersSource" && $0.reason == "callConnected" }
     }
+    /// Whole-tab (`mode == "tab"` / `kind == "tab"`) browser recordings are not tied to
+    /// a WebRTC call and are exempt from call-lifecycle stops and system fallback.
+    public static func isWholeTab(mode: String? = nil, trackKinds: [String] = [], discoveredKinds: [String] = []) -> Bool {
+        mode == "tab" || trackKinds.contains("tab") || discoveredKinds.contains("tab")
+    }
     /// D52.5: the recording is a browser call's own: a Chromium capture, or a D49 stand-in
     /// whose take-over committed (callConnected). A stand-in still pending is native.
-    public static func followsCall(source: String, keyed: Bool, events: [CaptureEvent]) -> Bool {
-        source == "chromium" || source == "macos" && keyed && !standInPending(source:source,keyed:keyed,events:events)
+    /// Whole-tab (`mode == "tab"` / `kind == "tab"`) captures are exempt from call policy.
+    public static func followsCall(source: String, keyed: Bool, events: [CaptureEvent], wholeTab: Bool = false) -> Bool {
+        if wholeTab { return false }
+        return source == "chromium" || source == "macos" && keyed && !standInPending(source:source,keyed:keyed,events:events)
     }
     /// One poll's source action for a browser recording or a stand-in (D49, D52 M3).
     /// While a stand-in's take-over is pending only the take-over applies: the recording's
     /// policy is not stepped, so no grace, return deadline or terminal state is consumed
     /// before the call joins (a control loss cannot end it as pageGone, and an expired grace
     /// cannot block callConnected). The take-over is judged by a fresh policy seeing this
-    /// observation.
+    /// observation. Whole-tab (`mode == "tab"` / `kind == "tab"`) captures bypass call
+    /// lifecycle rules (`sourceCount == 0` / `callEnded` / `fallback`) and honour only
+    /// `page == .closed` (-> `.tabClosed`) and `page == .navigating` (-> `.pageGone`).
     public static func decide(pending: Bool, policy: inout BrowserCallPolicy, now: TimeInterval, _ o: Observation,
                               source: String?, reason: String?, others: Bool, restoreReady: Bool,
+                              wholeTab: Bool = false,
                               onAskResume: () -> Void = {}) -> BrowserCallLifecycle.Action? {
+        if wholeTab {
+            return policy.stepWholeTab(now:now,o)
+        }
         if pending {
             var fresh = BrowserCallPolicy()
             let joins = fresh.step(now:now,o,source:source,reason:reason,others:others,restoreReady:restoreReady) == .callConnected
@@ -128,6 +141,27 @@ public struct BrowserCallPolicy: Sendable {
         case .callConnected?: return restoreReady ? .restore : nil
         case .askResume?, nil: return nil
         }
+    }
+    /// Whole-tab (`mode == "tab"` / `kind == "tab"`) captures are not WebRTC calls:
+    /// they never trigger `callEnded`, `sourceCount == 0`, `fallback`, `restore`, or
+    /// `askResume`. Only an explicit tab close (`page == .closed` -> `.tabClosed` after
+    /// `tabClosedGrace`) or navigation (`page == .navigating` -> `.pageGone`) stops them
+    /// from the policy loop.
+    private mutating func stepWholeTab(now: TimeInterval, _ o: Observation) -> BrowserCallLifecycle.Action? {
+        guard !stopped, now.isFinite, now >= 0, previous.map({ now >= $0 }) ?? true else { return nil }
+        previous = now
+        func stamp(_ value: TimeInterval?) -> TimeInterval? {
+            guard let value, value.isFinite, value >= 0, value <= now else { return nil }; return value
+        }
+        if o.page == .closed, closed == nil { closed = stamp(o.pageObservedAt) ?? now }
+        if let closed {
+            guard now - closed >= Self.tabClosedGrace else { return nil }
+            stopped = true; return .stop(.tabClosed)
+        }
+        if o.page == .navigating {
+            stopped = true; return .stop(.pageGone)
+        }
+        return nil
     }
     /// D52.5: the conditions under which an observation can carry the resume ask, apart from
     /// the committed source and the once-per-connection latch. Shared by `steps` and `decide`.

@@ -39,6 +39,8 @@ public struct BrowserCaptureStatus: Equatable, Sendable {
     public var failedSources: [String] = []
     /// D57: the session's document, as this status reports it (it feeds the stale watchdog).
     public var documentGeneration: String? = nil
+    /// Recording mode reported by the companion ("tracks" or "tab"), when present.
+    public var mode: String? = nil
 }
 public struct BrowserControlPeerSnapshot: Sendable {
     public let id: UUID
@@ -1121,6 +1123,7 @@ public struct BrowserControlRegistry: Sendable {
             // Optional D52 fields; an older extension omits them.
             status.callGeneration = try generation(value["callGeneration"])
             status.documentGeneration = try generation(value["documentGeneration"])
+            status.mode = try optionalString(value["mode"],maximum:32)
             if let raw = value["failedSources"], !raw.isNull {
                 guard let list = raw.array, list.count <= 4096 else { throw BrowserControlStateError.malformed }
                 status.failedSources = try list.map { try identity($0) }
