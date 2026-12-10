@@ -385,6 +385,7 @@ public final class OwnedBrowserCapture: @unchecked Sendable {
             do { try ledger!.discover(sources) { $0 == "local" ? (!nativeMe && me) : others } }
             catch { throw BrowserProtocolError("source",error.localizedDescription) }
             try publishLedger()
+            publish()
         }
     }
     /// `trackEnd`: close the span, keep its dropped-frame count, and mark a failure

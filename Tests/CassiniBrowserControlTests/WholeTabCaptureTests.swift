@@ -51,6 +51,54 @@ import CassiniSpectrogram
         #expect(BrowserCallPolicy.followsCall(source:"chromium",keyed:true,events:[]))
     }
 
+    @Test func discoveryOnlyWholeTabRefreshesSnapshotWithoutModeOrTrack() async throws {
+        let root = try tempDir(); defer { try? FileManager.default.removeItem(at:root) }
+        let notified = AsyncStream<OwnedCaptureSnapshot>.makeStream()
+        let capture = try OwnedBrowserCapture(parent:root,title:"Discovery only tab",microphone:false,browser:true,captureLocal:false,managedBrowser:true) { snapshot in
+            notified.continuation.yield(snapshot)
+        }
+        capture.enableSourceOutcomes()
+
+        // Before discovery, snapshot has no discovered sources and is not yet whole-tab.
+        let before = capture.snapshot
+        #expect(before.manifest.tracks.isEmpty)
+        #expect(!BrowserCallPolicy.isWholeTab(mode:nil,trackKinds:before.manifest.tracks.map(\.kind),
+                                              discoveredKinds:before.manifest.captureOutcome?.sources.map(\.kind) ?? []))
+
+        // Discover a kind="tab" source alone — no track declared, no mode="tab" supplied.
+        try capture.discover([.init(sourceTrackId:"tab-src-only",kind:"tab",label:"Tab audio",failed:false)])
+
+        let snap = capture.snapshot
+        #expect(snap.manifest.tracks.isEmpty,"No track has been declared yet")
+        #expect(snap.manifest.captureOutcome?.sources.map(\.kind) == ["tab"],
+                "OwnedBrowserCapture.discover() must refresh the cached snapshot immediately")
+
+        let wholeTab = BrowserCallPolicy.isWholeTab(mode:nil,trackKinds:snap.manifest.tracks.map(\.kind),
+                                                    discoveredKinds:snap.manifest.captureOutcome?.sources.map(\.kind) ?? [])
+        #expect(wholeTab,"Discovery alone must identify a whole-tab capture when mode is omitted and no track is declared")
+        #expect(!BrowserCallPolicy.followsCall(source:snap.manifest.source,keyed:true,events:snap.manifest.events ?? [],wholeTab:wholeTab))
+
+        // A control gap / zero-source observation must not trigger system fallback or callEnded.
+        var policy = BrowserCallPolicy(resumeCapture:true,heard:true)
+        let committed = CaptureSourceState(events:snap.manifest.events ?? [],atMs:.infinity)
+        let gapObservation = BrowserCallPolicy.Observation(
+            page:nil,rowPresent:false,sourceCount:0,sourceCountKnown:true,
+            heard:true,controlAlive:false,pcmLive:false,transportAlive:snap.transportAlive
+        )
+        #expect(BrowserCallPolicy.decide(pending:false,policy:&policy,now:0,gapObservation,
+            source:committed.source,reason:committed.reason,others:snap.others,restoreReady:false,wholeTab:wholeTab) == nil)
+        #expect(BrowserCallPolicy.decide(pending:false,policy:&policy,now:45,gapObservation,
+            source:committed.source,reason:committed.reason,others:snap.others,restoreReady:false,wholeTab:wholeTab) == nil)
+
+        // The changed callback also receives the refreshed snapshot with captureOutcome populated.
+        var iterator = notified.stream.makeAsyncIterator()
+        let published = try #require(await iterator.next())
+        #expect(published.manifest.captureOutcome?.sources.map(\.kind) == ["tab"])
+
+        notified.continuation.finish()
+        try await capture.finish()
+    }
+
     @Test func wholeTabPolicyExemptsCallLifecycleAndHonoursTabCloseAndNavigation() {
         // Non-WebRTC tab (no meeting row, zero sources, even with heard=true or control/transport gaps)
         // never triggers fallback, callEnded, pageGone, or resume asks.
