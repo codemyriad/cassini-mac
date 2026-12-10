@@ -82,6 +82,9 @@ import CassiniTranscription
         } else if kind.event == LiveSpeakerUpdateEvent.eventName,
                   let envelope = try? JSONDecoder().decode(LiveSpeakerUpdateEvent.self, from: eventData) {
             changed = store.updateSpeaker(envelope.speaker, for: canonicalFolderPath)
+        } else if kind.event == LiveSegmentSpeakerReassignmentEvent.eventName,
+                  let envelope = try? JSONDecoder().decode(LiveSegmentSpeakerReassignmentEvent.self, from: eventData) {
+            changed = store.reassignSegmentSpeakers(envelope.assignments, for: canonicalFolderPath)
         }
 
         guard changed else { return }

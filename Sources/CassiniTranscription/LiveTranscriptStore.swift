@@ -102,6 +102,32 @@ public struct LiveSpeakerUpdateEvent: Codable, Equatable, Sendable {
     }
 }
 
+/// One retroactive assignment binding an already-emitted live segment (by stable `segmentId`)
+/// to a newly available diarized speaker (`live-<track>-spk-<n>`), preserving the segment ID.
+public struct LiveSegmentSpeakerAssignment: Codable, Equatable, Sendable {
+    public let segmentId: String
+    public let speaker: LiveSpeakerInfo
+
+    public init(segmentId: String, speaker: LiveSpeakerInfo) {
+        self.segmentId = segmentId
+        self.speaker = speaker
+    }
+}
+
+/// Wire envelope emitted by warm workers on stdout when diarization catches up to segments
+/// that were emitted before the latest Sortformer window completed.
+public struct LiveSegmentSpeakerReassignmentEvent: Codable, Equatable, Sendable {
+    public static let eventName = "followSegmentSpeakerUpdate"
+
+    public let event: String
+    public let assignments: [LiveSegmentSpeakerAssignment]
+
+    public init(assignments: [LiveSegmentSpeakerAssignment]) {
+        self.event = Self.eventName
+        self.assignments = assignments
+    }
+}
+
 /// Thread-safe, session-time-sorted, deduplicated store of live transcript segments and
 /// speaker metadata per recording.
 ///
@@ -121,6 +147,7 @@ public final class LiveTranscriptStore: @unchecked Sendable {
         var segments: [LiveTranscriptSegment] = []
         var seenIDs: Set<String> = []
         var speakers: [String: LiveSpeakerInfo] = [:]
+        var segmentSpeakerOverrides: [String: String] = [:]
         var touchOrder: UInt64 = 0
     }
 
@@ -204,16 +231,60 @@ public final class LiveTranscriptStore: @unchecked Sendable {
         return true
     }
 
-    /// Returns the newest `limit` segments for `folderPath` in session-time order.
+    /// Retroactively reassigns already-emitted segments (by stable segment ID) to newly
+    /// available diarized speakers in O(K) without mutating segment IDs or ordering.
+    /// Returns `true` if any segment or speaker metadata changed.
+    @discardableResult
+    public func reassignSegmentSpeakers(_ assignments: [LiveSegmentSpeakerAssignment], for folderPath: String) -> Bool {
+        guard !assignments.isEmpty else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+
+        touchCounter &+= 1
+        var bucket = buckets[folderPath] ?? Bucket()
+        var changed = false
+        for assignment in assignments {
+            if mergeSpeakerLocked(assignment.speaker, into: &bucket) {
+                changed = true
+            }
+            if bucket.segmentSpeakerOverrides[assignment.segmentId] != assignment.speaker.id {
+                bucket.segmentSpeakerOverrides[assignment.segmentId] = assignment.speaker.id
+                changed = true
+            }
+        }
+        guard changed else { return false }
+        bucket.touchOrder = touchCounter
+        buckets[folderPath] = bucket
+        evictIfNeededLocked()
+        return true
+    }
+
+    /// Returns the newest `limit` segments for `folderPath` in session-time order,
+    /// with any retroactive segment-to-speaker reassignments applied while preserving IDs.
     public func snapshot(for folderPath: String, limit: Int = defaultSnapshotLimit) -> [LiveTranscriptSegment] {
         guard limit > 0 else { return [] }
         lock.lock()
         defer { lock.unlock() }
-        guard let segments = buckets[folderPath]?.segments, !segments.isEmpty else { return [] }
-        if segments.count <= limit {
-            return segments
+        guard let bucket = buckets[folderPath], !bucket.segments.isEmpty else { return [] }
+        let slice = bucket.segments.count <= limit
+            ? bucket.segments
+            : Array(bucket.segments.suffix(limit))
+        guard !bucket.segmentSpeakerOverrides.isEmpty else { return slice }
+        return slice.map { segment in
+            guard let overriddenId = bucket.segmentSpeakerOverrides[segment.id],
+                  overriddenId != segment.speakerId else {
+                return segment
+            }
+            return LiveTranscriptSegment(
+                key: segment.key,
+                trackId: segment.trackId,
+                startMs: segment.startMs,
+                endMs: segment.endMs,
+                text: segment.text,
+                speakerId: overriddenId,
+                speaker: bucket.speakers[overriddenId] ?? segment.speaker
+            )
         }
-        return Array(segments.suffix(limit))
     }
 
     /// Returns the current speaker table for `folderPath` (keyed by speaker ID).
@@ -224,12 +295,18 @@ public final class LiveTranscriptStore: @unchecked Sendable {
     }
 
     /// Resolves the latest speaker info for `segment` in `folderPath`, reflecting any
-    /// retroactive relabeling without altering the segment's stable ID.
+    /// retroactive reassignment or relabeling without altering the segment's stable ID.
     public func resolvedSpeaker(for segment: LiveTranscriptSegment, in folderPath: String) -> LiveSpeakerInfo? {
         lock.lock()
         defer { lock.unlock() }
-        if let speakerId = segment.speakerId, let current = buckets[folderPath]?.speakers[speakerId] {
-            return current
+        if let bucket = buckets[folderPath] {
+            if let overriddenId = bucket.segmentSpeakerOverrides[segment.id],
+               let current = bucket.speakers[overriddenId] {
+                return current
+            }
+            if let speakerId = segment.speakerId, let current = bucket.speakers[speakerId] {
+                return current
+            }
         }
         return segment.speaker
     }

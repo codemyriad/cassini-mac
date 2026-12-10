@@ -507,6 +507,8 @@ private struct SettingsTranscriptionView: View {
                 SemanticModelRow().padding(10).frame(minHeight:40)
             }
             SettingsGroup("common.speakers", subtitle:"settings.transcription.speakers.description") {
+                DiarizationModelRow().padding(10).frame(minHeight:40)
+                Divider().padding(.horizontal,10)
                 SavedVoiceModelRow().padding(10).frame(minHeight:40)
                 Divider().padding(.horizontal,10)
                 HStack(alignment:.top,spacing:10) {
@@ -533,6 +535,7 @@ private struct SettingsTranscriptionView: View {
                 )
             }.value
             await models.refresh()
+            await DiarizationModelController.shared.refresh()
             await SavedVoicesController.shared.refresh()
             await SemanticModelController.shared.refresh()
             #if DEBUG

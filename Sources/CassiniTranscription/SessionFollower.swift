@@ -43,6 +43,12 @@ public final class SessionFollower {
         var transferred = false
         var trackSpeaker: LiveSpeakerInfo
         var isMixedTrack: Bool
+        struct AwaitingDiarizationSegment {
+            let segmentId: String
+            let startSample: Int
+            let endSample: Int
+        }
+        var awaitingDiarization: [AwaitingDiarizationSegment] = []
 
         var haloFrames: Int { header.sampleRate == 48000 ? 48 : 0 }
         var nextSessionTimeMs: Double {
@@ -117,6 +123,7 @@ public final class SessionFollower {
     private let diarizationCoordinator: LiveDiarizationCoordinator?
     private let onSegment: (@Sendable (LiveTranscriptSegment) -> Void)?
     private let onSpeakerUpdate: (@Sendable (LiveSpeakerInfo) -> Void)?
+    private let onSegmentSpeakerReassignment: (@Sendable ([LiveSegmentSpeakerAssignment]) -> Void)?
     private let maxBlockFrames: Int
 
     private let condition = NSCondition()
@@ -140,7 +147,8 @@ public final class SessionFollower {
         makeDetector: @escaping () throws -> any SpeechProbabilityProvider,
         recognize: @escaping ([Float]) throws -> WhistleTranscript,
         onSegment: (@Sendable (LiveTranscriptSegment) -> Void)? = nil,
-        onSpeakerUpdate: (@Sendable (LiveSpeakerInfo) -> Void)? = nil
+        onSpeakerUpdate: (@Sendable (LiveSpeakerInfo) -> Void)? = nil,
+        onSegmentSpeakerReassignment: (@Sendable ([LiveSegmentSpeakerAssignment]) -> Void)? = nil
     ) throws {
         var info = stat()
         guard lstat(inputDirectory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
@@ -158,6 +166,7 @@ public final class SessionFollower {
         self.recognize = recognize
         self.onSegment = onSegment
         self.onSpeakerUpdate = onSpeakerUpdate
+        self.onSegmentSpeakerReassignment = onSegmentSpeakerReassignment
         self.cache = SegmentRecognitionCache.Store.load(directory: self.directory, modelIdentity: modelIdentity)
     }
 
@@ -310,6 +319,7 @@ public final class SessionFollower {
                 for speaker in updatedSpeakers {
                     onSpeakerUpdate?(speaker)
                 }
+                reassignAwaitingSegments(for: state, using: diarizationCoordinator)
             }
             let newlyClosed = try state.gate.feed(resampled, probability: state.detector.probability)
             state.segments.append(contentsOf: newlyClosed)
@@ -356,20 +366,17 @@ public final class SessionFollower {
         let samples = try state.readSegmentSamples(segment)
         let startMs = Int64(((state.startOffsetMs ?? 0.0) + Double(segment.startSample) * 1000.0 / 16000.0).rounded())
         let endMs = max(startMs, Int64(((state.startOffsetMs ?? 0.0) + Double(segment.endSample) * 1000.0 / 16000.0).rounded()))
-        let resolvedSpeaker: LiveSpeakerInfo = {
-            if state.isMixedTrack,
-               let diarized = diarizationCoordinator?.speakerForSegment(
-                   trackId: state.id,
-                   startSample: segment.startSample,
-                   endSample: segment.endSample
-               ) {
-                return diarized
-            }
-            return state.trackSpeaker
-        }()
+        let diarizedSpeaker: LiveSpeakerInfo? = state.isMixedTrack
+            ? diarizationCoordinator?.speakerForSegment(
+                trackId: state.id,
+                startSample: segment.startSample,
+                endSample: segment.endSample
+            )
+            : nil
+        let resolvedSpeaker = diarizedSpeaker ?? state.trackSpeaker
         if let cached = cache.lookup(samples: samples) {
             stats.cacheHits += 1
-            emitLiveSegment(
+            let emitted = emitLiveSegment(
                 key: cached.key,
                 trackId: state.id,
                 startMs: startMs,
@@ -377,6 +384,13 @@ public final class SessionFollower {
                 text: cached.entry.text,
                 speaker: resolvedSpeaker
             )
+            if emitted, state.isMixedTrack, diarizationCoordinator != nil, diarizedSpeaker == nil {
+                state.awaitingDiarization.append(.init(
+                    segmentId: "\(state.id):\(cached.key)",
+                    startSample: segment.startSample,
+                    endSample: segment.endSample
+                ))
+            }
             return
         }
         let transcript = try recognize(samples)
@@ -386,7 +400,7 @@ public final class SessionFollower {
             cache.insert(key: key, entry: entry)
             // Atomic write without `.transcription.lock`; failure is non-fatal for capture.
             try? cache.saveAtomically(to: directory)
-            emitLiveSegment(
+            let emitted = emitLiveSegment(
                 key: key,
                 trackId: state.id,
                 startMs: startMs,
@@ -394,20 +408,59 @@ public final class SessionFollower {
                 text: entry.text,
                 speaker: resolvedSpeaker
             )
+            if emitted, state.isMixedTrack, diarizationCoordinator != nil, diarizedSpeaker == nil {
+                state.awaitingDiarization.append(.init(
+                    segmentId: "\(state.id):\(key)",
+                    startSample: segment.startSample,
+                    endSample: segment.endSample
+                ))
+            }
         }
     }
 
-    /// Collects live diarization snapshots for all mixed tracks followed during recording
-    /// so Stop-time finalization can validate them via `LiveDiarizationBatchEquivalenceGate`.
+    /// Flushes any trailing un-diarized audio on mixed tracks (when not shed) and collects
+    /// live diarization snapshots so Stop-time finalization can validate them via
+    /// `LiveDiarizationBatchEquivalenceGate`.
     public func takeLiveDiarizationSnapshots() -> [String: LiveDiarizationSnapshot] {
         guard let diarizationCoordinator else { return [:] }
+        let level = currentSheddingLevel
         var result: [String: LiveDiarizationSnapshot] = [:]
         for state in tracks.values where state.isMixedTrack {
+            let updatedSpeakers = diarizationCoordinator.flushTrack(state.id, sheddingLevel: level)
+            for speaker in updatedSpeakers {
+                onSpeakerUpdate?(speaker)
+            }
+            reassignAwaitingSegments(for: state, using: diarizationCoordinator)
             if let snap = diarizationCoordinator.snapshot(for: state.id) {
                 result[state.id] = snap
             }
         }
         return result
+    }
+
+    private func reassignAwaitingSegments(
+        for state: TrackState,
+        using coordinator: LiveDiarizationCoordinator
+    ) {
+        guard !state.awaitingDiarization.isEmpty else { return }
+        var assignments: [LiveSegmentSpeakerAssignment] = []
+        var remaining: [TrackState.AwaitingDiarizationSegment] = []
+        remaining.reserveCapacity(state.awaitingDiarization.count)
+        for pending in state.awaitingDiarization {
+            if let speaker = coordinator.speakerForSegment(
+                trackId: state.id,
+                startSample: pending.startSample,
+                endSample: pending.endSample
+            ) {
+                assignments.append(LiveSegmentSpeakerAssignment(segmentId: pending.segmentId, speaker: speaker))
+            } else {
+                remaining.append(pending)
+            }
+        }
+        state.awaitingDiarization = remaining
+        if !assignments.isEmpty {
+            onSegmentSpeakerReassignment?(assignments)
+        }
     }
 
     /// Transfers verified incremental track states to `MeetingTranscriber.run` for warm post-Stop handoff.
@@ -436,6 +489,7 @@ public final class SessionFollower {
         return result
     }
 
+    @discardableResult
     private func emitLiveSegment(
         key: String,
         trackId: String,
@@ -443,11 +497,10 @@ public final class SessionFollower {
         endMs: Int64,
         text: String,
         speaker: LiveSpeakerInfo?
-    ) {
-        guard let onSegment else { return }
+    ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        onSegment(LiveTranscriptSegment(
+        guard !trimmed.isEmpty else { return false }
+        onSegment?(LiveTranscriptSegment(
             key: key,
             trackId: trackId,
             startMs: max(0, startMs),
@@ -456,6 +509,7 @@ public final class SessionFollower {
             speakerId: speaker?.id,
             speaker: speaker
         ))
+        return true
     }
 
     private func refreshManifest() {
@@ -606,7 +660,8 @@ public final class SessionFollowerController: @unchecked Sendable {
         makeDetector: @escaping @Sendable () throws -> any SpeechProbabilityProvider,
         recognize: @escaping @Sendable ([Float]) throws -> WhistleTranscript,
         onSegment: (@Sendable (LiveTranscriptSegment) -> Void)? = nil,
-        onSpeakerUpdate: (@Sendable (LiveSpeakerInfo) -> Void)? = nil
+        onSpeakerUpdate: (@Sendable (LiveSpeakerInfo) -> Void)? = nil,
+        onSegmentSpeakerReassignment: (@Sendable ([LiveSegmentSpeakerAssignment]) -> Void)? = nil
     ) throws {
         stop(savePrefixes: false)
         savedPrefixes = nil
@@ -620,7 +675,8 @@ public final class SessionFollowerController: @unchecked Sendable {
             makeDetector: makeDetector,
             recognize: recognize,
             onSegment: onSegment,
-            onSpeakerUpdate: onSpeakerUpdate
+            onSpeakerUpdate: onSpeakerUpdate,
+            onSegmentSpeakerReassignment: onSegmentSpeakerReassignment
         )
         let box = RunnerBox(follower)
         let thread = Thread {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
+import CassiniLibrary
 import CassiniSherpaBridge
 import CassiniTranscription
 import CassiniWhistle
@@ -224,5 +225,94 @@ public final class VoiceEmbeddingSession: LiveVoiceEmbeddingBackend, @unchecked 
             throw ParakeetFailure.invalidAudio
         }
         return output
+    }
+}
+
+/// ASR-independent loader for Tier 2 Nemotron diarization + optional CAM++ voice matching,
+/// shared by `cassini-whistle-worker`, `cassini-parakeet-worker`, and `cassini-cohere-worker`.
+public enum WorkerDiarizationSupport {
+    public final class Loaded: @unchecked Sendable {
+        public let diarizer: any LiveDiarizerBackend
+        public let voiceBackend: (any LiveVoiceEmbeddingBackend)?
+        public let savedVoices: [SavedVoice]
+        public let config: LiveDiarizationConfig
+
+        public init(
+            diarizer: any LiveDiarizerBackend,
+            voiceBackend: (any LiveVoiceEmbeddingBackend)?,
+            savedVoices: [SavedVoice],
+            config: LiveDiarizationConfig = LiveDiarizationConfig()
+        ) {
+            self.diarizer = diarizer
+            self.voiceBackend = voiceBackend
+            self.savedVoices = savedVoices
+            self.config = config
+        }
+
+        public func makeCoordinator(uiLanguage: CassiniLanguage) -> LiveDiarizationCoordinator {
+            LiveDiarizationCoordinator(
+                config: config,
+                diarizer: diarizer,
+                voiceBackend: voiceBackend,
+                savedVoices: savedVoices,
+                uiLanguage: uiLanguage
+            )
+        }
+
+        public func makeFinalContext(
+            liveSnapshots: [String: LiveDiarizationSnapshot]
+        ) -> MeetingTranscriber.FinalDiarizationContext {
+            MeetingTranscriber.FinalDiarizationContext(
+                diarizer: diarizer,
+                config: config,
+                voiceBackend: voiceBackend,
+                savedVoices: savedVoices,
+                liveSnapshots: liveSnapshots
+            )
+        }
+    }
+
+    /// Loads verified Nemotron diarization + optional CAM++ voice matching.
+    /// Pass `existingAssets` when called from `cassini-parakeet-worker` so standalone
+    /// `--runtime` invocations reuse the already-verified Sherpa/ORT libraries;
+    /// Whistle and Cohere workers omit `existingAssets` and verify against the signed bundle.
+    public static func load(
+        diarizationModelPath: String?,
+        voiceModelPath: String?,
+        voicesDirectoryPath: String?,
+        existingAssets: ParakeetAssets? = nil
+    ) -> Loaded? {
+        guard let diarDir = diarizationModelPath, !diarDir.isEmpty else { return nil }
+        let diarURL = URL(fileURLWithPath: diarDir)
+        let diarAssets: ParakeetAssets
+        if let existingAssets {
+            guard let verified = try? existingAssets.verifiedDiarizationModel(in: diarURL) else { return nil }
+            diarAssets = verified
+        } else {
+            guard let verified = try? ParakeetAssets.bundledDiarizationModel(in: diarURL) else { return nil }
+            diarAssets = verified
+        }
+        guard let diarEngine = try? NemotronDiarizationEngine(assets: diarAssets) else { return nil }
+
+        var voiceSession: VoiceEmbeddingSession?
+        var savedVoices: [SavedVoice] = []
+        if let voiceDir = voiceModelPath, !voiceDir.isEmpty,
+           let voicesDir = voicesDirectoryPath, !voicesDir.isEmpty {
+            let voiceURL = URL(fileURLWithPath: voiceDir)
+            let loadedVoices = SavedVoicesStore.readVoicesReadOnly(directory: URL(fileURLWithPath: voicesDir))
+            if !loadedVoices.isEmpty {
+                let voiceAssets: ParakeetAssets?
+                if let existingAssets {
+                    voiceAssets = try? existingAssets.verifiedVoiceModel(in: voiceURL)
+                } else {
+                    voiceAssets = try? ParakeetAssets.bundledVoiceModel(in: voiceURL)
+                }
+                if let voiceAssets, let session = try? VoiceEmbeddingSession(assets: voiceAssets) {
+                    voiceSession = session
+                    savedVoices = loadedVoices
+                }
+            }
+        }
+        return Loaded(diarizer: diarEngine, voiceBackend: voiceSession, savedVoices: savedVoices)
     }
 }

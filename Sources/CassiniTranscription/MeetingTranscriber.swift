@@ -8,6 +8,32 @@ import CassiniRecording
 import CassiniWhistle
 
 public enum MeetingTranscriber {
+    /// Configuration and runtime backends for Stop-time speaker separation (D118 / D-1369).
+    /// When provided, `MeetingTranscriber.run` validates any live diarization snapshot via
+    /// `LiveDiarizationBatchEquivalenceGate` (reusing it only on exact batch equivalence) and
+    /// otherwise runs standard offline diarization while preserving valid ASR cache entries.
+    public struct FinalDiarizationContext: Sendable {
+        public let diarizer: any LiveDiarizerBackend
+        public let config: LiveDiarizationConfig
+        public let voiceBackend: (any LiveVoiceEmbeddingBackend)?
+        public let savedVoices: [SavedVoice]
+        public let liveSnapshots: [String: LiveDiarizationSnapshot]
+
+        public init(
+            diarizer: any LiveDiarizerBackend,
+            config: LiveDiarizationConfig = LiveDiarizationConfig(),
+            voiceBackend: (any LiveVoiceEmbeddingBackend)? = nil,
+            savedVoices: [SavedVoice] = [],
+            liveSnapshots: [String: LiveDiarizationSnapshot] = [:]
+        ) {
+            self.diarizer = diarizer
+            self.config = config
+            self.voiceBackend = voiceBackend
+            self.savedVoices = savedVoices
+            self.liveSnapshots = liveSnapshots
+        }
+    }
+
     public enum AttemptPrecheck: Sendable, Equatable {
         case eligible
         case alreadySettled
@@ -166,7 +192,8 @@ public enum MeetingTranscriber {
     /// and each word's start inside the segment in clamped).
     static func updatedSpeakerMetadata(existing: [[String: Any]], tracks: [TranscriptSpeaker],
                                        ordered: [LibraryTranscriptItem], status: String,
-                                       uiLanguage: CassiniLanguage) -> [[String: Any]] {
+                                       uiLanguage: CassiniLanguage,
+                                       diarizedSpeakers: [String: (name: String?, provenance: String)] = [:]) -> [[String: Any]] {
         var speakers = existing
         var usedSlots = Set<Int>()
         for entry in speakers {
@@ -198,6 +225,14 @@ public enum MeetingTranscriber {
                 entry["provenance"] = "source"
             }
         }
+        func applyDiarizedName(_ entry: inout [String: Any], diarized: (name: String?, provenance: String)) {
+            guard diarized.provenance == "recognised", let recognisedName = diarized.name, !recognisedName.isEmpty else { return }
+            let previousProvenance = entry["provenance"] as? String
+            let nameCleared = entry["nameCleared"] as? Bool == true
+            guard !nameCleared, previousProvenance != "user" else { return }
+            entry["name"] = recognisedName
+            entry["provenance"] = "recognised"
+        }
         // D47/D50 + L-41: producing words writes their labels in the writer's language,
         // recomputing unnamed label numbers as partials gain earlier turns, while
         // preserving established colourIndex slots across publishes, resume and retry.
@@ -214,7 +249,18 @@ public enum MeetingTranscriber {
                 if let trackSpeaker = plannedSpeaker(for: id) {
                     applyPlannedName(&speakers[index], planned: trackSpeaker)
                 }
+                if let diarized = diarizedSpeakers[id] {
+                    applyDiarizedName(&speakers[index], diarized: diarized)
+                }
                 speakers[index]["label"] = (speakers[index]["name"] as? String) ?? defaultLabel
+            } else if let diarized = diarizedSpeakers[id] {
+                speakers.append([
+                    "id": id,
+                    "name": diarized.name as Any? ?? NSNull(),
+                    "provenance": diarized.provenance,
+                    "colourIndex": nextFreeSlot(),
+                    "label": diarized.name ?? defaultLabel,
+                ])
             } else if let trackSpeaker = plannedSpeaker(for: id) {
                 speakers.append([
                     "id": id,
@@ -262,13 +308,14 @@ public enum MeetingTranscriber {
         }
     }
     /// Called synchronously after each committed transcript sidecar, before the next publication.
-    public static func run(directory inputDirectory: URL, engine: WhistleEngine, detector: SpeechDetector, me: String = "Me", others: String = "The others", uiLanguage: CassiniLanguage = .system, precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:], sidecarWritten: () -> Void = {}) throws {
-        try run(directory:inputDirectory,detector:detector,model:"whistle",modelIdentity:WhistleAssets.modelIdentity,initialETA:0.15,me:me,others:others,uiLanguage:uiLanguage,precomputedPrefixes:precomputedPrefixes,sidecarWritten:sidecarWritten,recognize:engine.transcribe)
+    public static func run(directory inputDirectory: URL, engine: WhistleEngine, detector: SpeechDetector, me: String = "Me", others: String = "The others", uiLanguage: CassiniLanguage = .system, precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:], diarization: FinalDiarizationContext? = nil, sidecarWritten: () -> Void = {}) throws {
+        try run(directory:inputDirectory,detector:detector,model:"whistle",modelIdentity:WhistleAssets.modelIdentity,initialETA:0.15,me:me,others:others,uiLanguage:uiLanguage,precomputedPrefixes:precomputedPrefixes,diarization:diarization,sidecarWritten:sidecarWritten,recognize:engine.transcribe)
     }
     public static func run(directory inputDirectory: URL, detector: any SpeechProbabilityProvider, model: String,
                            modelIdentity: String? = nil,
                            initialETA: Double, initialLanguage: String = "auto", me: String = "Me", others: String = "The others", uiLanguage: CassiniLanguage = .system,
                            precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:],
+                           diarization: FinalDiarizationContext? = nil,
                            cohereProfile: CohereFinalProfile? = nil,
                            cohereLanguageModelURL: URL? = nil,
                            sidecarWritten: () -> Void = {},
@@ -306,8 +353,17 @@ public enum MeetingTranscriber {
                 let active: [Bool]; var activeFrames: Int { active.filter { $0 }.count }
                 /// D56/D57: under 32 non-zero native 32 ms frames: never decoded or recognized.
                 var silent = false
+                /// Resolved Tier 2 / offline diarization spans and cluster -> speaker ID map for mixed tracks.
+                var diarizationSpans: [LiveDiarizationSpan] = []
+                var diarizedSpeakerIDs: [Int32: String] = [:]
             }
             var tracks: [Track] = []
+            var diarizedSpeakerMeta: [String: (name: String?, provenance: String)] = [:]
+            var hadMixedTracks = false
+            var separationRan = false
+            var separationFailed = false
+            var allReusedLiveDiarization = true
+            var separatedSpeakerIDs = Set<String>()
             let sources: [(URL, String, String, Double?, String?, Double?, [TrackPresence.Gap]?, String?)]
             if received { sources = [(meeting.audioFiles[0], "original", "original", 0, nil, nil, nil, nil)] }
             else {
@@ -374,8 +430,88 @@ public enum MeetingTranscriber {
                 // D52.4 R71: activity inside this track's present, owned time (never the mix).
                 let meter = try activity(audio,kept:kept)
                 let active = meter.active()
-                tracks.append(.init(url: url, sampleCount: audio.sampleCount, speaker: speaker, startSample: startSample, segments: segments, id: id, kept: kept,
-                                    active: active))
+                var trackDiarizationSpans: [LiveDiarizationSpan] = []
+                var trackDiarizedSpeakerIDs: [Int32: String] = [:]
+                let isMixedTrack: Bool = {
+                    if received { return true }
+                    if kind == "system" { return true }
+                    if ["microphone", "local"].contains(kind) {
+                        return !sources.contains { !["microphone", "local"].contains($0.2) }
+                    }
+                    return participantName == nil
+                }()
+                if isMixedTrack {
+                    hadMixedTracks = true
+                    if let diarization, audio.sampleCount > 0 {
+                        do {
+                            let fullPCM = try audio.allSamples()
+                            let snapshot = diarization.liveSnapshots[id]
+                            let resolved = try LiveDiarizationBatchEquivalenceGate.resolveFinalSpans(
+                                snapshot: snapshot,
+                                expectedModelIdentity: diarization.diarizer.modelIdentity,
+                                expectedConfig: diarization.config,
+                                groupedPCM: fullPCM,
+                                runOffline: { pcm in try diarization.diarizer.diarize(samples: pcm) }
+                            )
+                            let sortedSpans = resolved.spans.sorted {
+                                if $0.startSample != $1.startSample { return $0.startSample < $1.startSample }
+                                return $0.endSample < $1.endSample
+                            }
+                            if !sortedSpans.isEmpty {
+                                separationRan = true
+                                allReusedLiveDiarization = allReusedLiveDiarization && resolved.reusedLive
+                                trackDiarizationSpans = sortedSpans
+                                let clusters = Set(sortedSpans.map(\.speakerCluster)).sorted()
+                                for cluster in clusters {
+                                    let spkID = "live-\(id)-spk-\(cluster)"
+                                    trackDiarizedSpeakerIDs[cluster] = spkID
+                                    separatedSpeakerIDs.insert(spkID)
+                                    diarizedSpeakerMeta[spkID] = (name: nil, provenance: "unnamed")
+                                }
+                                if let voiceBackend = diarization.voiceBackend, !diarization.savedVoices.isEmpty {
+                                    var prints: [VoiceMatcher.Print] = []
+                                    let cleanClips = Self.extractCleanClips(
+                                        spans: sortedSpans,
+                                        pcm: fullPCM,
+                                        maxClipSamples: diarization.config.maxVoiceClipSamples
+                                    )
+                                    for cluster in clusters {
+                                        guard let spkID = trackDiarizedSpeakerIDs[cluster] else { continue }
+                                        let embedding: [Float]?
+                                        if resolved.reusedLive, let cachedEmb = snapshot?.speakerEmbeddings[cluster],
+                                           let normalized = Voiceprint.normalized(cachedEmb) {
+                                            embedding = normalized
+                                        } else if let clip = cleanClips[cluster],
+                                                  clip.count >= diarization.config.minCleanSpeechSamplesForVoiceMatch,
+                                                  let rawEmb = try? voiceBackend.computeEmbedding(samples: clip),
+                                                  let normalized = Voiceprint.normalized(rawEmb) {
+                                            embedding = normalized
+                                        } else {
+                                            embedding = nil
+                                        }
+                                        if let embedding {
+                                            prints.append(VoiceMatcher.Print(speaker: spkID, embedding: embedding))
+                                        }
+                                    }
+                                    if !prints.isEmpty {
+                                        let voicesById = Dictionary(uniqueKeysWithValues: diarization.savedVoices.map { ($0.id, $0) })
+                                        for match in VoiceMatcher.assign(prints, voices: diarization.savedVoices) where match.automatic {
+                                            if let voice = voicesById[match.voiceID] {
+                                                diarizedSpeakerMeta[match.speaker] = (name: voice.name, provenance: "recognised")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } catch {
+                            separationFailed = true
+                        }
+                    }
+                }
+                var plannedTrack = Track(url: url, sampleCount: audio.sampleCount, speaker: speaker, startSample: startSample, segments: segments, id: id, kept: kept, active: active)
+                plannedTrack.diarizationSpans = trackDiarizationSpans
+                plannedTrack.diarizedSpeakerIDs = trackDiarizedSpeakerIDs
+                tracks.append(plannedTrack)
                 // The planning scratch is released here (end of scope), before the next track.
             }
             let silent = Set(silentTracks)
@@ -430,18 +566,34 @@ public enum MeetingTranscriber {
                         tracks: tracks.map(\.speaker),
                         ordered: ordered,
                         status: status,
-                        uiLanguage: uiLanguage
+                        uiLanguage: uiLanguage,
+                        diarizedSpeakers: diarizedSpeakerMeta
                     )
                     if status == "done" {
                         // D28 writingDown facts of this successful attempt (the schema requires
                         // wallDurationMs, resumed and speakerSeparation). Known facts are replaced by
-                        // each completed attempt; unknown fields survive. Mac has no speaker separation.
+                        // each completed attempt; unknown fields survive.
                         var details = metadata["recordingDetails"] as? [String:Any] ?? [:]
                         var writing = details["writingDown"] as? [String:Any] ?? [:]
                         writing["wallDurationMs"] = Int64(max(0,ProcessInfo.processInfo.systemUptime - attemptStarted) * 1000)
                         writing["resumed"] = resumes
                         writing["speechSegments"] = tracks.reduce(0) { $0 + $1.segments.count }
-                        writing["speakerSeparation"] = ["status":"skipped","reason":"unavailable"]
+                        if separationRan, let diarization {
+                            let parsed = Self.parseDiarizationModelIdentity(diarization.diarizer.modelIdentity)
+                            writing["speakerSeparation"] = [
+                                "status": "completed",
+                                "modelId": parsed.modelId,
+                                "modelRevision": parsed.modelRevision,
+                                "speakersFound": separatedSpeakerIDs.count,
+                                "reused": allReusedLiveDiarization,
+                            ]
+                        } else if separationFailed {
+                            writing["speakerSeparation"] = ["status": "failed", "reason": "processingFailed"]
+                        } else if diarization != nil {
+                            writing["speakerSeparation"] = ["status": "skipped", "reason": hadMixedTracks ? "tooShort" : "notApplicable"]
+                        } else {
+                            writing["speakerSeparation"] = ["status": "skipped", "reason": "unavailable"]
+                        }
                         // D52.3d: set only when separation actually ran.
                         if separated { writing["sourceSpansSeparated"] = true } else { writing.removeValue(forKey:"sourceSpansSeparated") }
                         // D52.4 R71: this attempt's per-track fallback decisions (additive, not displayed).
@@ -491,8 +643,22 @@ public enum MeetingTranscriber {
             /// in its track's kept time; a word clamped to zero length at the end of presence is not.
             func append(_ words: [RecognitionFallback.Word], track index: Int) {
                 var emittedTexts: [String] = []
-                for word in words where Self.writes(startMs:word.startMs,endMs:word.endMs,kept:tracks[index].kept,startSample:tracks[index].startSample) {
-                    items.append(.init(word: .init(speaker: tracks[index].speaker.id, startMs: word.startMs, endMs: word.endMs, text: word.text), track: index, ordinal: items.count))
+                let track = tracks[index]
+                for word in words where Self.writes(startMs:word.startMs,endMs:word.endMs,kept:track.kept,startSample:track.startSample) {
+                    let speakerId: String
+                    if !track.diarizationSpans.isEmpty {
+                        let localStart = max(0, Int((Double(word.startMs) * 16.0).rounded()) - track.startSample)
+                        let localEnd = max(localStart + 1, Int((Double(word.endMs) * 16.0).rounded()) - track.startSample)
+                        speakerId = Self.resolveDiarizedSpeakerID(
+                            range: localStart..<localEnd,
+                            spans: track.diarizationSpans,
+                            clusterMap: track.diarizedSpeakerIDs,
+                            fallback: track.speaker.id
+                        )
+                    } else {
+                        speakerId = track.speaker.id
+                    }
+                    items.append(.init(word: .init(speaker: speakerId, startMs: word.startMs, endMs: word.endMs, text: word.text), track: index, ordinal: items.count))
                     if cohereEvidence != nil { emittedTexts.append(word.text) }
                 }
                 if !emittedTexts.isEmpty {
@@ -717,5 +883,93 @@ public enum MeetingTranscriber {
         let stream = try FileHandle(forWritingTo: temp); defer { try? stream.close() }
         try stream.write(contentsOf: data); try stream.synchronize()
         guard rename(temp.path, directory.appendingPathComponent("transcript.json").path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    private static func extractCleanClips(
+        spans: [LiveDiarizationSpan],
+        pcm: [Float],
+        maxClipSamples: Int
+    ) -> [Int32: [Float]] {
+        var clips: [Int32: [Float]] = [:]
+        for (idx, span) in spans.enumerated() {
+            var clipStart = max(0, span.startSample)
+            var clipEnd = min(pcm.count, span.endSample)
+            guard clipEnd > clipStart else { continue }
+            for (otherIdx, other) in spans.enumerated() where otherIdx != idx && other.speakerCluster != span.speakerCluster {
+                if other.endSample <= clipStart || other.startSample >= clipEnd { continue }
+                if other.startSample <= clipStart && other.endSample >= clipEnd {
+                    clipEnd = clipStart
+                    break
+                } else if other.startSample <= clipStart {
+                    clipStart = max(clipStart, other.endSample)
+                } else if other.endSample >= clipEnd {
+                    clipEnd = min(clipEnd, other.startSample)
+                } else {
+                    let leftLen = other.startSample - clipStart
+                    let rightLen = clipEnd - other.endSample
+                    if leftLen >= rightLen {
+                        clipEnd = other.startSample
+                    } else {
+                        clipStart = other.endSample
+                    }
+                }
+            }
+            guard clipEnd > clipStart else { continue }
+            let existingCount = clips[span.speakerCluster]?.count ?? 0
+            let remaining = maxClipSamples - existingCount
+            guard remaining > 0 else { continue }
+            let takeEnd = min(clipEnd, clipStart + remaining)
+            if takeEnd > clipStart {
+                clips[span.speakerCluster, default: []].append(contentsOf: pcm[clipStart..<takeEnd])
+            }
+        }
+        return clips
+    }
+
+    private static func resolveDiarizedSpeakerID(
+        range: Range<Int>,
+        spans: [LiveDiarizationSpan],
+        clusterMap: [Int32: String],
+        fallback: String
+    ) -> String {
+        var overlapByCluster: [Int32: Int] = [:]
+        for span in spans {
+            if span.endSample <= range.lowerBound { continue }
+            if span.startSample >= range.upperBound { break }
+            let overlap = min(range.upperBound, span.endSample) - max(range.lowerBound, span.startSample)
+            if overlap > 0 {
+                overlapByCluster[span.speakerCluster, default: 0] += overlap
+            }
+        }
+        if let best = overlapByCluster.max(by: { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value < rhs.value }
+            return lhs.key > rhs.key
+        }), let id = clusterMap[best.key] {
+            return id
+        }
+        // Fallback for boundary-rounded words in tiny inter-span gaps (<= 0.5 s).
+        let mid = (range.lowerBound + range.upperBound) / 2
+        var nearestCluster: Int32?
+        var nearestDistance = 8_001
+        for span in spans {
+            let distance = mid < span.startSample ? (span.startSample - mid) : (mid > span.endSample ? (mid - span.endSample) : 0)
+            if distance < nearestDistance {
+                nearestDistance = distance
+                nearestCluster = span.speakerCluster
+            }
+        }
+        if let nearestCluster, let id = clusterMap[nearestCluster] {
+            return id
+        }
+        return fallback
+    }
+
+    private static func parseDiarizationModelIdentity(_ identity: String) -> (modelId: String, modelRevision: String) {
+        let parts = identity.split(separator: "@", maxSplits: 1).map(String.init)
+        let id = parts.first.flatMap { $0.isEmpty ? nil : $0 } ?? "nemotron-3-diarization-int8"
+        let rawRev = parts.count > 1 ? parts[1] : ""
+        let isValidHex = rawRev.utf8.count == 64 && rawRev.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        let rev = isValidHex ? rawRev : String(repeating: "0", count: 64)
+        return (id, rev)
     }
 }

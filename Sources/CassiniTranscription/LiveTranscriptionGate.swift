@@ -184,11 +184,19 @@ public struct LiveTranscriptionGate: Sendable {
 
         case .allow:
             if let free = sample.freeCPUs, free.isFinite, free < config.pauseFreeCPUs {
-                busyStreak += 1
-                roomyStreak = 0
-                if busyStreak >= config.busySamplesToPause {
-                    decision = .pause
+                // Non-emergency CPU pressure walks the complete canonical shedding ladder
+                // (full -> noVoiceMatch -> asrOnly -> paused): only count busy samples
+                // toward pausing live ASR once Tier 2 work has already shed to `.asrOnly`.
+                if sheddingLevel == .asrOnly {
+                    busyStreak += 1
+                    roomyStreak = 0
+                    if busyStreak >= config.busySamplesToPause {
+                        decision = .pause
+                        busyStreak = 0
+                    }
+                } else {
                     busyStreak = 0
+                    roomyStreak = 0
                 }
             } else {
                 busyStreak = 0

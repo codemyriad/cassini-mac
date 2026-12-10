@@ -5,6 +5,7 @@ import CassiniWhistle
 import CassiniTranscription
 import CassiniLibrary
 import CassiniCohere
+import CassiniParakeet
 
 struct Request: Decodable {
     let id: String
@@ -16,6 +17,9 @@ struct Request: Decodable {
     let uiLanguage: String?
     let cohereProfile: String?
     let sheddingLevel: Int?
+    let diarizationModel: String?
+    let voiceModel: String?
+    let voicesDirectory: String?
 }
 struct Response: Encodable {
     let id: String?
@@ -83,6 +87,7 @@ do {
     let vadBox = CohereVADBox(vad)
     let detector = try SpeechDetector(assets: vad)
     let follower = SessionFollowerController()
+    var loadedDiarization: WorkerDiarizationSupport.Loaded?
     defer { follower.stop(savePrefixes: false) }
     let lines = WhistleLineReader(fd: STDIN_FILENO)
     while let line = try lines.next() {
@@ -116,11 +121,18 @@ do {
                 let uiLanguage = request.uiLanguage.flatMap(CassiniLanguage.init(rawValue:)) ?? .system
                 let youLabel = request.you ?? LibraryLocalization.shared.text("live.speaker.you", language: uiLanguage)
                 let othersLabel = request.others ?? LibraryLocalization.shared.text("live.speaker.others", language: uiLanguage)
+                loadedDiarization = WorkerDiarizationSupport.load(
+                    diarizationModelPath: request.diarizationModel,
+                    voiceModelPath: request.voiceModel,
+                    voicesDirectoryPath: request.voicesDirectory
+                )
+                let diarizationCoordinator = loadedDiarization?.makeCoordinator(uiLanguage: uiLanguage)
                 try follower.start(
                     directory: URL(fileURLWithPath: meeting),
                     modelIdentity: engine.cacheModelIdentity,
                     youLabel: youLabel,
                     othersLabel: othersLabel,
+                    diarizationCoordinator: diarizationCoordinator,
                     makeDetector: { try SpeechDetector(assets: vadBox.assets) },
                     recognize: { try engine.transcribe(samples: $0) },
                     onSegment: { segment in
@@ -128,6 +140,9 @@ do {
                     },
                     onSpeakerUpdate: { speaker in
                         try? stdoutEmitter.writeLine(LiveSpeakerUpdateEvent(speaker: speaker))
+                    },
+                    onSegmentSpeakerReassignment: { assignments in
+                        try? stdoutEmitter.writeLine(LiveSegmentSpeakerReassignmentEvent(assignments: assignments))
                     }
                 )
                 if let raw = request.sheddingLevel, let level = LiveSheddingLevel(rawValue: raw) {
@@ -137,6 +152,12 @@ do {
             } else if (action == nil || action == "transcribeMeeting"), let meeting = request.meeting {
                 let meetingURL = URL(fileURLWithPath: meeting)
                 let prefixes = follower.takePrefixes(for: meetingURL)
+                let liveSnapshots = follower.takeDiarizationSnapshots(for: meetingURL)
+                let activeDiarization = loadedDiarization ?? WorkerDiarizationSupport.load(
+                    diarizationModelPath: request.diarizationModel,
+                    voiceModelPath: request.voiceModel,
+                    voicesDirectoryPath: request.voicesDirectory
+                )
                 let profile = CohereFinalProfile.resolve(request.cohereProfile)
                 try MeetingTranscriber.run(
                     directory: meetingURL,
@@ -149,9 +170,11 @@ do {
                     others: request.others ?? "The others",
                     uiLanguage: request.uiLanguage.flatMap(CassiniLanguage.init(rawValue:)) ?? .system,
                     precomputedPrefixes: prefixes,
+                    diarization: activeDiarization?.makeFinalContext(liveSnapshots: liveSnapshots),
                     cohereProfile: profile,
                     recognize: { try engine.transcribe(samples: $0) }
                 )
+                loadedDiarization = nil
                 response = Response(id: request.id, error: nil, code: nil)
             } else {
                 throw TranscriptionFailure.invalidMeeting

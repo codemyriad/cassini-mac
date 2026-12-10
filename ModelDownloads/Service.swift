@@ -30,6 +30,9 @@ final class ModelDownloadConnection: NSObject, CassiniModelDownloadService, @unc
     func installVoices(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
         installModel(.savedVoices,destinationBookmark:destinationBookmark,expectedDirectory:expectedDirectory,reply:reply)
     }
+    func installDiarization(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
+        installModel(.nemotronDiarization,destinationBookmark:destinationBookmark,expectedDirectory:expectedDirectory,reply:reply)
+    }
     func installCohereNano(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
         installModel(.cohereNano,destinationBookmark:destinationBookmark,expectedDirectory:expectedDirectory,reply:reply)
     }

@@ -293,3 +293,61 @@ struct SavedVoiceModelRow: View {
         }
     }
 }
+
+struct DiarizationModelRow: View {
+    @State private var diarization = DiarizationModelController.shared
+    var body: some View {
+        VStack(alignment:.leading,spacing:8) {
+            HStack(alignment:.top,spacing:10) {
+                VStack(alignment:.leading,spacing:2) {
+                    Text(UXText.text("models.tellSpeakersApart.name"))
+                    Text(UXText.text("models.tellSpeakersApart.description"))
+                        .font(.system(size:11.5)).foregroundStyle(CassiniTheme.ink2)
+                        .fixedSize(horizontal:false,vertical:true)
+                    if diarization.downloading {
+                        ProgressView(value:diarization.progress).frame(maxWidth:160).padding(.top,2)
+                    } else if diarization.modelReady {
+                        Text(UXText.text("models.statusWithSize",["status":UXText.text("models.status.on"),"size":LibraryFormat.size(bytes:diarization.installedBytes)]))
+                            .font(.system(size:11,weight:.semibold))
+                            .foregroundStyle(CassiniTheme.success)
+                    } else if diarization.downloadBytes > 0 {
+                        Text(UXText.text("format.size.download",["size":LibraryFormat.size(bytes:diarization.downloadBytes)]))
+                            .font(.system(size:11))
+                            .foregroundStyle(CassiniTheme.ink2)
+                    }
+                }
+                Spacer()
+                if diarization.downloading {
+                    Button(UXText.text("common.cancel")) { diarization.cancelDownload() }
+                        .accessibilityIdentifier("settings-cancel-diarization-model")
+                } else if diarization.modelReady {
+                    Button(UXText.text("models.remove")) { diarization.requestModelRemoval() }
+                        .buttonStyle(.borderless)
+                        .font(.system(size:12))
+                        .foregroundStyle(CassiniTheme.ink2)
+                        .padding(.top,2)
+                        .disabled(!diarization.canRemoveModel)
+                        .accessibilityIdentifier("settings-remove-diarization-model")
+                } else {
+                    Button(UXText.text("models.download")) { diarization.download() }
+                        .disabled(diarization.busy)
+                        .accessibilityIdentifier("settings-download-diarization-model")
+                }
+            }
+            if let message = diarization.message {
+                Text(message).font(.caption).foregroundStyle(CassiniTheme.warnInk)
+                    .accessibilityIdentifier("settings-diarization-model-message")
+            }
+        }
+        .alert(
+            UXText.text("confirm.removeModel.title",["model":UXText.text("models.tellSpeakersApart.name")]),
+            isPresented:$diarization.confirmingModelRemoval
+        ) {
+            Button(UXText.text("confirm.removeModel.primary"),role:.destructive) { diarization.confirmModelRemoval() }
+            Button(UXText.text("common.cancel"),role:.cancel) { diarization.cancelModelRemoval() }
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text(UXText.text("confirm.removeModel.body",["size":LibraryFormat.size(bytes:diarization.installedBytes)]))
+        }
+    }
+}

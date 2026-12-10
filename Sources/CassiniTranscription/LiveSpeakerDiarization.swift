@@ -392,9 +392,14 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         while state.totalSamples >= state.nextWindowEndSample {
             let windowEnd = state.nextWindowEndSample
             let windowStart = max(0, windowEnd - config.windowSamples)
-            guard windowStart >= state.pcmBufferStartSample else {
+            if windowStart < state.pcmBufferStartSample {
+                // Buffer was trimmed while diarization was shed; record interruption so
+                // Stop-time batch-equivalence falls back to offline diarization, and
+                // advance to the earliest available full window to resume live diarization.
                 state.wasInterrupted = true
-                break
+                let earliestAvailableEnd = state.pcmBufferStartSample + config.windowSamples
+                state.nextWindowEndSample = max(windowEnd + config.stepSamples, earliestAvailableEnd)
+                continue
             }
             let localStart = windowStart - state.pcmBufferStartSample
             let localEnd = windowEnd - state.pcmBufferStartSample

@@ -287,6 +287,28 @@ public final class SegmentedAudio {
         guard data.count == count * 4 else { throw TranscriptionFailure.audioFormat }
         return data.withUnsafeBytes { bytes in (0..<count).map { bytes.loadUnaligned(fromByteOffset: $0 * 4, as: Float.self) } }
     }
+    /// Reads all 16 kHz mono float32 samples of this track in bounded chunks for diarization
+    /// and batch-equivalence verification.
+    public func allSamples() throws -> [Float] {
+        guard sampleCount > 0 else { return [] }
+        try stream.seek(toOffset: 0)
+        var result: [Float] = []
+        result.reserveCapacity(sampleCount)
+        let chunkSamples = 262_144
+        var remaining = sampleCount
+        while remaining > 0 {
+            let take = min(remaining, chunkSamples)
+            let data = try stream.read(upToCount: take * 4) ?? Data()
+            guard data.count == take * 4 else { throw TranscriptionFailure.audioFormat }
+            data.withUnsafeBytes { bytes in
+                for i in 0..<take {
+                    result.append(bytes.loadUnaligned(fromByteOffset: i * 4, as: Float.self))
+                }
+            }
+            remaining -= take
+        }
+        return result
+    }
     /// D38 reads the raw mono recognizer input, never Silero's HPF samples.
     func rmsDbfs(from startMs: Int64, to endMs: Int64, offsetMs: Int64) throws -> Double? {
         try PCMWindowLevels.measure(stream: stream, sampleCount: sampleCount, from: startMs, to: endMs, offsetMs: offsetMs)
