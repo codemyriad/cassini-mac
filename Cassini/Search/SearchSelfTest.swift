@@ -110,10 +110,13 @@ import Observation
         for (error,key) in [(URLError(.timedOut) as Error,"downloadTimedOut"),
                             (URLError(.notConnectedToInternet),"downloadOffline"),
                             (ModelDownloadError.diskSpace(required:200,available:0),"downloadNoSpace"),
+                            (NSError(domain:NSPOSIXErrorDomain,code:Int(ENOSPC)),"downloadNoSpace"),
+                            (NSError(domain:NSCocoaErrorDomain,code:NSFileWriteOutOfSpaceError),"downloadNoSpace"),
                             (ModelDownloadError.hash,"downloadFailed")] {
-            let failing = SemanticModelController(inspect:{ (false,100,200) },install:{ _ in throw error },remove:{},changed:{ _ in throwaway() })
+            var activated = false
+            let failing = SemanticModelController(inspect:{ (false,100,200) },install:{ _ in throw error },remove:{},changed:{ _ in activated = true })
             await failing.refresh(); failing.download(); await failing.waitForOperation()
-            guard !failing.installed, !failing.busy, failing.messageKey == "models.semanticSearch." + key else { throw POSIXError(.EINVAL) }
+            guard !activated, !failing.installed, !failing.busy, failing.messageKey == "models.semanticSearch." + key else { throw POSIXError(.EINVAL) }
         }
 
         // A live LibrarySearchModel must reopen its index after install AND removal.
@@ -130,7 +133,6 @@ import Observation
         guard activationLog.values == [true,true,false], !live.hits.isEmpty else { throw POSIXError(.EINVAL) }
         live.close()
     }
-    private static func throwaway() { /* No activation is expected on failed download. */ }
     private final class ActivationLog: @unchecked Sendable {
         private let lock = NSLock()
         private var entries: [Bool] = []

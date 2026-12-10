@@ -534,6 +534,7 @@ private struct SettingsTranscriptionView: View {
             }.value
             await models.refresh()
             await SavedVoicesController.shared.refresh()
+            await SemanticModelController.shared.refresh()
             #if DEBUG
             SettingsRenderReadiness.shared.transcription = true
             #endif

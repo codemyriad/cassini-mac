@@ -42,7 +42,7 @@ Architecture, protocol, UI, CI, and release documentation for `codemyriad/cassin
 ## Export & Search
 
 - [`codemyriad-export.md`](codemyriad-export.md) — Exported file namespace and format contract (R65, D55).
-- [`SEARCH.md`](SEARCH.md) — Local Library full-text search index.
+- [`SEARCH.md`](SEARCH.md) — Local Library full-text and optional semantic passage search.
 
 ## CI, Screenshots & Releases
 

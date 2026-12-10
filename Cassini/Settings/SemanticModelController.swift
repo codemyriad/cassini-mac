@@ -118,6 +118,7 @@ import CassiniSearch
         if case ModelDownloadError.diskSpace = error { return "models.semanticSearch.downloadNoSpace" }
         let ns = error as NSError
         if ns.domain == NSPOSIXErrorDomain, ns.code == Int(ENOSPC) { return "models.semanticSearch.downloadNoSpace" }
+        if ns.domain == NSCocoaErrorDomain, ns.code == NSFileWriteOutOfSpaceError { return "models.semanticSearch.downloadNoSpace" }
         if let error = error as? URLError {
             switch error.code {
             case .timedOut: return "models.semanticSearch.downloadTimedOut"

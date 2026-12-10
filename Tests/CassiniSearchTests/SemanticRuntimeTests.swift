@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import Testing
-import XCTest
 @testable import CassiniSearch
 
 @Suite struct SemanticRuntimeTests {
-    private func runtime() throws -> URL {
+    private static var runtimeURL: URL {
         let root = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let assets = ProcessInfo.processInfo.environment["CASSINI_PIPELINE_ASSETS"].map { URL(fileURLWithPath:$0) } ?? root.appendingPathComponent("build/Whistle")
-        let runtime = assets.appendingPathComponent("libonnxruntime.1.23.2.dylib")
-        guard FileManager.default.fileExists(atPath:runtime.path) else { throw XCTSkip("Pinned private ONNX Runtime supplied by build assets") }
-        return runtime
+        return assets.appendingPathComponent("libonnxruntime.1.23.2.dylib")
     }
-    @Test func requiredEmptyFeaturesSentenceOutputAndMRLQuantization() throws {
-        let ort = try runtime()
+    @Test(.enabled(if:ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" || FileManager.default.fileExists(atPath:SemanticRuntimeTests.runtimeURL.path)))
+    func requiredEmptyFeaturesSentenceOutputAndMRLQuantization() throws {
+        let ort = Self.runtimeURL
+        #expect(FileManager.default.fileExists(atPath:ort.path),"CI must provide the pinned private runtime")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("SemanticRuntime-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at:root) }
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
@@ -37,5 +36,30 @@ import XCTest
         let invalid = try #require(Bundle.module.url(forResource:"constant-256",withExtension:"onnx",subdirectory:"RuntimeFixtures"))
         try FileManager.default.copyItem(at:invalid,to:root.appendingPathComponent(EmbeddingGemmaPin.modelFilename))
         #expect(throws:SemanticEmbedderError.self) { try embedder.embedPassage("hi") }
+    }
+
+    /// Opt-in integration check against a pre-downloaded, fully verified desktop bundle.
+    /// The normal test suite remains offline and uses the synthetic graph above.
+    @Test(.enabled(if:ProcessInfo.processInfo.environment["CASSINI_SEMANTIC_MODEL"] != nil))
+    func liveDesktopTokenizerParityAndRetrievalOutput() throws {
+        let path = try #require(ProcessInfo.processInfo.environment["CASSINI_SEMANTIC_MODEL"])
+        let ort = Self.runtimeURL
+        let source = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let manifest = try Data(contentsOf:source.appendingPathComponent("Cassini/Resources/UX/voice-model-manifest.json"))
+        let folder = try #require(EmbeddingGemmaPin.installedDirectory(in:URL(fileURLWithPath:path),manifest:manifest))
+        let tokenizer = try SentencePieceBPE(contentsOf:folder.appendingPathComponent(EmbeddingGemmaPin.tokenizerFilename))
+        // gocassini@6828ceb360603bf4adaa2f21125b06d3c35d5b17 internal/topics/probe_golden.json
+        let text = "The weekly planning meeting reviewed the release schedule and the open support tickets."
+        #expect(tokenizer.encode("task: clustering | query: " + text) ==
+            [2,8071,236787,48527,1109,7609,236787,669,16789,6995,5395,20301,506,5588,10368,532,506,1932,1894,16677,236761,1])
+        let japanese = "週次の計画会議では、リリースの日程と未解決のサポート依頼を確認しました。"
+        #expect(tokenizer.encode("task: clustering | query: " + japanese) ==
+            [2,8071,236787,48527,1109,7609,236787,226759,60070,62404,106265,9450,236951,237207,7688,69235,186988,237032,238195,64740,236945,74752,133532,94902,23080,236924,1])
+        let embedder = try EmbeddingGemmaRuntime(ortLibraryURL:ort,modelDirectory:folder)
+        let passage = try #require(try embedder.embedPassage(text))
+        let query = try #require(try embedder.embedQuery("release schedule"))
+        #expect(passage.count == 768 && query.count == 768)
+        #expect(EmbeddingQuantizer.quantize(passage)?.count == 256)
+        #expect(EmbeddingQuantizer.quantize(query)?.count == 256)
     }
 }
