@@ -92,12 +92,15 @@ public enum TranscriptRendering {
     }
     private struct BlockStarts {
         let values: [Int64]
+        let ends: [Int64]
         let lastPositions: [Int]
         init(_ blocks: [Int], _ spans: [[Span]]) {
-            let entries = blocks.enumerated().compactMap { position,block in
-                spans[block].first.map { (start:$0.start,position:position) }
+            let entries = blocks.enumerated().compactMap { position,block -> (start:Int64,end:Int64,position:Int)? in
+                guard let first = spans[block].first, let last = spans[block].last else { return nil }
+                return (start:first.start,end:last.end,position:position)
             }.sorted { $0.start < $1.start }
             values = entries.map(\.start)
+            ends = entries.map(\.end)
             // Prefix maxima preserve the viewer's last matching block position,
             // even when leading zero-duration words reorder audible starts.
             var last = -1
@@ -115,8 +118,18 @@ public enum TranscriptRendering {
             let end = bound(time,inclusive:false)
             return end == 0 ? nil : lastPositions[end-1]
         }
-        func inside(_ start: Int64, _ end: Int64) -> Int {
-            bound(end,inclusive:true) - bound(start,inclusive:true)
+        /// Allow a brief multi-word acknowledgement to span one enclosed host fragment plus
+        /// one resuming host tail, while rejecting a speaker who weaves through the host across
+        /// multiple restarts or overlaps two resuming host fragments.
+        func fitsHostFragments(_ start: Int64, _ end: Int64) -> Bool {
+            let lo = bound(start,inclusive:true)
+            let hi = bound(end,inclusive:true)
+            let startingInside = hi - lo
+            if startingInside <= 1 { return true }
+            guard startingInside == 2 else { return false }
+            var enclosedInside = 0
+            for i in lo..<hi where ends[i] <= end { enclosedInside += 1 }
+            return enclosedInside == 1
         }
     }
     private static func wordLike(_ text: String) -> Bool {
@@ -284,8 +297,7 @@ public enum TranscriptRendering {
                 let host = runs[h]
                 guard let starts = blockStarts[h], let before = starts.before(runs[r].startMs), before+1 < host.blocks.count,
                       let left = spans[host.blocks[before]].last, let right = spans[host.blocks[before+1]].first else { continue }
-                let inside = starts.inside(runs[r].startMs,runs[r].endMs)
-                guard inside <= 1 && runs[r].startMs-left.end <= 500 && right.start-runs[r].endMs <= 500 else { continue }
+                guard starts.fitsHostFragments(runs[r].startMs,runs[r].endMs) && runs[r].startMs-left.end <= 500 && right.start-runs[r].endMs <= 500 else { continue }
                 let duration = host.endMs-host.startMs
                 if best == nil || left.end > best!.end || (left.end == best!.end && duration > best!.span) {
                     best = (left.end,duration,h,host.blocks[before])

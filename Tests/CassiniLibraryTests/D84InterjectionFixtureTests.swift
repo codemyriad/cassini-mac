@@ -376,4 +376,87 @@ struct D84InterjectionFixtureTests {
         #expect(result.rows.flatMap(\.members).flatMap(\.wordIndices).sorted() == Array(input.indices))
     }
 
+    @Test func briefTwoWordAcknowledgementSpanningTwoHostFragmentsFoldsInline() throws {
+        let input = [
+            w("A", 287, 367, "it"),
+            w("A", 617, 927, "and,"),
+            w("B", 1019, 1289, "Ja,"),
+            w("A", 1087, 1337, "uh,"),
+            w("A", 1417, 1637, "because"),
+            w("B", 1519, 1979, "oké."),
+            w("A", 1637, 1747, "of"),
+            w("A", 1997, 2457, "conflicts."),
+        ]
+        let result = TranscriptRendering.render(input)
+        #expect(result.rows.count == 1)
+        let row = try #require(result.rows.first)
+        #expect(row.speaker == "A")
+        #expect(row.startMs == 287)
+        #expect(row.endMs == 2457)
+        #expect(row.over.isEmpty)
+        #expect(!row.continuation)
+        #expect(!row.crosstalk)
+        let actualMembers = row.members.map {
+            Expected.Member(kind: $0.kind, speaker: $0.speaker, crosstalk: $0.crosstalk, wordIndices: $0.wordIndices, text: $0.text)
+        }
+        #expect(actualMembers == [
+            .init(kind: "words", speaker: nil, crosstalk: nil, wordIndices: [0, 1], text: "it and,"),
+            .init(kind: "interjection", speaker: "B", crosstalk: false, wordIndices: [2, 5], text: "Ja, oké."),
+            .init(kind: "words", speaker: nil, crosstalk: nil, wordIndices: [3, 4], text: "uh, because"),
+            .init(kind: "words", speaker: nil, crosstalk: nil, wordIndices: [6, 7], text: "of conflicts."),
+        ])
+        #expect(row.members.flatMap(\.wordIndices).sorted() == Array(input.indices))
+        #expect(row.members[1].wordIndices.map { input[$0].startMs } == [1019, 1519])
+
+        let items = input.map { LibraryTranscriptItem(speaker: $0.speaker, startMs: $0.startMs, endMs: $0.endMs, text: $0.text) }
+        let all = MeetingPresentation.turns(items)
+        let visible = MeetingPresentation.visibleTurns(all)
+        #expect(visible.count == 1)
+        let turn = try #require(visible.first)
+        #expect(turn.speaker == "A" && turn.over.isEmpty && turn.asides.count == 1)
+        let names = ["A": "Ada", "B": "Ben"]
+        let prose = MeetingPresentation.prose(turn, in: all, names: names, locale: Locale(identifier: "en_GB"), language: .en)
+        #expect(prose.text == "it and, (Ben: Ja, oké.) uh, because of conflicts.")
+        for seek in prose.seeks {
+            #expect((prose.text as NSString).substring(with: NSRange(location: seek.range.lowerBound, length: seek.range.count)) == seek.item.text)
+        }
+        let chipSeeks = prose.seeks.filter { $0.item.speaker == "B" }
+        #expect(chipSeeks.map(\.item.text) == ["Ja,", "oké."])
+        #expect(chipSeeks.map(\.item.startMs) == [1019, 1519])
+        #expect(MeetingPresentation.readingTurn(at: 1100, in: all) == turn.id)
+        #expect(MeetingPresentation.readingTurn(at: 1600, in: all) == turn.id)
+
+        let legacy = Timeline(input.map { Word(speaker: $0.speaker, startMs: Int($0.startMs), endMs: Int($0.endMs), text: $0.text) })
+        #expect(legacy.turns.count == 1)
+        let legacyTurn = try #require(legacy.turns.first)
+        #expect(legacy.text(legacyTurn, names: names) == prose.text)
+        #expect(legacyTurn.interjections.count == 1)
+        #expect(legacyTurn.interjections[0].words == [2, 5])
+        #expect(legacyTurn.interjections[0].anchor == 1)
+        #expect(legacyTurn.interjections[0].startMs == 1019 && legacyTurn.interjections[0].endMs == 1979)
+        var hint: [String: Int] = [:]
+        #expect(legacy.currentWords(at: 1050, hint: &hint)["B"] == 2)
+        #expect(legacy.currentWords(at: 1550, hint: &hint)["B"] == 5)
+
+        let markdown = MeetingMarkdown.render(title: "Test", start: nil, durationMs: nil, timeZone: TimeZone(secondsFromGMT: 0)!, names: names, items: items, notes: [], locale: Locale(identifier: "en_GB"), language: .en)
+        #expect(markdown.contains(MeetingMarkdown.escape(prose.text)))
+        #expect(markdown.components(separatedBy: "** · ").count - 1 == 1)
+    }
+
+    @Test(arguments: [Int64(2500), Int64(2510)])
+    func weavingTurnThroughHostSpeechStaysSeparate(_ resumeStartMs: Int64) {
+        let input = [
+            w("a", 0, 1000, "a1"),
+            w("b", 1000, 1300, "b1"),
+            w("a", 1300, 1600, "a2"),
+            w("b", 1600, 1900, "b2"),
+            w("a", 1900, 2200, "a3"),
+            w("b", 2200, 2500, "b3"),
+            w("a", resumeStartMs, 4000, "a4"),
+        ]
+        let result = TranscriptRendering.render(input, endsBoundedByAudio: true)
+        #expect(result.rows.map(\.speaker) == ["a", "b"])
+        #expect(result.rows.allSatisfy { row in row.members.allSatisfy { $0.kind == "words" } })
+    }
+
 }
