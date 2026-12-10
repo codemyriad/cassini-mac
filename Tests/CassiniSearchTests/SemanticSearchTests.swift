@@ -291,7 +291,7 @@ private func makeBasisVector(index: Int, value: Float = 1.0) -> [Float] {
         return out
     }
 
-    private static func syntheticModelData() -> Data {
+    static func syntheticModelData() -> Data {
         var bytes: [UInt8] = []
         // Pieces: 0=<pad>, 1=<eos>, 2=<bos>, 3=<unk>, 4=▁, 5=h, 6=i, 7=▁h, 8=▁hi, 9=<0xF0>, 10=<0x9F>, 11=<0x98>, 12=<0x80>
         let vocab: [(String, Float, Int)] = [

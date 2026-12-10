@@ -19,12 +19,13 @@ final class ModelDownloadClient: NSObject, CassiniModelDownloadProgress, @unchec
         connection.invalidationHandler = { [weak self] in self?.finish(.failure(ModelDownloadError.response)) }
         connection.interruptionHandler = { [weak self] in self?.finish(.failure(ModelDownloadError.response)) }
     }
-    enum Target: Sendable { case parakeetUltra, savedVoices, cohereNano
+    enum Target: Sendable { case parakeetUltra, savedVoices, cohereNano, semanticSearch
         var pin: ModelPin {
             switch self {
             case .parakeetUltra: return .parakeetUltra
             case .savedVoices: return .savedVoices
             case .cohereNano: return .cohereNano
+            case .semanticSearch: return .semanticSearch
             }
         }
     }
@@ -63,6 +64,7 @@ final class ModelDownloadClient: NSObject, CassiniModelDownloadProgress, @unchec
                     switch target {
                     case .savedVoices: proxy.installVoices(destinationBookmark:scope.1,expectedDirectory:scope.0.path,reply:reply)
                     case .cohereNano: proxy.installCohereNano(destinationBookmark:scope.1,expectedDirectory:scope.0.path,reply:reply)
+                    case .semanticSearch: proxy.installSemanticSearch(destinationBookmark:scope.1,expectedDirectory:scope.0.path,reply:reply)
                     case .parakeetUltra: proxy.install(destinationBookmark:scope.1,expectedDirectory:scope.0.path,reply:reply)
                     }
                 }

@@ -503,6 +503,9 @@ private struct SettingsTranscriptionView: View {
                 }
             }.accessibilityElement(children:.contain).accessibilityLabel(UXText.text("settings.transcription.speech.a11y"))
                 .accessibilityIdentifier(models.recommendationReady ? "settings-speech-models-ready" : "settings-speech-models-loading")
+            SettingsGroup("common.search") {
+                SemanticModelRow().padding(10).frame(minHeight:40)
+            }
             SettingsGroup("common.speakers", subtitle:"settings.transcription.speakers.description") {
                 SavedVoiceModelRow().padding(10).frame(minHeight:40)
                 Divider().padding(.horizontal,10)

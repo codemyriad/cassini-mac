@@ -320,6 +320,7 @@ public actor SemanticPassageIndex {
     private var passagesByRecording: [String: [StoredPassage]] = [:]
     private var pendingDenseRecordings: Set<String> = []
     private var denseTask: Task<Void, Never>?
+    private var stopped = false
 
     public init(
         cache: URL,
@@ -343,7 +344,7 @@ public actor SemanticPassageIndex {
     /// Registers release/resume hooks with the coordinator so ASR/diarization and pressure
     /// events immediately release the ORT session and resume queued indexing when clear.
     public func attachCoordinator() async {
-        guard coordinatorToken == nil else { return }
+        guard !stopped, coordinatorToken == nil else { return }
         let embedderRef = embedder
         coordinatorToken = await coordinator.register(
             onRelease: {
@@ -360,6 +361,20 @@ public actor SemanticPassageIndex {
             await coordinator.unregister(token)
             coordinatorToken = nil
         }
+    }
+
+    /// Drain admitted work before removing model files or opening a new index on this cache.
+    public func shutdown() async {
+        await stopDenseIndexing()
+        embedder?.releaseSession()
+    }
+
+    public func stopDenseIndexing() async {
+        stopped = true
+        await detachCoordinator()
+        denseTask?.cancel()
+        await denseTask?.value
+        denseTask = nil
     }
 
     /// Updates the index from a read-only Library snapshot.
@@ -609,6 +624,7 @@ public actor SemanticPassageIndex {
     // MARK: - Background dense indexing
 
     private func schedulePendingDenseIndexing() {
+        guard !stopped else { return }
         denseTask?.cancel()
         denseTask = Task(priority: .utility) { [weak self] in
             await self?.embedPendingRecordings()
@@ -616,7 +632,7 @@ public actor SemanticPassageIndex {
     }
 
     private func embedPendingRecordings() async {
-        guard let embedder else { return }
+        guard !stopped, let embedder else { return }
         let targets = pendingDenseRecordings.sorted(by: SemanticFusion.recordingIDPrecedes)
 
         for rid in targets {

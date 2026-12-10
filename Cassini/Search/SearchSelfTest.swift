@@ -3,6 +3,7 @@
 import AppKit
 import CassiniLibrary
 import CassiniSearch
+import CassiniModels
 import Darwin
 import Observation
 
@@ -49,7 +50,7 @@ import Observation
             MeetingNavigation.shared.back()
             guard hasSelectAll(NSApp.mainMenu) else { throw POSIXError(.ENOTSUP) }
             let startup = FailFirstIndex(), failures = FailureCount()
-            let recovering = LibrarySearchModel(makeIndex:{ try startup.create($0) },reportFailure:{ _ in failures.value += 1 })
+            let recovering = LibrarySearchModel(makeIndex:{ cache, _ in try startup.create(cache) },reportFailure:{ _ in failures.value += 1 })
             recovering.visible = true; recovering.query = "budget"; recovering.speaker = "Marta"
             recovering.update(LibraryStore.shared.meetings)
             await recovering.waitForFixtureSearch()
@@ -58,14 +59,83 @@ import Observation
             await recovering.waitForFixtureSearch()
             guard !recovering.searching, recovering.hits.count == 4, failures.value == 1 else { throw POSIXError(.EINVAL) }
             recovering.close()
+            try await checkSemanticModelLifecycle()
             try await checkSearchPreviewToolbarAndRefocus(store, model: model)
             try checkStarredRemoval(store)
             let report: [String:Any] = ["realAppFTS5":true,"places":4,"meetings":3,"d14Order":[4000,872000,1870000,527000],
-                                      "andFilters":true,"selectAllPreserved":true,"navigationClosesSearch":true,"hitSeekMs":872000,"filtersResetOnClose":true,"indexFailureRecovers":true,"starredRemovalSelection":true,"searchPreviewTargetsB":true,"searchRefocusAfterSelectAndDismiss":true,"audioDevicesOpened":false]
+                                      "andFilters":true,"selectAllPreserved":true,"navigationClosesSearch":true,"hitSeekMs":872000,"filtersResetOnClose":true,"indexFailureRecovers":true,"starredRemovalSelection":true,"searchPreviewTargetsB":true,"searchRefocusAfterSelectAndDismiss":true,"semanticModelLifecycle":true,"audioDevicesOpened":false]
             FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:report,options:[.sortedKeys]) + Data([10])); exit(0)
         } catch {
             FileHandle.standardError.write(Data("Search app self-test failed: \(error)\n".utf8)); exit(1)
         }
+    }
+    /// Deterministic production-controller checks with event-gated downloads and no network.
+    private static func checkSemanticModelLifecycle() async throws {
+        final class Inventory: @unchecked Sendable {
+            private let lock = NSLock()
+            private var present = false
+            func set(_ value: Bool) { lock.withLock { present = value } }
+            func inspect() -> (Bool, Int64, Int64) { lock.withLock { (present,100,200) } }
+        }
+        let files = Inventory()
+        let (entered, signalEntered) = AsyncStream<Void>.makeStream()
+        let (release, signalRelease) = AsyncStream<Void>.makeStream()
+        var changes: [Bool] = []
+        let model = SemanticModelController(inspect:{ files.inspect() },install:{ progress in
+            progress(0.5); signalEntered.yield()
+            for await _ in release { break }
+            try Task.checkCancellation()
+            files.set(true)
+        },remove:{ files.set(false) },changed:{ changes.append($0) })
+        await model.refresh()
+        guard model.ready, !model.installed, model.downloadBytes == 100 else { throw POSIXError(.EINVAL) }
+        model.download()
+        var started = entered.makeAsyncIterator(); _ = await started.next()
+        guard model.busy, model.progress != nil else { throw POSIXError(.EINVAL) }
+        model.cancelDownload(); signalRelease.yield()
+        await model.waitForOperation()
+        guard !model.busy, !model.installed, model.messageKey == nil, changes.isEmpty else { throw POSIXError(.EINVAL) }
+        model.download(); _ = await started.next(); signalRelease.yield()
+        await model.waitForOperation()
+        guard model.installed, changes == [true] else { throw POSIXError(.EINVAL) }
+        model.requestRemoval()
+        guard model.confirmingRemoval, !model.busy, files.inspect().0 else { throw POSIXError(.EINVAL) }
+        model.cancelRemoval(); model.confirmRemoval()
+        guard model.installed, !model.busy, files.inspect().0 else { throw POSIXError(.EINVAL) }
+        model.requestRemoval(); model.confirmRemoval()
+        await model.waitForOperation()
+        guard !model.installed, !model.busy, !files.inspect().0, changes == [true,false] else { throw POSIXError(.EINVAL) }
+        signalEntered.finish(); signalRelease.finish()
+
+        for (error,key) in [(URLError(.timedOut) as Error,"downloadTimedOut"),
+                            (URLError(.notConnectedToInternet),"downloadOffline"),
+                            (ModelDownloadError.diskSpace(required:200,available:0),"downloadNoSpace"),
+                            (ModelDownloadError.hash,"downloadFailed")] {
+            let failing = SemanticModelController(inspect:{ (false,100,200) },install:{ _ in throw error },remove:{},changed:{ _ in throwaway() })
+            await failing.refresh(); failing.download(); await failing.waitForOperation()
+            guard !failing.installed, !failing.busy, failing.messageKey == "models.semanticSearch." + key else { throw POSIXError(.EINVAL) }
+        }
+
+        // A live LibrarySearchModel must reopen its index after install AND removal.
+        let activationLog = ActivationLog()
+        let live = LibrarySearchModel(makeIndex:{ cache, enabled in
+            activationLog.append(enabled)
+            return try SearchIndex(cache:cache)
+        },reportFailure:{ _ in })
+        live.visible = true; live.query = "budget"; live.update(LibraryStore.shared.meetings)
+        await live.waitForFixtureSearch()
+        await live.modelAvailabilityChanged(installed:true); await live.waitForFixtureSearch()
+        guard !live.hits.isEmpty else { throw POSIXError(.EINVAL) }
+        await live.modelAvailabilityChanged(installed:false); await live.waitForFixtureSearch()
+        guard activationLog.values == [true,true,false], !live.hits.isEmpty else { throw POSIXError(.EINVAL) }
+        live.close()
+    }
+    private static func throwaway() { /* No activation is expected on failed download. */ }
+    private final class ActivationLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [Bool] = []
+        func append(_ value: Bool) { lock.withLock { entries.append(value) } }
+        var values: [Bool] { lock.withLock { entries } }
     }
     /// Exercise Trash's actual selection update without deleting bundled fixtures.
     private static func checkStarredRemoval(_ store: LibraryStore) throws {

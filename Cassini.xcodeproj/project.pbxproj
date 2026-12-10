@@ -93,6 +93,7 @@
 		66D88998A0953337261A8C61 /* UX in Resources */ = {isa = PBXBuildFile; fileRef = FFDAA113CF52CBA710233AC3 /* UX */; };
 		6783F576899FEBDAFA27D7EC /* MeetingCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14D797660C8DCEB7D4A23580 /* MeetingCard.swift */; };
 		68278762F3B55EA7F2FB4B42 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC01E1B7B594D265434100B /* SidebarView.swift */; };
+		69A66149FC3CFB5582EE4781 /* SemanticModelRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C41F714214F00C5FD99C342 /* SemanticModelRow.swift */; };
 		6B9B7E092AFFFFEB1C3869BA /* WindowScreenshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6E46C3F38B578B6D1B0DADA /* WindowScreenshots.swift */; };
 		6C77F53004DE2C3A6595832F /* SavedVoicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D7D17B00184F229FCCC30B /* SavedVoicesView.swift */; };
 		6D2A5DC34D78E97BC4DC039C /* CaptureActivityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CD8CFA53B579FA8BAEF8DC9 /* CaptureActivityStore.swift */; };
@@ -151,6 +152,7 @@
 		B600CAE3C546AA4815EA7F2D /* CaptureCollection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56BFD91EE1AA0C18EDF77D85 /* CaptureCollection.swift */; };
 		B6C47B7A570CE6F8A61B56DD /* ModelNetworkSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7C126544A829D6E9C14235B /* ModelNetworkSelfTest.swift */; };
 		B8E9025E2FBCA691CBF6DA86 /* LibraryBadgeCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89B82369054823AC34F0C526 /* LibraryBadgeCatalog.swift */; };
+		BA598A5ED4B02C5782263AD0 /* SemanticModelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAD36A6958C27DEAE8B5D652 /* SemanticModelController.swift */; };
 		BB752AE2AD9A7A34BD98A1B0 /* VoicePreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BF0CD5C5A22C560720F0995 /* VoicePreferences.swift */; };
 		BBA405927990B28446051D29 /* RecordingInputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63E9253548AF3DCF4EB9FCF2 /* RecordingInputs.swift */; };
 		BCDAA96FFAC6FE4344426B37 /* CassiniBrandMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96535153135210D2F5E1E324 /* CassiniBrandMark.swift */; };
@@ -301,10 +303,12 @@
 		0885E2CAB1DA1A45AD4C3EAD /* PlayerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerBar.swift; sourceTree = "<group>"; };
 		09080E2F396E98099308B88B /* InspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorView.swift; sourceTree = "<group>"; };
 		0A2CF8935408378DD526CC43 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		0C41F714214F00C5FD99C342 /* SemanticModelRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SemanticModelRow.swift; sourceTree = "<group>"; };
 		0CFDFBED5CFF6924BDF895A8 /* ExportSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportSelfTest.swift; sourceTree = "<group>"; };
 		0D7A75EA903A55281DA87E2F /* LibraryKeyboardMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryKeyboardMenu.swift; sourceTree = "<group>"; };
 		0E31D8C73A37ABF71375ADEB /* SettingsSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSelfTest.swift; sourceTree = "<group>"; };
 		0F013FF486F3F95A96DC36CC /* ScrollEdgeChromeSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollEdgeChromeSelfTest.swift; sourceTree = "<group>"; };
+		1CFFB311E2FEF185C8FAD703 /* cassini-mac-d-1335 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "cassini-mac-d-1335"; path = .; sourceTree = SOURCE_ROOT; };
 		11AB76C2E01F49B09A3D57AA /* MeetingDateTimeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingDateTimeCoordinator.swift; sourceTree = "<group>"; };
 		127092BBB0CAF57C83F84D65 /* CaptureDiskWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureDiskWatch.swift; sourceTree = "<group>"; };
 		12F78C037DFC84998CC4C0EA /* CassiniWindowScreenshots.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CassiniWindowScreenshots.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -315,7 +319,6 @@
 		19C4A85BA1F7C8A0364F585D /* RecordingPageModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingPageModel.swift; sourceTree = "<group>"; };
 		1A56C457ACB5BB4D26B04B4B /* LibraryRowViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryRowViews.swift; sourceTree = "<group>"; };
 		1A85AD4C9B8EEFC8765DCF5B /* MeetingRenameCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingRenameCoordinator.swift; sourceTree = "<group>"; };
-		1CFFB311E2FEF185C8FAD703 /* cassini-mac-d-1335 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "cassini-mac-d-1335"; path = .; sourceTree = SOURCE_ROOT; };
 		1D368DF652664BF931A5F050 /* SettingsFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsFixture.swift; sourceTree = "<group>"; };
 		1EE4F0FC3ED652A457981BA2 /* SessionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionModel.swift; sourceTree = "<group>"; };
 		202F303D76A9CA142F725248 /* PreviewViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewViewController.swift; sourceTree = "<group>"; };
@@ -454,6 +457,7 @@
 		E284419A62A77AD5FD73134E /* Cassini.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Cassini.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E3642D8E0899EF402629B208 /* ParakeetSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParakeetSelfTest.swift; sourceTree = "<group>"; };
 		E73F80C83974956E45C29A80 /* BulkZipExportCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BulkZipExportCoordinator.swift; sourceTree = "<group>"; };
+		EAD36A6958C27DEAE8B5D652 /* SemanticModelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SemanticModelController.swift; sourceTree = "<group>"; };
 		F05CA18A9C54423B3F06E110 /* MeetingStatusBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingStatusBadge.swift; sourceTree = "<group>"; };
 		F1EC26D268607793ED6FB7DD /* LibraryMoveCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryMoveCoordinator.swift; sourceTree = "<group>"; };
 		F3149977C4C1C582F5CEF23B /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
@@ -857,6 +861,8 @@
 				C4888227EC3BD2F85C8FFEBD /* SavedVoicesController.swift */,
 				CDD767A4EE78D305D477D1A1 /* SavedVoicesFixture.swift */,
 				A8D7D17B00184F229FCCC30B /* SavedVoicesView.swift */,
+				EAD36A6958C27DEAE8B5D652 /* SemanticModelController.swift */,
+				0C41F714214F00C5FD99C342 /* SemanticModelRow.swift */,
 				1D368DF652664BF931A5F050 /* SettingsFixture.swift */,
 				0E31D8C73A37ABF71375ADEB /* SettingsSelfTest.swift */,
 				642BF5E60FF9A1A28395F1C6 /* SettingsView.swift */,
@@ -1667,6 +1673,8 @@
 				3875C6AE4043440976D7EB41 /* ScrollEdgeChrome.swift in Sources */,
 				83C90549C9660900C7A3C922 /* ScrollEdgeChromeSelfTest.swift in Sources */,
 				AAF4AC43DEC388D60EF5F6FF /* SearchSelfTest.swift in Sources */,
+				BA598A5ED4B02C5782263AD0 /* SemanticModelController.swift in Sources */,
+				69A66149FC3CFB5582EE4781 /* SemanticModelRow.swift in Sources */,
 				44CFFFC71378B43F6E26F87D /* SessionModel.swift in Sources */,
 				8180537AAB57C31634363BE9 /* SessionPlaybackController.swift in Sources */,
 				C716177C37D0DAD16234555A /* SettingsFixture.swift in Sources */,

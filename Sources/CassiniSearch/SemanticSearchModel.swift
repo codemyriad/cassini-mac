@@ -5,9 +5,9 @@ import CassiniVAD
 
 /// Pinned desktop EmbeddingGemma 2 catalog identity (`contract/MODELS.md` / D119).
 public enum EmbeddingGemmaPin {
-    public static let id = "embeddinggemma-2-text-int8"
-    public static let sourceSHA256 = "89cef0454bc6e723f9f7fc53df0e2c881ba672fd00d8678c02d677f0b1ebee2c"
-    public static let modelPin = ModelPin(id: id, sourceSHA256: sourceSHA256)
+    public static let modelPin = ModelPin.semanticSearch
+    public static let id = modelPin.id
+    public static let sourceSHA256 = modelPin.sourceSHA256
 
     public static let passagePrefix = "title: none | text: "
     public static let queryPrefix = "task: search result | query: "
@@ -20,21 +20,16 @@ public enum EmbeddingGemmaPin {
     public static let weightsFilename = "model_quantized.onnx_data"
     public static let tokenizerFilename = "tokenizer.model"
 
-    /// Returns the verified installation directory under `appData` if all three required files exist.
-    public static func installedDirectory(in appData: URL = ModelStorage.appData) -> URL? {
+    /// Validates the pinned receipt, lengths and both model/tokenizer hashes before inference.
+    /// Call off the UI thread; a directory containing arbitrary files is not an installation.
+    public static func installedDirectory(in appData: URL = ModelStorage.appData, manifest: Data) -> URL? {
+        guard let plan = try? ModelManifest.plan(manifest, pin: modelPin),
+              Set(plan.files.map(\.path)) == Set([modelFilename, weightsFilename, tokenizerFilename]),
+              ModelStorage.isInstalled(plan, in: appData) else { return nil }
         let dir = appData
             .appendingPathComponent("models", isDirectory: true)
             .appendingPathComponent(id, isDirectory: true)
             .appendingPathComponent(sourceSHA256, isDirectory: true)
-        let fm = FileManager.default
-        let required = [modelFilename, weightsFilename, tokenizerFilename]
-        for name in required {
-            let path = dir.appendingPathComponent(name).path
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue else {
-                return nil
-            }
-        }
         return dir
     }
 }
