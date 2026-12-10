@@ -34,6 +34,8 @@ public enum MeetingPresentation {
         public internal(set) var fragments: [Range<Int>]
         /// Audible spans of each fragment's words (zero-length words excluded).
         var pools: [[Span]]
+        /// Original zero-based indices in the input transcript items array, parallel to `items`.
+        public internal(set) var wordIndices: [Int] = []
         /// D84: short turns of other speakers shown inline, each after
         /// the displayed item `after`; `host` is set on a turn shown inside another one.
         public internal(set) var asides: [(after: Int, turn: Int)] = []
@@ -108,13 +110,14 @@ public enum MeetingPresentation {
                 let indices = blocks.flatMap(\.wordIndices)
                 var at = 0
                 let ranges = blocks.map { b -> Range<Int> in defer { at += b.wordIndices.count }; return at..<(at+b.wordIndices.count) }
-                result.append(.init(id:result.count,speaker:run.speaker,items:indices.map(item),startMs:run.startMs,endMs:run.endMs,fragments:ranges,pools:blocks.map { spans($0.wordIndices.map(item)) },over:run.over))
+                result.append(.init(id:result.count,speaker:run.speaker,items:indices.map(item),startMs:run.startMs,endMs:run.endMs,fragments:ranges,pools:blocks.map { spans($0.wordIndices.map(item)) },wordIndices:indices,over:run.over))
             } else {
                 for row in rows {
                     let own = row.members.filter { $0.kind == "words" }
+                    let indices = own.flatMap(\.wordIndices)
                     var at = 0
                     let ranges = own.map { m -> Range<Int> in defer { at += m.wordIndices.count }; return at..<(at+m.wordIndices.count) }
-                    let turn = Turn(id:result.count,speaker:row.speaker,items:own.flatMap(\.wordIndices).map(item),startMs:row.startMs,endMs:row.endMs,fragments:ranges,pools:own.map { spans($0.wordIndices.map(item)) },over:row.over,continuation:row.continuation,crosstalk:row.crosstalk)
+                    let turn = Turn(id:result.count,speaker:row.speaker,items:indices.map(item),startMs:row.startMs,endMs:row.endMs,fragments:ranges,pools:own.map { spans($0.wordIndices.map(item)) },wordIndices:indices,over:row.over,continuation:row.continuation,crosstalk:row.crosstalk)
                     rowByID[turn.id] = row; result.append(turn)
                 }
             }

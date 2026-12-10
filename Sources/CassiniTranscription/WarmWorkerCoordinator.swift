@@ -67,12 +67,20 @@ public final class WarmWorkerCoordinator<Worker: WarmWorkerManaging, Token: Send
         public let engine: String
         public let token: Token
         public let followingFolder: URL
+        fileprivate var exclusionRelease: (@Sendable () async -> Void)?
 
         public init(worker: Worker, engine: String, token: Token, followingFolder: URL) {
             self.worker = worker
             self.engine = engine
             self.token = token
             self.followingFolder = followingFolder
+            self.exclusionRelease = nil
+        }
+
+        fileprivate func withExclusionRelease(_ release: (@Sendable () async -> Void)?) -> Lease {
+            var copy = self
+            copy.exclusionRelease = release
+            return copy
         }
     }
 
@@ -80,6 +88,10 @@ public final class WarmWorkerCoordinator<Worker: WarmWorkerManaging, Token: Send
         didSet { onFollowingChanged?(following) }
     }
     public var onFollowingChanged: ((URL?) -> Void)?
+    /// Optional async exclusion hook (e.g. `SemanticIndexCoordinator.acquireASRExclusion`)
+    /// acquired before spawning a live worker and released only after the worker has
+    /// fully terminated or failed to start.
+    public var onAcquireExclusion: (@Sendable () async -> (@Sendable () async -> Void))?
 
     public private(set) var activeLease: Lease?
     private var followStartTask: Task<Void, Never>?
@@ -155,7 +167,17 @@ public final class WarmWorkerCoordinator<Worker: WarmWorkerManaging, Token: Send
                 }
                 return
             }
+            let releaseExclusion = await self.onAcquireExclusion?()
+            guard !Task.isCancelled, self.followGeneration == generation, canContinue() else {
+                await releaseExclusion?()
+                if self.followGeneration == generation {
+                    self.following = nil
+                    self.followStartTask = nil
+                }
+                return
+            }
             guard let lease = await start(generation) else {
+                await releaseExclusion?()
                 if self.followGeneration == generation {
                     self.following = nil
                     self.followStartTask = nil
@@ -164,13 +186,14 @@ public final class WarmWorkerCoordinator<Worker: WarmWorkerManaging, Token: Send
             }
             guard !Task.isCancelled, self.followGeneration == generation, canContinue() else {
                 await Self.tearDownOffMain(OffMainBox(consume lease), graceful: false)
+                await releaseExclusion?()
                 if self.followGeneration == generation {
                     self.following = nil
                     self.followStartTask = nil
                 }
                 return
             }
-            self.activeLease = consume lease
+            self.activeLease = lease.withExclusionRelease(releaseExclusion)
             self.followStartTask = nil
         }
     }
@@ -211,7 +234,9 @@ public final class WarmWorkerCoordinator<Worker: WarmWorkerManaging, Token: Send
             await previous?.value
             await startTask?.value
             if let leaseBox {
+                let releaseExclusion = leaseBox.value?.exclusionRelease
                 await Self.tearDownOffMain(leaseBox, graceful: graceful)
+                await releaseExclusion?()
             }
             if let self, self.teardownGeneration == generation {
                 self.teardownTask = nil

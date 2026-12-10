@@ -80,6 +80,8 @@ public struct SearchHit: Sendable, Identifiable {
 /// snapshots; no session file is ever opened for writing by Search.
 public actor SearchIndex {
     private let database: SearchDatabase
+    private let semantic: SemanticPassageIndex
+    private let hasDenseEmbedder: Bool
     private var meetings: [String:LibraryMeeting] = [:]
     private var fingerprints: [String:Data] = [:]
     private var turns: [String:[MeetingPresentation.Turn]] = [:]
@@ -91,7 +93,12 @@ public actor SearchIndex {
         let ranges: [Range<Int>]
     }
     private var spoken: [String:[SpokenRow]] = [:]
-    public init(cache: URL) throws { database = try SearchDatabase(cache:cache) }
+    private var wordToVisibleTurn: [String:[Int:Int]] = [:]
+    public init(cache: URL, embedder: (any TextEmbedder)? = nil, coordinator: SemanticIndexCoordinator = .shared) throws {
+        database = try SearchDatabase(cache:cache)
+        semantic = try SemanticPassageIndex(cache:cache, embedder:embedder, coordinator:coordinator)
+        hasDenseEmbedder = embedder != nil
+    }
     public static func names(_ meetings: [LibraryMeeting]) -> [String] {
         var names: [String:String] = [:]
         for speaker in meetings.flatMap(\.speakers) where speaker.provenance != .unnamed && !speaker.background {
@@ -101,13 +108,14 @@ public actor SearchIndex {
         }
         return names.values.sorted { $0.compare($1,options:[.caseInsensitive,.numeric],locale:Locale(identifier:"en_GB")) == .orderedAscending }
     }
-    public func replace(_ snapshot: [LibraryMeeting]) throws {
+    public func replace(_ snapshot: [LibraryMeeting], visibleKeys: Set<String>? = nil, embedSynchronously: Bool = false) async throws {
+        await semantic.attachCoordinator()
         let incoming = Dictionary(uniqueKeysWithValues:snapshot.map { ($0.libraryKey,$0) })
         try database.execute("BEGIN IMMEDIATE")
         do {
             for removed in Set(meetings.keys).subtracting(incoming.keys) { try database.remove(removed) }
             var nextFingerprints: [String:Data] = [:], nextTurns: [String:[MeetingPresentation.Turn]] = [:], nextProse: [String:[MeetingPresentation.Prose]] = [:]
-            var nextSpoken: [String:[SpokenRow]] = [:]
+            var nextSpoken: [String:[SpokenRow]] = [:], nextWordToVisibleTurn: [String:[Int:Int]] = [:]
             for meeting in snapshot {
                 // D63 #2: the turns also follow the speakers' gap ranges, so they are in the fingerprint.
                 // D112 (L-86): background speaker flags also affect what is indexed, so include them.
@@ -116,15 +124,20 @@ public actor SearchIndex {
                 let backgroundIDs = meeting.backgroundSpeakerIDs
                 let hash = Data(SHA256.hash(data:try JSONEncoder().encode(meeting.transcriptItems) + JSONEncoder().encode(ranges) + JSONEncoder().encode(meeting.speakers.map(\.displayName)) + JSONEncoder().encode(meeting.speakers.map(\.background)) + JSONEncoder().encode(meeting.wordEndsBoundedByAudio)))
                 nextFingerprints[meeting.libraryKey] = hash
-                if fingerprints[meeting.libraryKey] == hash { nextTurns[meeting.libraryKey] = turns[meeting.libraryKey]; nextProse[meeting.libraryKey] = prose[meeting.libraryKey]; nextSpoken[meeting.libraryKey] = spoken[meeting.libraryKey]; continue }
+                if fingerprints[meeting.libraryKey] == hash { nextTurns[meeting.libraryKey] = turns[meeting.libraryKey]; nextProse[meeting.libraryKey] = prose[meeting.libraryKey]; nextSpoken[meeting.libraryKey] = spoken[meeting.libraryKey]; nextWordToVisibleTurn[meeting.libraryKey] = wordToVisibleTurn[meeting.libraryKey]; continue }
                 let all = MeetingPresentation.turns(meeting.transcriptItems,gaps:gaps,endsBoundedByAudio:meeting.wordEndsBoundedByAudio)
                 let grouped = MeetingPresentation.foregroundTurns(in:all,background:backgroundIDs)
                 let names = Dictionary(uniqueKeysWithValues:meeting.speakers.map { ($0.id,$0.displayName) })
                 let text = grouped.map { MeetingPresentation.prose($0,in:all,names:names,excluding:backgroundIDs) }
                 try database.remove(meeting.libraryKey)
                 var rows: [SpokenRow] = []
+                var wordMap: [Int:Int] = [:]
+                wordMap.reserveCapacity(meeting.transcriptItems.count)
                 for (index,turn) in grouped.enumerated() {
                     for source in [turn] + turn.asides.map({ all[$0.turn] }) where !backgroundIDs.contains(source.speaker) {
+                        for wordIndex in source.wordIndices {
+                            wordMap[wordIndex] = index
+                        }
                         // Labels and other speakers never interrupt a speaker's spoken phrase.
                         let seeks = text[index].seeks.filter { $0.turnID == source.id }
                         var offset = 0
@@ -139,12 +152,105 @@ public actor SearchIndex {
                 nextSpoken[meeting.libraryKey] = rows
                 nextTurns[meeting.libraryKey] = grouped
                 nextProse[meeting.libraryKey] = text
+                nextWordToVisibleTurn[meeting.libraryKey] = wordMap
             }
             try database.execute("COMMIT")
-            fingerprints = nextFingerprints; turns = nextTurns; prose = nextProse; spoken = nextSpoken; meetings = incoming
+            fingerprints = nextFingerprints; turns = nextTurns; prose = nextProse; spoken = nextSpoken; wordToVisibleTurn = nextWordToVisibleTurn; meetings = incoming
         } catch { try? database.execute("ROLLBACK"); throw error }
+        try await semantic.replace(snapshot, visibleKeys: visibleKeys, embedSynchronously: embedSynchronously)
     }
-    public func search(_ query: String, filter: SearchFilter = .init(), now: Date = Date(), timeZone: TimeZone = .current) throws -> [SearchHit] {
+    /// D119 `search_passages(query, speaker?, date_from?, date_to?, recording_id?)` query API
+    /// backing the Search UI and future edge LLM semantic-search tool.
+    public func searchPassages(
+        query: String,
+        speaker: PassageSpeakerFilter? = nil,
+        dateFrom: String? = nil,
+        dateTo: String? = nil,
+        recordingID: String? = nil,
+        limit: Int? = nil,
+        timeZone: TimeZone = .current
+    ) async throws -> [PassageSearchResult] {
+        try await semantic.searchPassages(
+            query: query,
+            speaker: speaker,
+            dateFrom: dateFrom,
+            dateTo: dateTo,
+            recordingID: recordingID,
+            limit: limit,
+            timeZone: timeZone
+        )
+    }
+    public func search(_ query: String, filter: SearchFilter = .init(), now: Date = Date(), timeZone: TimeZone = .current) async throws -> [SearchHit] {
+        let lexicalHits = try searchLexical(query, filter: filter, now: now, timeZone: timeZone)
+        guard hasDenseEmbedder else { return lexicalHits }
+        let passages = try await semantic.searchPassages(query: query, timeZone: timeZone)
+        guard !passages.isEmpty else { return lexicalHits }
+
+        var hitsByKeyTurn: [String: [SearchHit]] = [:]
+        for hit in lexicalHits {
+            hitsByKeyTurn["\(hit.meetingKey):\(hit.turn)", default: []].append(hit)
+        }
+
+        var combined: [SearchHit] = []
+        var emittedTurnKeys: Set<String> = []
+        for passage in passages {
+            guard filter.starredKeys?.contains(passage.recordingID) != false,
+                  let meeting = meetings[passage.recordingID],
+                  !filter.own || meeting.state.origin == .own,
+                  filter.date.contains(meetingTime: meeting.meetingTime, now: now, timeZone: timeZone)
+            else { continue }
+            if let name = filter.speaker {
+                guard let spk = meeting.speaker(for: passage.resolvedSpeaker),
+                      spk.provenance != .unnamed,
+                      spk.name?.compare(name, options: .caseInsensitive) == .orderedSame
+                else { continue }
+            }
+            let mappedTurns = visibleTurnIndices(for: passage, in: passage.recordingID)
+            guard let primaryTurn = mappedTurns.first else { continue }
+            var matchedLexical = false
+            for turnIndex in mappedTurns {
+                let turnKey = "\(passage.recordingID):\(turnIndex)"
+                if let existing = hitsByKeyTurn[turnKey] {
+                    matchedLexical = true
+                    if emittedTurnKeys.insert(turnKey).inserted {
+                        combined.append(contentsOf: existing)
+                    }
+                }
+            }
+            if !matchedLexical {
+                let paragraphText = prose[passage.recordingID].flatMap { $0.indices.contains(primaryTurn) ? $0[primaryTurn].text : nil } ?? passage.text
+                var hit = SearchHit(
+                    meetingKey: passage.recordingID,
+                    turn: primaryTurn,
+                    positionMs: passage.startMs,
+                    speaker: passage.resolvedSpeaker,
+                    text: paragraphText,
+                    spans: [],
+                    occurrence: passage.ordinal
+                )
+                if let all = turns[passage.recordingID], all.indices.contains(primaryTurn) {
+                    let backgroundIDs = meeting.backgroundSpeakerIDs
+                    let range = (max(0, primaryTurn - 1)...min(all.count - 1, primaryTurn + 1)).filter { !backgroundIDs.contains(all[$0].speaker) }
+                    hit.context = range.map { ($0, all[$0]) }
+                    hit.contextText = Dictionary(uniqueKeysWithValues: range.map { ($0, prose[passage.recordingID]?[$0].text ?? "") })
+                }
+                combined.append(hit)
+            }
+        }
+        return combined
+    }
+    private func visibleTurnIndices(for passage: PassageSearchResult, in key: String) -> [Int] {
+        guard let wordMap = wordToVisibleTurn[key] else { return [] }
+        var seen: Set<Int> = []
+        var result: [Int] = []
+        for pos in passage.positions {
+            if let turnIndex = wordMap[pos], seen.insert(turnIndex).inserted {
+                result.append(turnIndex)
+            }
+        }
+        return result
+    }
+    private func searchLexical(_ query: String, filter: SearchFilter = .init(), now: Date = Date(), timeZone: TimeZone = .current) throws -> [SearchHit] {
         let query = query.replacingOccurrences(of:"\0",with:" ").trimmingCharacters(in:.whitespacesAndNewlines)
         guard !query.isEmpty, query.count <= 512 else { return [] }
         // All user text is one literal phrase. Quotes/operators cannot become
@@ -166,7 +272,7 @@ public actor SearchIndex {
                   let turn = turns[key]?.dropFirst(index).first else { continue }
             let highlighted = statement.text(2)
             let parsed = Self.unmark(highlighted,begin:begin,end:end)
-            guard let paragraph = prose[key]?[index] else { continue }
+            guard prose[key]?[index] != nil else { continue }
             let matches = parsed.spans.map { span in
                 let pieces = zip(row.ranges,row.seeks).compactMap { range,seek -> SearchSpan? in
                     let lower = max(span.start,range.lowerBound), upper = min(span.start+span.length,range.upperBound)
