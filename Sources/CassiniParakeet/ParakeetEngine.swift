@@ -142,15 +142,17 @@ public final class NemotronDiarizationEngine: LiveDiarizerBackend, @unchecked Se
     }
 
     public func diarize(samples: [Float]) throws -> [SherpaDiarizationSpan] {
-        guard !samples.isEmpty, samples.allSatisfy(\.isFinite) else {
+        try samples.withUnsafeBufferPointer { try diarize(samples: $0) }
+    }
+
+    public func diarize(samples: UnsafeBufferPointer<Float>) throws -> [SherpaDiarizationSpan] {
+        guard !samples.isEmpty, samples.count <= Int(Int32.max), let base = samples.baseAddress else {
             throw ParakeetFailure.invalidAudio
         }
         operations.lock()
         defer { operations.unlock() }
         var rawSegments: UnsafeMutablePointer<CassiniDiarizerSegment>?
-        let count = samples.withUnsafeBufferPointer { buffer in
-            cassini_diarizer_process(handle, buffer.baseAddress, Int32(buffer.count), &rawSegments)
-        }
+        let count = cassini_diarizer_process(handle, base, Int32(samples.count), &rawSegments)
         guard count >= 0 else {
             throw ParakeetFailure.runtime("Nemotron/Sortformer diarization failed")
         }
@@ -173,6 +175,10 @@ public final class NemotronDiarizationEngine: LiveDiarizerBackend, @unchecked Se
     }
 
     public func diarize(samples: [Float]) throws -> [LiveDiarizationSpan] {
+        try samples.withUnsafeBufferPointer { try diarize(samples: $0) }
+    }
+
+    public func diarize(samples: UnsafeBufferPointer<Float>) throws -> [LiveDiarizationSpan] {
         let raw: [SherpaDiarizationSpan] = try diarize(samples: samples)
         let sampleRate = 16_000.0
         return raw.compactMap { span in

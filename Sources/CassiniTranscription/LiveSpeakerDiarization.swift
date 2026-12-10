@@ -84,6 +84,15 @@ public struct LiveDiarizationSpan: Codable, Equatable, Sendable {
 public protocol LiveDiarizerBackend: Sendable {
     var modelIdentity: String { get }
     func diarize(samples: [Float]) throws -> [LiveDiarizationSpan]
+    /// Zero-copy buffer-pointer entry point used by file-backed offline finalization
+    /// so long recordings are diarized without materializing a full-track `[Float]` copy.
+    func diarize(samples: UnsafeBufferPointer<Float>) throws -> [LiveDiarizationSpan]
+}
+
+public extension LiveDiarizerBackend {
+    func diarize(samples: UnsafeBufferPointer<Float>) throws -> [LiveDiarizationSpan] {
+        try diarize(samples: Array(samples))
+    }
 }
 
 /// Abstraction over CAM++ 512-dim voiceprint extraction for opportunistic live matching.
@@ -133,6 +142,11 @@ public struct LiveDiarizationSnapshot: Codable, Equatable, Sendable {
     public let groupedPCMSampleCount: Int
     public let wasShed: Bool
     public let wasInterrupted: Bool
+    /// `true` ONLY when the live diarizer preserved exact offline streaming/batch state
+    /// across the entire track. Rolling independent window calls reset the backend speaker
+    /// cache and therefore always record `false`, forcing deterministic offline diarization
+    /// at Stop time until batch equivalence is demonstrated.
+    public let isBatchEquivalent: Bool
     public let spans: [LiveDiarizationSpan]
     public let speakerEmbeddings: [Int32: [Float]]
     public let stateChecksum: String
@@ -146,6 +160,7 @@ public struct LiveDiarizationSnapshot: Codable, Equatable, Sendable {
         groupedPCMSampleCount: Int,
         wasShed: Bool,
         wasInterrupted: Bool,
+        isBatchEquivalent: Bool = false,
         spans: [LiveDiarizationSpan],
         speakerEmbeddings: [Int32: [Float]],
         stateChecksum: String? = nil
@@ -158,6 +173,7 @@ public struct LiveDiarizationSnapshot: Codable, Equatable, Sendable {
         self.groupedPCMSampleCount = groupedPCMSampleCount
         self.wasShed = wasShed
         self.wasInterrupted = wasInterrupted
+        self.isBatchEquivalent = isBatchEquivalent
         self.spans = spans
         self.speakerEmbeddings = speakerEmbeddings
         self.stateChecksum = stateChecksum ?? Self.computeChecksum(
@@ -167,6 +183,7 @@ public struct LiveDiarizationSnapshot: Codable, Equatable, Sendable {
             config: config,
             groupedPCMSha256: groupedPCMSha256,
             groupedPCMSampleCount: groupedPCMSampleCount,
+            isBatchEquivalent: isBatchEquivalent,
             spans: spans
         )
     }
@@ -179,6 +196,7 @@ public struct LiveDiarizationSnapshot: Codable, Equatable, Sendable {
             config: config,
             groupedPCMSha256: groupedPCMSha256,
             groupedPCMSampleCount: groupedPCMSampleCount,
+            isBatchEquivalent: isBatchEquivalent,
             spans: spans
         )
     }
@@ -190,6 +208,7 @@ public struct LiveDiarizationSnapshot: Codable, Equatable, Sendable {
         config: LiveDiarizationConfig,
         groupedPCMSha256: String,
         groupedPCMSampleCount: Int,
+        isBatchEquivalent: Bool = false,
         spans: [LiveDiarizationSpan]
     ) -> String {
         var hasher = SHA256()
@@ -200,13 +219,15 @@ public struct LiveDiarizationSnapshot: Codable, Equatable, Sendable {
         feed("\(config.sampleRate):\(config.windowSamples):\(config.stepSamples):\(config.minDurationOnSeconds.bitPattern):\(config.minDurationOffSeconds.bitPattern)")
         feed(groupedPCMSha256)
         feed("\(groupedPCMSampleCount)")
+        feed(isBatchEquivalent ? "batch-eq:1" : "batch-eq:0")
         for span in spans {
             feed("\(span.startSample):\(span.endSample):\(span.speakerCluster)")
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Computes canonical SHA-256 of 16 kHz mono float32 PCM samples (little-endian IEEE-754).
+    /// Computes canonical SHA-256 of 16 kHz mono float32 PCM samples (little-endian IEEE-754)
+    /// without allocating a full-size temporary buffer.
     public static func pcmSha256(_ samples: [Float]) -> String {
         var hasher = SHA256()
         updatePCMHasher(&hasher, samples: samples)
@@ -215,11 +236,23 @@ public struct LiveDiarizationSnapshot: Codable, Equatable, Sendable {
 
     public static func updatePCMHasher(_ hasher: inout SHA256, samples: [Float]) {
         guard !samples.isEmpty else { return }
-        var buffer = [UInt32](repeating: 0, count: samples.count)
-        for i in 0..<samples.count {
-            buffer[i] = samples[i].bitPattern.littleEndian
+        #if _endian(little)
+        samples.withUnsafeBytes { hasher.update(data: $0) }
+        #else
+        let chunkSize = 16_384
+        var buffer = [UInt32](repeating: 0, count: min(chunkSize, samples.count))
+        var offset = 0
+        while offset < samples.count {
+            let take = min(chunkSize, samples.count - offset)
+            for i in 0..<take {
+                buffer[i] = samples[offset + i].bitPattern.littleEndian
+            }
+            buffer.withUnsafeBytes { raw in
+                hasher.update(data: UnsafeRawBufferPointer(start: raw.baseAddress, count: take * MemoryLayout<UInt32>.stride))
+            }
+            offset += take
         }
-        buffer.withUnsafeBytes { hasher.update(data: $0) }
+        #endif
     }
 }
 
@@ -240,6 +273,7 @@ public enum LiveDiarizationBatchEquivalenceGate {
         case schemaMismatch
         case shedDuringRecording
         case interrupted
+        case batchEquivalenceUnverified
         case modelMismatch
         case configMismatch
         case pcmMismatch
@@ -251,11 +285,12 @@ public enum LiveDiarizationBatchEquivalenceGate {
         case fallbackToOffline(FallbackReason)
     }
 
-    public static func validate(
+    /// Cheap metadata pre-check run before streaming/hashing PCM so ineligible snapshots
+    /// never pay an unnecessary full-track SHA-256 pass.
+    private static func validatePreconditions(
         snapshot: LiveDiarizationSnapshot?,
         expectedModelIdentity: String,
         expectedConfig: LiveDiarizationConfig,
-        groupedPCMSha256: String,
         groupedPCMSampleCount: Int
     ) -> ValidationResult {
         guard let snapshot else { return .fallbackToOffline(.missingSnapshot) }
@@ -264,24 +299,84 @@ public enum LiveDiarizationBatchEquivalenceGate {
         }
         guard !snapshot.wasShed else { return .fallbackToOffline(.shedDuringRecording) }
         guard !snapshot.wasInterrupted else { return .fallbackToOffline(.interrupted) }
+        guard snapshot.isBatchEquivalent else { return .fallbackToOffline(.batchEquivalenceUnverified) }
         guard snapshot.modelIdentity == expectedModelIdentity else {
             return .fallbackToOffline(.modelMismatch)
         }
         guard snapshot.config == expectedConfig else {
             return .fallbackToOffline(.configMismatch)
         }
-        guard snapshot.groupedPCMSha256 == groupedPCMSha256,
-              snapshot.groupedPCMSampleCount == groupedPCMSampleCount else {
+        guard snapshot.groupedPCMSampleCount == groupedPCMSampleCount else {
             return .fallbackToOffline(.pcmMismatch)
-        }
-        guard snapshot.stateChecksum == snapshot.computedStateChecksum() else {
-            return .fallbackToOffline(.checksumMismatch)
         }
         return .reuse(snapshot)
     }
 
-    /// Resolves final diarization spans at Stop time: reuses validated live state when
-    /// batch-equivalent, otherwise deterministically runs offline diarization.
+    public static func validate(
+        snapshot: LiveDiarizationSnapshot?,
+        expectedModelIdentity: String,
+        expectedConfig: LiveDiarizationConfig,
+        groupedPCMSha256: String,
+        groupedPCMSampleCount: Int
+    ) -> ValidationResult {
+        switch validatePreconditions(
+            snapshot: snapshot,
+            expectedModelIdentity: expectedModelIdentity,
+            expectedConfig: expectedConfig,
+            groupedPCMSampleCount: groupedPCMSampleCount
+        ) {
+        case .fallbackToOffline(let reason):
+            return .fallbackToOffline(reason)
+        case .reuse(let valid):
+            guard valid.groupedPCMSha256 == groupedPCMSha256 else {
+                return .fallbackToOffline(.pcmMismatch)
+            }
+            guard valid.stateChecksum == valid.computedStateChecksum() else {
+                return .fallbackToOffline(.checksumMismatch)
+            }
+            return .reuse(valid)
+        }
+    }
+
+    /// Resolves final diarization spans at Stop time using bounded/file-backed PCM callbacks:
+    /// checks cheap metadata preconditions before hashing PCM, reuses validated batch-equivalent
+    /// live state only when verified, and otherwise deterministically runs offline diarization.
+    public static func resolveFinalSpans(
+        snapshot: LiveDiarizationSnapshot?,
+        expectedModelIdentity: String,
+        expectedConfig: LiveDiarizationConfig,
+        groupedPCMSampleCount: Int,
+        computePCMSha256: () throws -> String,
+        runOffline: () throws -> [LiveDiarizationSpan]
+    ) throws -> (spans: [LiveDiarizationSpan], reusedLive: Bool, fallbackReason: FallbackReason?) {
+        switch validatePreconditions(
+            snapshot: snapshot,
+            expectedModelIdentity: expectedModelIdentity,
+            expectedConfig: expectedConfig,
+            groupedPCMSampleCount: groupedPCMSampleCount
+        ) {
+        case .fallbackToOffline(let reason):
+            let offlineSpans = try runOffline()
+            return (offlineSpans, false, reason)
+        case .reuse(let candidate):
+            let pcmHash = try computePCMSha256()
+            switch validate(
+                snapshot: candidate,
+                expectedModelIdentity: expectedModelIdentity,
+                expectedConfig: expectedConfig,
+                groupedPCMSha256: pcmHash,
+                groupedPCMSampleCount: groupedPCMSampleCount
+            ) {
+            case .reuse(let valid):
+                return (valid.spans, true, nil)
+            case .fallbackToOffline(let reason):
+                let offlineSpans = try runOffline()
+                return (offlineSpans, false, reason)
+            }
+        }
+    }
+
+    /// Convenience overload for in-memory test buffers.
     public static func resolveFinalSpans(
         snapshot: LiveDiarizationSnapshot?,
         expectedModelIdentity: String,
@@ -289,20 +384,14 @@ public enum LiveDiarizationBatchEquivalenceGate {
         groupedPCM: [Float],
         runOffline: ([Float]) throws -> [LiveDiarizationSpan]
     ) throws -> (spans: [LiveDiarizationSpan], reusedLive: Bool, fallbackReason: FallbackReason?) {
-        let pcmHash = LiveDiarizationSnapshot.pcmSha256(groupedPCM)
-        switch validate(
+        try resolveFinalSpans(
             snapshot: snapshot,
             expectedModelIdentity: expectedModelIdentity,
             expectedConfig: expectedConfig,
-            groupedPCMSha256: pcmHash,
-            groupedPCMSampleCount: groupedPCM.count
-        ) {
-        case .reuse(let valid):
-            return (valid.spans, true, nil)
-        case .fallbackToOffline(let reason):
-            let offlineSpans = try runOffline(groupedPCM)
-            return (offlineSpans, false, reason)
-        }
+            groupedPCMSampleCount: groupedPCM.count,
+            computePCMSha256: { LiveDiarizationSnapshot.pcmSha256(groupedPCM) },
+            runOffline: { try runOffline(groupedPCM) }
+        )
     }
 }
 
@@ -530,6 +619,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
             groupedPCMSampleCount: state.totalSamples,
             wasShed: state.wasShed,
             wasInterrupted: state.wasInterrupted || state.processedUpToSample < state.totalSamples,
+            isBatchEquivalent: false,
             spans: state.spans,
             speakerEmbeddings: state.embeddingsByCluster
         )

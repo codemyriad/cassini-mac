@@ -19,18 +19,38 @@ struct LiveSpeakerDiarizationTests {
         let modelIdentity: String
         private let lock = NSLock()
         private let handler: ([Float]) throws -> [LiveDiarizationSpan]
+        private let bufferHandler: ((UnsafeBufferPointer<Float>) throws -> [LiveDiarizationSpan])?
         private(set) var callCount = 0
+        private(set) var arrayCallCount = 0
+        private(set) var bufferCallCount = 0
 
-        init(modelIdentity: String = "nemotron-3-diarization-int8@test", handler: @escaping ([Float]) throws -> [LiveDiarizationSpan]) {
+        init(
+            modelIdentity: String = "nemotron-3-diarization-int8@test",
+            handler: @escaping ([Float]) throws -> [LiveDiarizationSpan],
+            bufferHandler: ((UnsafeBufferPointer<Float>) throws -> [LiveDiarizationSpan])? = nil
+        ) {
             self.modelIdentity = modelIdentity
             self.handler = handler
+            self.bufferHandler = bufferHandler
         }
 
         func diarize(samples: [Float]) throws -> [LiveDiarizationSpan] {
             lock.lock()
             callCount += 1
+            arrayCallCount += 1
             lock.unlock()
             return try handler(samples)
+        }
+
+        func diarize(samples: UnsafeBufferPointer<Float>) throws -> [LiveDiarizationSpan] {
+            if let bufferHandler {
+                lock.lock()
+                callCount += 1
+                bufferCallCount += 1
+                lock.unlock()
+                return try bufferHandler(samples)
+            }
+            return try diarize(samples: Array(samples))
         }
     }
 
@@ -346,14 +366,44 @@ struct LiveSpeakerDiarizationTests {
         let fullAudio = [Float](repeating: 0.25, count: 3 * 16_000)
 
         _ = coordinator.appendSamples(fullAudio, for: "sys", sheddingLevel: .noVoiceMatch)
-        let liveSnapshot = try #require(coordinator.snapshot(for: "sys"))
-        #expect(!liveSnapshot.wasShed)
-        #expect(!liveSnapshot.wasInterrupted)
+        let rollingSnapshot = try #require(coordinator.snapshot(for: "sys"))
+        #expect(!rollingSnapshot.wasShed)
+        #expect(!rollingSnapshot.wasInterrupted)
+        #expect(!rollingSnapshot.isBatchEquivalent)
 
-        // 1. Exact match -> reuses live spans without invoking offline diarizer!
+        // 0. Rolling-window snapshots are NEVER reused until true batch equivalence is demonstrated.
         var offlineCalls = 0
+        let rollingFallback = try LiveDiarizationBatchEquivalenceGate.resolveFinalSpans(
+            snapshot: rollingSnapshot,
+            expectedModelIdentity: diarizer.modelIdentity,
+            expectedConfig: config,
+            groupedPCM: fullAudio,
+            runOffline: { pcm in
+                offlineCalls += 1
+                return [LiveDiarizationSpan(startSample: 0, endSample: pcm.count, speakerCluster: 1)]
+            }
+        )
+        #expect(!rollingFallback.reusedLive)
+        #expect(rollingFallback.fallbackReason == .batchEquivalenceUnverified)
+        #expect(offlineCalls == 1)
+
+        // Construct an explicitly batch-equivalent snapshot to test every gate check branch.
+        let verifiedSnapshot = LiveDiarizationSnapshot(
+            trackId: rollingSnapshot.trackId,
+            modelIdentity: rollingSnapshot.modelIdentity,
+            config: rollingSnapshot.config,
+            groupedPCMSha256: rollingSnapshot.groupedPCMSha256,
+            groupedPCMSampleCount: rollingSnapshot.groupedPCMSampleCount,
+            wasShed: false,
+            wasInterrupted: false,
+            isBatchEquivalent: true,
+            spans: rollingSnapshot.spans,
+            speakerEmbeddings: rollingSnapshot.speakerEmbeddings
+        )
+
+        // 1. Exact match on a batch-equivalent snapshot -> reuses live spans without invoking offline diarizer.
         let reused = try LiveDiarizationBatchEquivalenceGate.resolveFinalSpans(
-            snapshot: liveSnapshot,
+            snapshot: verifiedSnapshot,
             expectedModelIdentity: diarizer.modelIdentity,
             expectedConfig: config,
             groupedPCM: fullAudio,
@@ -364,14 +414,13 @@ struct LiveSpeakerDiarizationTests {
         )
         #expect(reused.reusedLive)
         #expect(reused.fallbackReason == nil)
-        #expect(offlineCalls == 0)
-        // Cold-versus-live span parity: single continuous speaker span covering [0, fullAudio.count).
+        #expect(offlineCalls == 1)
         #expect(reused.spans == [LiveDiarizationSpan(startSample: 0, endSample: fullAudio.count, speakerCluster: 1)])
 
         // 2. Tail PCM appended after live snapshot -> deterministic fallback to offline (`.pcmMismatch`).
         let extendedAudio = fullAudio + [Float](repeating: 0.25, count: 16_000)
         let pcmMiss = try LiveDiarizationBatchEquivalenceGate.resolveFinalSpans(
-            snapshot: liveSnapshot,
+            snapshot: verifiedSnapshot,
             expectedModelIdentity: diarizer.modelIdentity,
             expectedConfig: config,
             groupedPCM: extendedAudio,
@@ -382,15 +431,15 @@ struct LiveSpeakerDiarizationTests {
         )
         #expect(!pcmMiss.reusedLive)
         #expect(pcmMiss.fallbackReason == .pcmMismatch)
-        #expect(offlineCalls == 1)
+        #expect(offlineCalls == 2)
 
         // 3. Model identity mismatch -> `.modelMismatch`.
         let modelMiss = LiveDiarizationBatchEquivalenceGate.validate(
-            snapshot: liveSnapshot,
+            snapshot: verifiedSnapshot,
             expectedModelIdentity: "other-model@sha",
             expectedConfig: config,
-            groupedPCMSha256: liveSnapshot.groupedPCMSha256,
-            groupedPCMSampleCount: liveSnapshot.groupedPCMSampleCount
+            groupedPCMSha256: verifiedSnapshot.groupedPCMSha256,
+            groupedPCMSampleCount: verifiedSnapshot.groupedPCMSampleCount
         )
         #expect(modelMiss == .fallbackToOffline(.modelMismatch))
 
@@ -398,34 +447,35 @@ struct LiveSpeakerDiarizationTests {
         var differentConfig = config
         differentConfig.minDurationOnSeconds = 0.25
         let configMiss = LiveDiarizationBatchEquivalenceGate.validate(
-            snapshot: liveSnapshot,
+            snapshot: verifiedSnapshot,
             expectedModelIdentity: diarizer.modelIdentity,
             expectedConfig: differentConfig,
-            groupedPCMSha256: liveSnapshot.groupedPCMSha256,
-            groupedPCMSampleCount: liveSnapshot.groupedPCMSampleCount
+            groupedPCMSha256: verifiedSnapshot.groupedPCMSha256,
+            groupedPCMSampleCount: verifiedSnapshot.groupedPCMSampleCount
         )
         #expect(configMiss == .fallbackToOffline(.configMismatch))
 
-        // 5. Tampered checksum -> `.checksumMismatch`.
+        // 5. Tampered checksum (or tampered isBatchEquivalent) -> `.checksumMismatch`.
         let tampered = LiveDiarizationSnapshot(
-            schemaVersion: liveSnapshot.schemaVersion,
-            trackId: liveSnapshot.trackId,
-            modelIdentity: liveSnapshot.modelIdentity,
-            config: liveSnapshot.config,
-            groupedPCMSha256: liveSnapshot.groupedPCMSha256,
-            groupedPCMSampleCount: liveSnapshot.groupedPCMSampleCount,
+            schemaVersion: verifiedSnapshot.schemaVersion,
+            trackId: verifiedSnapshot.trackId,
+            modelIdentity: verifiedSnapshot.modelIdentity,
+            config: verifiedSnapshot.config,
+            groupedPCMSha256: verifiedSnapshot.groupedPCMSha256,
+            groupedPCMSampleCount: verifiedSnapshot.groupedPCMSampleCount,
             wasShed: false,
             wasInterrupted: false,
-            spans: liveSnapshot.spans,
+            isBatchEquivalent: true,
+            spans: verifiedSnapshot.spans,
             speakerEmbeddings: [:],
-            stateChecksum: "deadbeef"
+            stateChecksum: rollingSnapshot.stateChecksum
         )
         let checksumMiss = LiveDiarizationBatchEquivalenceGate.validate(
             snapshot: tampered,
             expectedModelIdentity: diarizer.modelIdentity,
             expectedConfig: config,
-            groupedPCMSha256: liveSnapshot.groupedPCMSha256,
-            groupedPCMSampleCount: liveSnapshot.groupedPCMSampleCount
+            groupedPCMSha256: verifiedSnapshot.groupedPCMSha256,
+            groupedPCMSampleCount: verifiedSnapshot.groupedPCMSampleCount
         )
         #expect(checksumMiss == .fallbackToOffline(.checksumMismatch))
 
@@ -434,11 +484,12 @@ struct LiveSpeakerDiarizationTests {
             trackId: "sys",
             modelIdentity: diarizer.modelIdentity,
             config: config,
-            groupedPCMSha256: liveSnapshot.groupedPCMSha256,
-            groupedPCMSampleCount: liveSnapshot.groupedPCMSampleCount,
+            groupedPCMSha256: verifiedSnapshot.groupedPCMSha256,
+            groupedPCMSampleCount: verifiedSnapshot.groupedPCMSampleCount,
             wasShed: true,
             wasInterrupted: false,
-            spans: liveSnapshot.spans,
+            isBatchEquivalent: true,
+            spans: verifiedSnapshot.spans,
             speakerEmbeddings: [:]
         )
         #expect(
@@ -446,8 +497,8 @@ struct LiveSpeakerDiarizationTests {
                 snapshot: shedSnap,
                 expectedModelIdentity: diarizer.modelIdentity,
                 expectedConfig: config,
-                groupedPCMSha256: liveSnapshot.groupedPCMSha256,
-                groupedPCMSampleCount: liveSnapshot.groupedPCMSampleCount
+                groupedPCMSha256: verifiedSnapshot.groupedPCMSha256,
+                groupedPCMSampleCount: verifiedSnapshot.groupedPCMSampleCount
             ) == .fallbackToOffline(.shedDuringRecording)
         )
     }
@@ -739,22 +790,33 @@ struct LiveSpeakerDiarizationTests {
         return data
     }
 
-    @Test func stopToPublicationReusesBatchEquivalentLiveDiarizationAndPublishesRecognisedSpeakers() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cassini-stop-reuse-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    @Test func stopToPublicationMatchesOfflineOutputAcrossMultipleWindowsWhileRetainingASRCache() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cassini-stop-offline-eq-\(UUID().uuidString)", isDirectory: true)
+        let liveParent = root.appendingPathComponent("live-then-stop", isDirectory: true)
+        let coldParent = root.appendingPathComponent("cold-offline", isDirectory: true)
+        try FileManager.default.createDirectory(at: liveParent, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: coldParent, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let session = try RecordingSession(parent: root, title: "Mixed Call", source: "macos")
-        try session.addTrack(id: "sys", label: "System Audio", kind: "system", sampleRate: 16_000, channels: 1)
-        // 0.5s silence + 1.5s speech (spk 0) + 1.0s silence + 1.5s speech (spk 1) + 0.5s silence = 5.0s
+        // 5.5s audio spanning multiple rolling windows (4s window, 2s step + trailing flush).
+        // First half is 200 Hz (Alex), second half is 1200 Hz (unnamed speaker).
         let audio = Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
-            + Self.makePCM16Speech(seconds: 1.5, freqHz: 440)
+            + Self.makePCM16Speech(seconds: 1.5, freqHz: 200)
             + Self.makePCM16Speech(seconds: 1.0, freqHz: nil)
-            + Self.makePCM16Speech(seconds: 1.5, freqHz: 660)
+            + Self.makePCM16Speech(seconds: 1.5, freqHz: 1200)
             + Self.makePCM16Speech(seconds: 1.0, freqHz: nil)
-        try session.appendNative(id: "sys", pcm: audio, offsetMs: 0)
-        try session.finish()
-        let meetingDir = session.directory
+
+        let liveSession = try RecordingSession(parent: liveParent, title: "Mixed Call", source: "macos")
+        try liveSession.addTrack(id: "sys", label: "System Audio", kind: "system", sampleRate: 16_000, channels: 1)
+        try liveSession.appendNative(id: "sys", pcm: audio, offsetMs: 0)
+        try liveSession.finish()
+        let liveDir = liveSession.directory
+
+        let coldSession = try RecordingSession(parent: coldParent, title: "Mixed Call", source: "macos")
+        try coldSession.addTrack(id: "sys", label: "System Audio", kind: "system", sampleRate: 16_000, channels: 1)
+        try coldSession.appendNative(id: "sys", pcm: audio, offsetMs: 0)
+        try coldSession.finish()
+        let coldDir = coldSession.directory
 
         let alexVec = Self.unitVector(axis: 7)
         let savedVoices = [Self.savedVoice(id: "voice-alex", name: "Alex", axis: 7, slot: 0)]
@@ -764,36 +826,55 @@ struct LiveSpeakerDiarizationTests {
             stepSamples: 2 * 16_000,
             minCleanSpeechSamplesForVoiceMatch: 16_000
         )
-        let diarizer = MockDiarizerBackend(modelIdentity: NemotronDiarizationPin.modelIdentity) { samples in
-            let mid = samples.count / 2
-            return [
-                LiveDiarizationSpan(startSample: 0, endSample: mid, speakerCluster: 0),
-                LiveDiarizationSpan(startSample: mid, endSample: samples.count, speakerCluster: 1),
-            ]
+
+        // Midpoint diarizer: rolling windows diverge (3 live clusters) while offline produces exact 2 clusters.
+        let makeDiarizer: () -> MockDiarizerBackend = {
+            MockDiarizerBackend(modelIdentity: NemotronDiarizationPin.modelIdentity, handler: { samples in
+                let mid = samples.count / 2
+                return [
+                    LiveDiarizationSpan(startSample: 0, endSample: mid, speakerCluster: 0),
+                    LiveDiarizationSpan(startSample: mid, endSample: samples.count, speakerCluster: 1),
+                ]
+            }, bufferHandler: { buffer in
+                let mid = buffer.count / 2
+                return [
+                    LiveDiarizationSpan(startSample: 0, endSample: mid, speakerCluster: 0),
+                    LiveDiarizationSpan(startSample: mid, endSample: buffer.count, speakerCluster: 1),
+                ]
+            })
         }
+        // Deterministic frequency-based embedding: 200 Hz -> Alex, 1200 Hz -> unknown voice.
+        let makeVoiceBackend: () -> MockVoiceEmbeddingBackend = {
+            MockVoiceEmbeddingBackend { samples in
+                var zeroCrossings = 0
+                for i in 1..<samples.count where (samples[i - 1] < 0 && samples[i] >= 0) {
+                    zeroCrossings += 1
+                }
+                let estFreq = Double(zeroCrossings) * 16_000.0 / Double(max(1, samples.count))
+                return estFreq < 400.0 ? alexVec : Self.unitVector(axis: 99)
+            }
+        }
+
+        let liveDiarizer = makeDiarizer()
+        let liveVoiceBackend = makeVoiceBackend()
+        let coordinator = LiveDiarizationCoordinator(
+            config: config,
+            diarizer: liveDiarizer,
+            voiceBackend: liveVoiceBackend,
+            savedVoices: savedVoices,
+            uiLanguage: .en
+        )
+
         final class Counter: @unchecked Sendable {
             private let lock = NSLock()
             private var value = 0
             func increment() { lock.lock(); value += 1; lock.unlock() }
             var count: Int { lock.lock(); defer { lock.unlock() }; return value }
         }
-        let voiceCallCounter = Counter()
-        let voiceBackend = MockVoiceEmbeddingBackend { _ in
-            voiceCallCounter.increment()
-            return voiceCallCounter.count == 1 ? alexVec : Self.unitVector(axis: 99)
-        }
-        let coordinator = LiveDiarizationCoordinator(
-            config: config,
-            diarizer: diarizer,
-            voiceBackend: voiceBackend,
-            savedVoices: savedVoices,
-            uiLanguage: .en
-        )
-
-        let asrCalls = Counter()
-        let asrModel = "test-asr@stop-reuse-v1"
+        let liveAsrCalls = Counter()
+        let asrModel = "test-asr@stop-offline-eq-v1"
         let recognize: @Sendable ([Float]) -> WhistleTranscript = { samples in
-            asrCalls.increment()
+            liveAsrCalls.increment()
             let dur = Double(samples.count) / 16_000.0
             return WhistleTranscript(
                 text: "Hello world",
@@ -806,7 +887,7 @@ struct LiveSpeakerDiarizationTests {
         }
 
         let follower = try SessionFollower(
-            directory: meetingDir,
+            directory: liveDir,
             modelIdentity: asrModel,
             youLabel: "You",
             othersLabel: "Others",
@@ -815,23 +896,22 @@ struct LiveSpeakerDiarizationTests {
             recognize: recognize
         )
         while try follower.step() {}
-        let liveASRCalls = asrCalls.count
-        #expect(liveASRCalls >= 1)
+        let asrCallsBeforeStop = liveAsrCalls.count
+        #expect(asrCallsBeforeStop >= 1)
 
-        // Real Stop handoff: take snapshots (flushing trailing audio) + prefixes, then run MeetingTranscriber.
+        // Rolling live snapshot diverges from offline (3 clusters) and marks isBatchEquivalent == false.
         let snapshots = follower.takeLiveDiarizationSnapshots()
-        let prefixes = follower.takeVerifiedPrefixes()
-        let diarizeCallsBeforeStop = diarizer.callCount
+        let liveSnap = try #require(snapshots["sys"])
+        #expect(!liveSnap.isBatchEquivalent)
+        let liveClusters = Set(liveSnap.spans.map(\.speakerCluster))
+        #expect(liveClusters.count == 3)
 
-        let finalContext = MeetingTranscriber.FinalDiarizationContext(
-            diarizer: diarizer,
-            config: config,
-            voiceBackend: voiceBackend,
-            savedVoices: savedVoices,
-            liveSnapshots: snapshots
-        )
+        let prefixes = follower.takeVerifiedPrefixes()
+        let diarizeCallsBeforeStop = liveDiarizer.callCount
+
+        // 1. Run Stop-to-publication with live snapshots + verified prefixes.
         try MeetingTranscriber.run(
-            directory: meetingDir,
+            directory: liveDir,
             detector: ConstantSpeechDetector(),
             model: asrModel,
             modelIdentity: asrModel,
@@ -840,38 +920,260 @@ struct LiveSpeakerDiarizationTests {
             others: "The others",
             uiLanguage: .en,
             precomputedPrefixes: prefixes,
-            diarization: finalContext,
+            diarization: MeetingTranscriber.FinalDiarizationContext(
+                diarizer: liveDiarizer,
+                config: config,
+                voiceBackend: liveVoiceBackend,
+                savedVoices: savedVoices,
+                liveSnapshots: snapshots
+            ),
             recognize: recognize
         )
 
-        // Exact batch equivalence: offline diarizer was NOT re-run, and ASR cache was reused!
-        #expect(diarizer.callCount == diarizeCallsBeforeStop)
-        #expect(asrCalls.count == liveASRCalls)
+        // Live rolling state was NOT reused: offline diarizer ran once via zero-copy buffer,
+        // while the live ASR cache was retained (0 extra ASR calls)!
+        #expect(liveDiarizer.callCount == diarizeCallsBeforeStop + 1)
+        #expect(liveDiarizer.bufferCallCount == 1)
+        #expect(liveAsrCalls.count == asrCallsBeforeStop)
 
-        // Verify published transcript.json uses separated speakers (not "others").
-        let transcriptData = try Data(contentsOf: meetingDir.appendingPathComponent("transcript.json"))
-        let transcriptJSON = try #require(JSONSerialization.jsonObject(with: transcriptData) as? [String: Any])
+        // 2. Run cold offline MeetingTranscriber on the identical audio without live snapshots.
+        let coldDiarizer = makeDiarizer()
+        let coldVoiceBackend = makeVoiceBackend()
+        try MeetingTranscriber.run(
+            directory: coldDir,
+            detector: ConstantSpeechDetector(),
+            model: asrModel,
+            modelIdentity: asrModel,
+            initialETA: 0.2,
+            me: "Me",
+            others: "The others",
+            uiLanguage: .en,
+            precomputedPrefixes: [:],
+            diarization: MeetingTranscriber.FinalDiarizationContext(
+                diarizer: coldDiarizer,
+                config: config,
+                voiceBackend: coldVoiceBackend,
+                savedVoices: savedVoices,
+                liveSnapshots: [:]
+            ),
+            recognize: { samples in
+                let dur = Double(samples.count) / 16_000.0
+                return WhistleTranscript(
+                    text: "Hello world",
+                    language: "en",
+                    words: [
+                        .init(word: "Hello", start: 0.1, end: min(0.4, dur * 0.4), probability: 0.99),
+                        .init(word: "world", start: min(0.5, dur * 0.5), end: min(dur, max(0.6, dur * 0.85)), probability: 0.99),
+                    ]
+                )
+            }
+        )
+
+        // 3. Compare published transcript.json items (spans, timestamps, text, speaker IDs) bit-for-bit!
+        let liveTranscriptData = try Data(contentsOf: liveDir.appendingPathComponent("transcript.json"))
+        let coldTranscriptData = try Data(contentsOf: coldDir.appendingPathComponent("transcript.json"))
+        #expect(liveTranscriptData == coldTranscriptData)
+
+        let transcriptJSON = try #require(JSONSerialization.jsonObject(with: liveTranscriptData) as? [String: Any])
         let items = try #require(transcriptJSON["items"] as? [[String: Any]])
         #expect(!items.isEmpty)
         let speakersInTranscript = Set(items.compactMap { $0["speaker"] as? String })
-        #expect(speakersInTranscript.contains("live-sys-spk-1"))
-        #expect(!speakersInTranscript.contains("others"))
+        #expect(speakersInTranscript == Set(["live-sys-spk-0", "live-sys-spk-1"]))
 
-        // Verify published meeting.json has recognised speaker + schema-valid speakerSeparation.
-        let metaData = try Data(contentsOf: meetingDir.appendingPathComponent("meeting.json"))
-        let metaJSON = try #require(JSONSerialization.jsonObject(with: metaData) as? [String: Any])
-        let speakers = try #require(metaJSON["speakers"] as? [[String: Any]])
-        let alexEntry = try #require(speakers.first { ($0["name"] as? String) == "Alex" })
+        // 4. Compare published meeting.json speakers (IDs, names, provenances) & speakerSeparation!
+        let liveMeta = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: liveDir.appendingPathComponent("meeting.json"))) as? [String: Any])
+        let coldMeta = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: coldDir.appendingPathComponent("meeting.json"))) as? [String: Any])
+        let liveSpeakers = try #require(liveMeta["speakers"] as? [[String: Any]])
+        let coldSpeakers = try #require(coldMeta["speakers"] as? [[String: Any]])
+        let liveSpeakersData = try JSONSerialization.data(withJSONObject: liveSpeakers, options: [.sortedKeys])
+        let coldSpeakersData = try JSONSerialization.data(withJSONObject: coldSpeakers, options: [.sortedKeys])
+        #expect(liveSpeakersData == coldSpeakersData)
+
+        let alexEntry = try #require(liveSpeakers.first { ($0["name"] as? String) == "Alex" })
+        #expect(alexEntry["id"] as? String == "live-sys-spk-0")
         #expect(alexEntry["provenance"] as? String == "recognised")
 
-        let details = try #require(metaJSON["recordingDetails"] as? [String: Any])
+        let details = try #require(liveMeta["recordingDetails"] as? [String: Any])
         let writing = try #require(details["writingDown"] as? [String: Any])
         let sep = try #require(writing["speakerSeparation"] as? [String: Any])
         #expect(sep["status"] as? String == "completed")
-        #expect(sep["reused"] as? Bool == true)
+        #expect(sep["reused"] as? Bool == false)
         #expect(sep["modelId"] as? String == NemotronDiarizationPin.id)
         #expect(sep["modelRevision"] as? String == NemotronDiarizationPin.sourceSHA256)
-        #expect((sep["speakersFound"] as? Int ?? 0) >= 2)
+        #expect(sep["speakersFound"] as? Int == 2)
+    }
+
+    // MARK: - Bounded Memory Finalization on Long Recordings (BUG-CLASSES #1, #17)
+
+    private static func currentPhysicalFootprintBytes() -> UInt64? {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard kr == KERN_SUCCESS else { return nil }
+        return info.phys_footprint
+    }
+
+    @Test func finalizationUsesFileBackedPCMStreamingHashAndBoundedVoiceClipsOnLongRecording() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cassini-long-final-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // 16-minute 16 kHz mono WAV (~30.7 MiB on disk -> ~61.4 MiB mono.f32 file).
+        // Loading fullPCM + hashing copy would require >= 122.8 MiB of anonymous heap RAM.
+        let totalMinutes = 16
+        let totalSamples = totalMinutes * 60 * 16_000
+        let session = try RecordingSession(parent: root, title: "Long Recording", source: "macos")
+        try session.addTrack(id: "sys", label: "System Audio", kind: "system", sampleRate: 16_000, channels: 1)
+
+        // Write in <= 128 KiB chunks (4 s PCM16 each) with a short speech burst at the start and end.
+        let oneSecondTone = Self.makePCM16Speech(seconds: 1.0, freqHz: 440)
+        let fourSecondsSilence = Data(count: 4 * 16_000 * 2) // 128 KiB <= 256 KiB appendNative limit
+        func appendChunked(_ data: Data, startingAtMs: Double) throws {
+            let maxBytes = 128 * 1024
+            var offset = 0
+            var ms = startingAtMs
+            while offset < data.count {
+                let end = min(data.count, offset + maxBytes)
+                try session.appendNative(id: "sys", pcm: data.subdata(in: offset..<end), offsetMs: ms)
+                ms += Double((end - offset) / 2) / 16.0
+                offset = end
+            }
+        }
+        try appendChunked(Self.makePCM16Speech(seconds: 0.5, freqHz: nil), startingAtMs: 0)
+        try appendChunked(oneSecondTone, startingAtMs: 500)
+        try appendChunked(Self.makePCM16Speech(seconds: 58.5, freqHz: nil), startingAtMs: 1_500)
+        for minute in 1..<(totalMinutes - 1) {
+            for block in 0..<15 {
+                try session.appendNative(id: "sys", pcm: fourSecondsSilence, offsetMs: Double(minute * 60_000 + block * 4_000))
+            }
+        }
+        try appendChunked(Self.makePCM16Speech(seconds: 57.0, freqHz: nil), startingAtMs: Double((totalMinutes - 1) * 60_000))
+        try appendChunked(oneSecondTone, startingAtMs: Double((totalMinutes - 1) * 60_000 + 57_000))
+        try appendChunked(Self.makePCM16Speech(seconds: 2.0, freqHz: nil), startingAtMs: Double((totalMinutes - 1) * 60_000 + 58_000))
+        try session.finish()
+        let meetingDir = session.directory
+
+        // Verify streaming pcmSha256() works cleanly on the 61.4 MiB mono.f32 file.
+        let wavURL = try #require(
+            FileManager.default.contentsOfDirectory(at: meetingDir, includingPropertiesForKeys: nil)
+                .first { $0.pathExtension == "wav" }
+        )
+        let segmented = try SegmentedAudio(url: wavURL)
+        #expect(segmented.sampleCount == totalSamples)
+        let hashBefore = Self.currentPhysicalFootprintBytes()
+        let fileHash = try segmented.pcmSha256()
+        let hashAfter = Self.currentPhysicalFootprintBytes()
+        #expect(fileHash.count == 64)
+        if let before = hashBefore, let after = hashAfter, after > before {
+            // Streaming SHA-256 reads 256 KiB chunks and must not allocate a full-track copy (~61.4 MiB).
+            #expect(after - before < 24 * Self.mib)
+        }
+
+        let maxClipSamples = 8 * 16_000 // 8 s cap
+        let config = LiveDiarizationConfig(
+            sampleRate: 16_000,
+            windowSamples: 28 * 16_000,
+            stepSamples: 14 * 16_000,
+            minCleanSpeechSamplesForVoiceMatch: 16_000,
+            maxVoiceClipSamples: maxClipSamples
+        )
+        let diarizer = MockDiarizerBackend(
+            modelIdentity: NemotronDiarizationPin.modelIdentity,
+            handler: { _ in
+                Issue.record("Offline finalization must use zero-copy UnsafeBufferPointer<Float>, not [Float]")
+                return []
+            },
+            bufferHandler: { buffer in
+                #expect(buffer.count == totalSamples)
+                // Emit 2 speakers across the entire 16-minute track (each > maxClipSamples).
+                let mid = buffer.count / 2
+                return [
+                    LiveDiarizationSpan(startSample: 0, endSample: mid, speakerCluster: 0),
+                    LiveDiarizationSpan(startSample: mid, endSample: buffer.count, speakerCluster: 1),
+                ]
+            }
+        )
+        final class ClipRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var sizes: [Int] = []
+            func record(_ count: Int) { lock.lock(); sizes.append(count); lock.unlock() }
+            var recorded: [Int] { lock.lock(); defer { lock.unlock() }; return sizes }
+        }
+        let clipRecorder = ClipRecorder()
+        let voiceBackend = MockVoiceEmbeddingBackend { clip in
+            clipRecorder.record(clip.count)
+            return Self.unitVector(axis: 5)
+        }
+        let savedVoices = [Self.savedVoice(id: "v-bounded", name: "Sam", axis: 5, slot: 0)]
+
+        let footprintBefore = Self.currentPhysicalFootprintBytes()
+        try MeetingTranscriber.run(
+            directory: meetingDir,
+            detector: ConstantSpeechDetector(),
+            model: "test-asr@long-v1",
+            modelIdentity: "test-asr@long-v1",
+            initialETA: 0.2,
+            me: "Me",
+            others: "The others",
+            uiLanguage: .en,
+            diarization: MeetingTranscriber.FinalDiarizationContext(
+                diarizer: diarizer,
+                config: config,
+                voiceBackend: voiceBackend,
+                savedVoices: savedVoices,
+                liveSnapshots: [:]
+            ),
+            recognize: { _ in
+                WhistleTranscript(text: "Ping", language: "en", words: [.init(word: "Ping", start: 0.1, end: 0.5, probability: 0.99)])
+            }
+        )
+        let footprintAfter = Self.currentPhysicalFootprintBytes()
+
+        // Zero-copy mmap path was invoked; [Float] path was never called.
+        #expect(diarizer.bufferCallCount == 1)
+        #expect(diarizer.arrayCallCount == 0)
+        // Every voice clip read from disk was strictly bounded to maxVoiceClipSamples.
+        #expect(clipRecorder.recorded.count == 2)
+        for clipSize in clipRecorder.recorded {
+            #expect(clipSize <= maxClipSamples)
+            #expect(clipSize >= config.minCleanSpeechSamplesForVoiceMatch)
+        }
+        // Anonymous physical footprint delta stays well below the 61.4 MiB mono.f32 file size.
+        if let before = footprintBefore, let after = footprintAfter, after > before {
+            #expect(after - before < 32 * Self.mib)
+        }
+
+        // Verify 11-hour scale (633.6M samples, 10,000 spans) clean-clip range extraction and O(log S) lookup.
+        let elevenHoursSamples = 11 * 3600 * 16_000
+        let spanCount = 10_000
+        let step = elevenHoursSamples / spanCount
+        var spans: [LiveDiarizationSpan] = []
+        spans.reserveCapacity(spanCount)
+        for i in 0..<spanCount {
+            let s = i * step
+            spans.append(LiveDiarizationSpan(startSample: s, endSample: s + step - 1_600, speakerCluster: Int32(i % 4)))
+        }
+        let spanIndex = MeetingTranscriber.DiarizationSpanIndex(sortedSpans: spans)
+        let ranges = MeetingTranscriber.extractCleanClipRanges(
+            spanIndex: spanIndex,
+            sampleCount: elevenHoursSamples,
+            maxClipSamples: 45 * 16_000
+        )
+        #expect(ranges.count == 4)
+        for (_, clusterRanges) in ranges {
+            let total = clusterRanges.reduce(0) { $0 + $1.count }
+            #expect(total == 45 * 16_000)
+        }
+        let clusterMap: [Int32: String] = [0: "s0", 1: "s1", 2: "s2", 3: "s3"]
+        for i in stride(from: 0, to: spanCount, by: 5) {
+            let mid = i * step + 8_000
+            let resolved = spanIndex.resolveSpeakerID(range: mid..<(mid + 1_600), clusterMap: clusterMap, fallback: "others")
+            #expect(resolved == "s\(i % 4)")
+        }
     }
 
     @Test func stopToPublicationFallsBackToOfflineDiarizationAfterSheddingWhileRetainingASRCache() throws {
