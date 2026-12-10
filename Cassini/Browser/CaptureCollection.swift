@@ -70,6 +70,8 @@ private struct BrowserSourceObservation: Equatable {
     /// D52.5: the call this recording belongs to. After its audio transport closed, the
     /// recording finds that call by (tabId, callGeneration) on any control peer.
     var callGeneration: String?
+    /// Recording mode reported by the companion ("tracks" or "tab"), when known.
+    var captureMode: String?
     /// Its control peer has been seen. Until then a live browser capture is not judged:
     /// a native Start can precede the control status that binds it to its peer.
     var peerKnown = false
@@ -534,6 +536,7 @@ private final class CaptureFiles: @unchecked Sendable {
         spectrogram?.update(events:snapshot.manifest.events ?? [])
         captures[id] = .init(owner:owner,input:input,captureID:info.captureID,originUptime:origin,spectrogram:spectrogram,snapshot:snapshot,key:meetingKey,
                              peerKnown:peers.contains { $0.id == meetingKey?.peer })
+        captures[id]?.captureMode = info.mode
         captures[id]?.signalReservation = signal
         // The call this recording belongs to, as the Start named it (the broker recorded it first).
         if let generation = info.callGeneration ?? ownership.snapshot.binding(id)?.callGeneration {
@@ -668,6 +671,7 @@ private final class CaptureFiles: @unchecked Sendable {
         for id in Array(captures.keys) {
             if let value = captures[id] {
                 let key = key(for:value.captureID) ?? value.key; captures[id]?.key = key
+                if let status = status(for:value.captureID), let mode = status.mode { captures[id]?.captureMode = mode }
                 if let key { microphones[key] = value.owner.snapshot.me }
                 if !value.peerKnown, peers.contains(where:{ $0.id == key?.peer }) { captures[id]?.peerKnown = true }
             }
@@ -675,8 +679,17 @@ private final class CaptureFiles: @unchecked Sendable {
         announce()
         poll() // Invalidate pending source work immediately on control updates.
     }
+    private func status(for captureID: String) -> BrowserCaptureStatus? {
+        peers.flatMap { $0.captures + $0.interrupted }.first { $0.captureID.map { Data($0.utf8) == Data(captureID.utf8) } == true }
+    }
+    private func isWholeTab(_ value: LiveCapture, status: BrowserCaptureStatus? = nil) -> Bool {
+        let manifest = value.owner.snapshot.manifest
+        return BrowserCallPolicy.isWholeTab(mode:status?.mode ?? value.captureMode,
+                                            trackKinds:manifest.tracks.map(\.kind),
+                                            discoveredKinds:manifest.captureOutcome?.sources.map(\.kind) ?? [])
+    }
     private func key(for captureID: String) -> BrowserMeetingKey? {
-        peers.flatMap { $0.captures + $0.interrupted }.first { $0.captureID.map { Data($0.utf8) == Data(captureID.utf8) } == true }?.key
+        status(for:captureID)?.key
     }
     private func completed(_ outcome: BrowserControlOutcome, automatic: Bool) {
         if outcome.action == .reloadTab {
@@ -810,8 +823,9 @@ private final class CaptureFiles: @unchecked Sendable {
             return
         }
         let source = value.owner.snapshot
+        let wholeTab = isWholeTab(value)
         let binding = CallOwnership.Binding(key:value.key,callGeneration:value.callGeneration,
-            follows:BrowserCallPolicy.followsCall(source:source.manifest.source,keyed:value.key != nil,events:source.manifest.events ?? []),
+            follows:BrowserCallPolicy.followsCall(source:source.manifest.source,keyed:value.key != nil,events:source.manifest.events ?? [],wholeTab:wholeTab),
             recording:value.savingSinceMs == nil && source.phase == .recording)
         guard binding != current else { return }
         if current?.recording == true && !binding.recording { service.updateOwnership { $0.bind(id,binding) } }
@@ -865,6 +879,11 @@ private final class CaptureFiles: @unchecked Sendable {
                 if !value.peerKnown && initial.browserAlive && initial.transportAlive { continue }
                 let reported = (peer?.captures ?? []) + (peer?.interrupted ?? [])
                 let status = reported.first { $0.captureID.map { Data($0.utf8) == Data(value.captureID.utf8) } == true }
+                if let mode = status?.mode, value.captureMode != mode {
+                    captures[id]?.captureMode = mode
+                    if mode == "tab" { feedOwnership(id) }
+                }
+                let wholeTab = isWholeTab(value,status:status)
                 let meeting = peer?.meetings.first { $0.key == value.key }
                 if let peer { captures[id]?.callPolicy.resumeCapture = peer.supportsResume }
                 let pages: [(BrowserCallLifecycle.Page,TimeInterval?)] = [
@@ -891,8 +910,8 @@ private final class CaptureFiles: @unchecked Sendable {
                 let ready = source.restoreReady && source.browserReturnPCMAt.map { $0 >= (returnFloor ?? 0) } == true
                 // D52 M6: a capture belongs to the call it started in. When the tab's
                 // call generation moves on (seen from any of its browser's peers), this
-                // session ends instead of absorbing B.
-                if !pending, let ended = follow.end,
+                // session ends instead of absorbing B. Whole-tab captures are exempt.
+                if !pending, !wholeTab, let ended = follow.end,
                    let reason = CaptureEndReason(rawValue:ended.rawValue) {
                     value.owner.requestEnd(reason,atMs:max(0,now-value.originUptime)*1000)
                     stop(id,reason:reason); continue
@@ -912,7 +931,7 @@ private final class CaptureFiles: @unchecked Sendable {
                 callObservation.sessionListed = follow.sessionListed
                 var policy = captures[id]?.callPolicy ?? BrowserCallPolicy()
                 let action = BrowserCallPolicy.decide(pending:pending,policy:&policy,now:now,callObservation,
-                    source:committed.source,reason:committed.reason,others:source.others,restoreReady:ready) {
+                    source:committed.source,reason:committed.reason,others:source.others,restoreReady:ready,wholeTab:wholeTab) {
                     // D52.5: the policy asked once (per loss and control connection) to resume;
                     // decide sends it only once the fallback has committed system/lost.
                     if let key = meeting?.key { askResume(value,key) }
@@ -922,6 +941,7 @@ private final class CaptureFiles: @unchecked Sendable {
                     value.owner.requestEnd(end,atMs:max(0,now-value.originUptime)*1000)
                     stop(id,reason:end); continue
                 }
+                if wholeTab { continue }
                 guard !value.changingSource else { continue }
                 let navigation = observedPage == .navigating && page?.1 != value.lastNavigationAt
                 // A present/zero report can cancel the queued navigation-loss

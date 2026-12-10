@@ -115,7 +115,7 @@ public final class BrowserAutomaticAdmissionStore: @unchecked Sendable {
             try entry.gate?.validate()
             entries[id]?.capture = info.captureID
             return .init(captureID:info.captureID,timelineOriginMs:info.timelineOriginMs,microphone:info.microphone,captureLocal:info.captureLocal,
-                         callGeneration:info.callGeneration,documentGeneration:info.documentGeneration,inputGate:entry.gate,automaticCall:entry.call,requestID:info.requestID)
+                         callGeneration:info.callGeneration,documentGeneration:info.documentGeneration,inputGate:entry.gate,automaticCall:entry.call,requestID:info.requestID,mode:info.mode)
         }
     }
     var pendingRequestCount: Int { lock.withLock { entries.values.filter { $0.capture == nil }.count } }

@@ -25,10 +25,11 @@ public struct BrowserAudioStart: Sendable {
     public let inputGate: BrowserSignalInputGate?
     public let automaticCall: BrowserVerifiedCall?
     public let requestID: JSON?
+    public let mode: String?
     public init(captureID: String, timelineOriginMs: Int, microphone: Bool, captureLocal: Bool = false, callGeneration: String? = nil,
-                documentGeneration: String? = nil, inputGate: BrowserSignalInputGate? = nil, automaticCall: BrowserVerifiedCall? = nil, requestID: JSON? = nil) {
+                documentGeneration: String? = nil, inputGate: BrowserSignalInputGate? = nil, automaticCall: BrowserVerifiedCall? = nil, requestID: JSON? = nil, mode: String? = nil) {
         self.captureID = captureID; self.timelineOriginMs = timelineOriginMs; self.microphone = microphone; self.captureLocal = captureLocal; self.callGeneration = callGeneration
-        self.documentGeneration = documentGeneration; self.inputGate = inputGate; self.automaticCall = automaticCall; self.requestID = requestID
+        self.documentGeneration = documentGeneration; self.inputGate = inputGate; self.automaticCall = automaticCall; self.requestID = requestID; self.mode = mode
     }
 }
 public typealias BrowserNativeStop = @Sendable (OwnedBrowserCapture,@escaping @Sendable (String?) -> Void) -> Void
@@ -251,7 +252,7 @@ public final class BrowserAudioBroker: BrowserAudioHandler, @unchecked Sendable 
         capture.setTimelineOrigin(ProcessInfo.processInfo.systemUptime - (Date().timeIntervalSince1970*1000-Double(info.timelineOriginMs))/1000)
         lock.lock(); captures[capture.snapshot.manifest.id] = capture; identities[capture.snapshot.manifest.id] = identity; lock.unlock()
         // The recording holds its call before anyone hears of it (No second recording).
-        if let generation = info.callGeneration { ownership?.update { $0.started(capture.snapshot.manifest.id,callGeneration:generation) } }
+        if info.mode != "tab", let generation = info.callGeneration { ownership?.update { $0.started(capture.snapshot.manifest.id,callGeneration:generation) } }
         DispatchQueue.global(qos:.userInitiated).async { [created] in if capture.snapshot.phase == .recording { created(capture,info) } }
         return (capture,info)
     }
@@ -503,7 +504,9 @@ private final class AudioPeer: @unchecked Sendable {
                     else if let text = request.string, !text.isEmpty, text.unicodeScalars.count <= 128 { }
                     else { throw BrowserProtocolError("source","Invalid Start request.") }
                 }
-                let (capture,accepted) = try broker.begin(.init(captureID:id,timelineOriginMs:origin,microphone:mic,captureLocal:captureLocal,callGeneration:generation,documentGeneration:json["documentGeneration"]?.string,requestID:json["requestId"]),title:try string(json,"title",optional:true) ?? "Browser recording",peer:connection.peer.id,browser:connection.peer.browserInstance)
+                let mode = try string(json,"mode",optional:true)
+                guard mode == nil || mode!.unicodeScalars.count <= 32 else { throw BrowserProtocolError("source","Invalid recording mode.") }
+                let (capture,accepted) = try broker.begin(.init(captureID:id,timelineOriginMs:origin,microphone:mic,captureLocal:captureLocal,callGeneration:generation,documentGeneration:json["documentGeneration"]?.string,requestID:json["requestId"],mode:mode),title:try string(json,"title",optional:true) ?? "Browser recording",peer:connection.peer.id,browser:connection.peer.browserInstance)
                 originUptime = ProcessInfo.processInfo.systemUptime - (Date().timeIntervalSince1970*1000 - Double(origin))/1000
                 owner = capture; inputGate = accepted.inputGate; captureID = id; timelineOriginMs = origin; watch(id)
                 var fields: [(String,JSON)] = [("type",.string("started")),("path",.string(capture.snapshot.directory.path))]

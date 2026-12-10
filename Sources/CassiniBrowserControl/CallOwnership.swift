@@ -135,7 +135,7 @@ public struct CallOwnership: Sendable, Equatable {
         let reported = captureID.flatMap { id in
             peer.flatMap { ($0.captures + $0.interrupted).first { $0.captureID.map { Data($0.utf8) == Data(id.utf8) } == true }?.callGeneration }
         }
-        var end = BrowserCallPolicy.endForCallChange(started:value.callGeneration ?? reported,current:peer?.meetings.first { $0.key == value.key }?.callGeneration)
+        var end = value.follows ? BrowserCallPolicy.endForCallChange(started:value.callGeneration ?? reported,current:peer?.meetings.first { $0.key == value.key }?.callGeneration) : nil
         if end == nil, peer == nil, isLost(id), let key = value.key, let generation = value.callGeneration, let instance = known[id]?.instance {
             let rows = reconciled.filter { $0.browserInstance == instance }.flatMap(\.meetings).filter { $0.key.tabID == key.tabID }
             if !rows.contains(where:{ $0.callGeneration == generation }), let other = rows.first(where:{ $0.callGeneration != nil }) {
