@@ -100,15 +100,7 @@ do {
             } else if (action == nil || action == "transcribeMeeting"), let meeting = request.meeting {
                 let meetingURL = URL(fileURLWithPath: meeting)
                 let prefixes = follower.takePrefixes(for: meetingURL)
-                let profile: CohereFinalProfile
-                if let rawProfile = request.cohereProfile?.trimmingCharacters(in: .whitespacesAndNewlines), !rawProfile.isEmpty {
-                    guard let parsed = CohereFinalProfile(rawValue: rawProfile) else {
-                        throw TranscriptionFailure.runtime("Unknown Cohere final transcription profile: \(rawProfile)")
-                    }
-                    profile = parsed
-                } else {
-                    profile = try CohereFinalProfile.fromEnvironment()
-                }
+                let profile = CohereFinalProfile.resolve(request.cohereProfile)
                 try MeetingTranscriber.run(
                     directory: meetingURL,
                     detector: detector,

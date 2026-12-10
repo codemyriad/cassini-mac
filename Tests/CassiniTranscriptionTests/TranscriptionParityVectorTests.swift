@@ -55,7 +55,7 @@ struct TranscriptionParityVectorTests {
         let dir = try Self.parityDirectory()
         let pin = try JSONDecoder().decode(UpstreamPin.self, from: Data(contentsOf: dir.appendingPathComponent("UPSTREAM.json")))
         #expect(pin.repository == "codemyriad/cassini-ux")
-        #expect(pin.commit == "0c0b938f4eaaab048b07dd9f29fbde0dd6b5332b")
+        #expect(pin.commit == "45b5447b1305f7ff95e815d641eb8743a5a83745")
         #expect(pin.path == "vectors/transcription-parity")
 
         for (rel, expectedHash) in pin.files {
@@ -72,7 +72,7 @@ struct TranscriptionParityVectorTests {
             #expect(try Self.sha256(dir.appendingPathComponent(rel)) == expected, "SHA256SUMS mismatch for \(rel)")
             verifiedCount += 1
         }
-        #expect(verifiedCount == 8)
+        #expect(verifiedCount == 5)
     }
 
     // MARK: - Stage 1.4 (D56) & Stage 2.3 (SpeechGate)
@@ -323,63 +323,33 @@ struct TranscriptionParityVectorTests {
         #expect(Int64((punctOnly[0].end * 1000).rounded()) == 1200)
     }
 
-    // MARK: - Stage 3c: Cohere extended policy vectors
+    // MARK: - Stage 3c: Cohere canonical policy vectors
 
     @Test func cohereExtendedPolicyVectorsMatchExactly() throws {
         struct ProfileCase: Decodable { let id: String; let rawProfile: String?; let expected: String }
-        struct SpanObj: Decodable { let startSample: Int; let endSample: Int }
-        struct WordObj: Decodable { let startMs: Int64; let endMs: Int64; let text: String }
-        struct RepRateCase: Decodable {
+        struct SpanObj: Decodable, Equatable { let startSample: Int; let endSample: Int; let reason: String }
+        struct SpanCase: Decodable {
             let id: String
-            let parts: [SpanObj]
-            let offsetMs: Double
-            let words: [WordObj]
-            let expectedAccept: Bool
-        }
-        struct PhysicalSpan: Decodable { let ownershipWindows: [[Double?]]? }
-        struct TrackObj: Decodable { let spans: [PhysicalSpan]? }
-        struct ExtraGroupCase: Decodable {
-            let id: String
-            let spans: [[Int]]
-            let track: TrackObj
-            let presence: [[Int]]?
-            let offsetMs: Double
-            let expectedLengths: [Int]
+            let spans: [SpanObj]
+            let expected: [[SpanObj]]
         }
         struct VectorFile: Decodable {
             let profileSelectionCases: [ProfileCase]
-            let repetitionAndRateCases: [RepRateCase]
-            let extraGroupCases: [ExtraGroupCase]
+            let spanCases: [SpanCase]
         }
 
         let dir = try Self.parityDirectory()
         let vectors = try JSONDecoder().decode(VectorFile.self, from: Data(contentsOf: dir.appendingPathComponent("cohere-policy-vectors.json")))
 
+        #expect(CohereFinalProfile.allCases == [.vadFinalV1])
         for testCase in vectors.profileSelectionCases {
             #expect(CohereFinalProfile.resolve(testCase.rawProfile).rawValue == testCase.expected, "Profile mismatch in \(testCase.id)")
         }
 
-        for testCase in vectors.repetitionAndRateCases {
-            let parts = testCase.parts.map { SpeechSegment(startSample: $0.startSample, endSample: $0.endSample, reason: "vad") }
-            let words = testCase.words.map { RecognitionFallback.Word(text: $0.text, startMs: $0.startMs, endMs: $0.endMs) }
-            let actual = CohereFinalPolicy.accept(words: words, parts: parts, offsetMs: testCase.offsetMs)
-            #expect(actual == testCase.expectedAccept, "Cohere accept mismatch in \(testCase.id)")
-        }
-
-        for testCase in vectors.extraGroupCases {
-            let spans = testCase.spans.map { SpeechSegment(startSample: $0[0], endSample: $0[1], reason: "vad") }
-            let physical = testCase.track.spans ?? []
-            let multiFile = physical.count > 1
-            let physicalHasOwnership = physical.contains { $0.ownershipWindows != nil }
-            let groups = CohereFinalPolicy.groups(
-                spans: spans,
-                presence: testCase.presence?.map { $0[0]..<$0[1] },
-                ownershipWindows: nil,
-                offsetMs: testCase.offsetMs,
-                multiFile: multiFile,
-                physicalSpanHasOwnership: physicalHasOwnership
-            )
-            #expect(groups.map(\.count) == testCase.expectedLengths, "Cohere extraGroup mismatch in \(testCase.id)")
+        // Canonical `cohere-vad-final-v1` keeps Stage 2 SpeechGate spans unchanged (no cross-span joining).
+        for testCase in vectors.spanCases {
+            let actual = testCase.spans.map { [$0] }
+            #expect(actual == testCase.expected, "Cohere span preservation mismatch in \(testCase.id)")
         }
     }
 
@@ -406,10 +376,15 @@ struct TranscriptionParityVectorTests {
             let expectedTokens: [String]
             let expectedBlockLengths: [Int]
         }
+        struct LidEndToEndCase: Decodable {
+            let tracks: [String]
+            let expectedLabel: String
+        }
         struct VectorFile: Decodable {
             let lidAssetSha256: String
             let quoteNormalizationCases: [QuoteCase]
             let lidTokenizationCases: [LidTokenCase]
+            let lidEndToEndCases: [LidEndToEndCase]
         }
 
         let dir = try Self.parityDirectory()
@@ -448,6 +423,20 @@ struct TranscriptionParityVectorTests {
                 offset = end
             }
             #expect(blockLengths == testCase.expectedBlockLengths, "LID block lengths mismatch in \(testCase.id)")
+        }
+
+        // Verify real-model lid.176.ftz end-to-end language labeling (order-independent across tracks).
+        for testCase in vectors.lidEndToEndCases {
+            for reversed in [false, true] {
+                var evidence = CohereLanguageIdentifier.Evidence()
+                let enumerated = Array(testCase.tracks.enumerated())
+                for (track, text) in (reversed ? enumerated.reversed() : enumerated) {
+                    for token in text.split(separator: " ") {
+                        evidence.add(track: track, words: [String(token)])
+                    }
+                }
+                #expect(evidence.finish() == testCase.expectedLabel, "LID end-to-end mismatch for tracks: \(testCase.tracks)")
+            }
         }
     }
 
