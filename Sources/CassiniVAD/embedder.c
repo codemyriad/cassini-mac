@@ -13,6 +13,7 @@ struct CassiniEmbedder {
     OrtSession *session;
     OrtMemoryInfo *memory;
     int has_token_type_ids;
+    unsigned feature_inputs;
 };
 
 static int embedder_checked(CassiniEmbedder *e, OrtStatus *status, char *error, size_t capacity) {
@@ -70,6 +71,11 @@ CassiniEmbedder *cassini_embedder_create(const char *library, const char *model,
         if (name && strcmp(name, "token_type_ids") == 0) {
             e->has_token_type_ids = 1;
         }
+        // The text export keeps required multimodal inputs. Text-only retrieval
+        // supplies zero tokens, each with the graph's fixed feature width of 512.
+        if (name && strcmp(name, "image_features") == 0) e->feature_inputs |= 1;
+        if (name && strcmp(name, "video_features") == 0) e->feature_inputs |= 2;
+        if (name && strcmp(name, "audio_features") == 0) e->feature_inputs |= 4;
         if (name) {
             OrtStatus *free_status = e->api->AllocatorFree(allocator, name);
             if (free_status) e->api->ReleaseStatus(free_status);
@@ -98,12 +104,12 @@ int cassini_embedder_embed(CassiniEmbedder *e,
     }
     int64_t shape[2] = {1, (int64_t)seq_len};
     int64_t token_type_ids[512] = {0};
-    OrtValue *inputs[3] = {0};
+    OrtValue *inputs[6] = {0};
     OrtValue *outputs[1] = {0};
     OrtTensorTypeAndShapeInfo *info = NULL;
-    const char *in_names[3] = {"input_ids", "attention_mask", "token_type_ids"};
+    const char *in_names[6] = {"input_ids", "attention_mask"};
     const char *out_names[1] = {"sentence_embedding"};
-    size_t in_count = e->has_token_type_ids ? 3 : 2;
+    size_t in_count = 2;
     int ok = 0;
 
     #define CHECK(expr) if (!embedder_checked(e, (expr), error, capacity)) goto done
@@ -114,9 +120,22 @@ int cassini_embedder_embed(CassiniEmbedder *e,
         e->memory, (void *)attention_mask, seq_len * sizeof(int64_t),
         shape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &inputs[1]));
     if (e->has_token_type_ids) {
+        in_names[in_count] = "token_type_ids";
         CHECK(e->api->CreateTensorWithDataAsOrtValue(
             e->memory, token_type_ids, seq_len * sizeof(int64_t),
-            shape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &inputs[2]));
+            shape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &inputs[in_count]));
+        in_count++;
+    }
+    const char *feature_names[3] = {"image_features", "video_features", "audio_features"};
+    int64_t feature_shape[2] = {0, 512};
+    float empty_feature = 0;
+    for (unsigned i = 0; i < 3; i++) {
+        if (!(e->feature_inputs & (1u << i))) continue;
+        in_names[in_count] = feature_names[i];
+        CHECK(e->api->CreateTensorWithDataAsOrtValue(
+            e->memory, &empty_feature, 0, feature_shape, 2,
+            ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inputs[in_count]));
+        in_count++;
     }
     CHECK(e->api->Run(e->session, NULL, in_names, (const OrtValue *const *)inputs,
                       in_count, out_names, 1, outputs));
@@ -138,7 +157,7 @@ int cassini_embedder_embed(CassiniEmbedder *e,
     ok = 1;
 done:
     if (info) e->api->ReleaseTensorTypeAndShapeInfo(info);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 6; i++) {
         if (inputs[i]) e->api->ReleaseValue(inputs[i]);
     }
     if (outputs[0]) e->api->ReleaseValue(outputs[0]);

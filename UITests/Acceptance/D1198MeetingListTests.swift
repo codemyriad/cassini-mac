@@ -137,39 +137,26 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             }
 
             window.typeKey(.escape, modifierFlags: [])
-            // NSMenu runs a ~150 ms AppKit fade-out animation before menuDidClose fires.
-            // Wait for that fade before the first capture so we do not burn the 600 ms
-            // budget on a mid-fade screenshot. Measure elapsed time at capture start (and
-            // reuse the cached windowFrame) so slow XCUITest screenshot/AX IPC on hosted
-            // macOS VMs (~300–600 ms) is not charged against the 600 ms settle cap.
-            let settleCapMs = 600
-            let settleCapSeconds = Double(settleCapMs) / 1000.0
-            let escStart = Date()
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-            var captureStart = Date()
+            // NSMenu dismisses asynchronously. Observe the rendered result rather than
+            // budgeting screenshot/AX transport time or sleeping through the fade (D88).
             var escShot = window.screenshot()
             var escImg = try PixelImage(screenshot: escShot, windowFrame: windowFrame)
             var ringCleared = !ringBands.contains(where: { escImg.containsAccentBlue(inPointRect: $0) })
-            while !ringCleared {
-                let remaining = settleCapSeconds - Date().timeIntervalSince(escStart)
-                guard remaining > 0 else { break }
-                if remaining > 0.02 {
-                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
-                }
-                captureStart = Date()
-                escShot = window.screenshot()
-                escImg = try PixelImage(screenshot: escShot, windowFrame: windowFrame)
-                ringCleared = !ringBands.contains(where: { escImg.containsAccentBlue(inPointRect: $0) })
+            if !ringCleared {
+                ringCleared = waitFor({
+                    escShot = window.screenshot()
+                    guard let image = try? PixelImage(screenshot: escShot, windowFrame: windowFrame) else { return false }
+                    escImg = image
+                    return !ringBands.contains(where: { escImg.containsAccentBlue(inPointRect: $0) })
+                }, timeout: 10)
             }
-            let elapsedMs = Int((captureStart.timeIntervalSince(escStart) * 1000).rounded())
-            let totalMs = Int((Date().timeIntervalSince(escStart) * 1000).rounded())
-            print("[D-1198-item12] Post-Esc ring cleared=\(ringCleared) at \(elapsedMs) ms (capture finished \(totalMs) ms, \(scheme))")
+            print("[D-1198-item12] Post-Esc ring cleared=\(ringCleared) (\(scheme))")
             let escAttachment = XCTAttachment(screenshot: escShot)
             escAttachment.name = "b19-item12-after-esc-\(scheme)"
             escAttachment.lifetime = .keepAlways
             add(escAttachment)
-            if !ringCleared || elapsedMs > settleCapMs {
-                failures.append("Context menu ring did not clear after Esc within \(settleCapMs) ms (cleared=\(ringCleared), \(elapsedMs) ms, \(scheme))")
+            if !ringCleared {
+                failures.append("Context menu ring did not clear after Esc (\(scheme))")
             }
         }
 

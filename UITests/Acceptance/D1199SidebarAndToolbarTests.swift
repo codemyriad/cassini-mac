@@ -486,6 +486,15 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 app.typeKey("s", modifierFlags: [.command, .control])
                 app.typeKey("s", modifierFlags: [.command, .control])
                 XCTAssertTrue(waitForElement(importBtn, timeout: 10), "toolbar-import must reappear after reopening sidebar")
+                // Existence can precede the end of the sidebar animation. AppKit's AX
+                // presentation frame is fractional in that interval, so wait for the
+                // requested idle anchor before measuring it. Keep the 1-point contract.
+                XCTAssertTrue(waitFor({
+                    guard importBtn.exists, importBtn.isHittable else { return false }
+                    let frame = importBtn.frame
+                    return abs(frame.minX - idleImportFrame.minX) <= 1.0
+                        && abs(frame.minY - idleImportFrame.minY) <= 1.0
+                }, timeout: 10), "toolbar-import must settle at its idle anchor after reopening sidebar")
                 checkLivePill(scenario: "sidebar-reopened", iteration: iteration)
                 stopRecording()
 

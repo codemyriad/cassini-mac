@@ -33,6 +33,9 @@ final class ModelDownloadConnection: NSObject, CassiniModelDownloadService, @unc
     func installCohereNano(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
         installModel(.cohereNano,destinationBookmark:destinationBookmark,expectedDirectory:expectedDirectory,reply:reply)
     }
+    func installSemanticSearch(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
+        installModel(.semanticSearch,destinationBookmark:destinationBookmark,expectedDirectory:expectedDirectory,reply:reply)
+    }
     private func installModel(_ pin: ModelPin, destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
         lock.lock()
         guard operation == nil else { lock.unlock(); reply(nil,Self.failure(ModelDownloadError.busy)); return }
@@ -67,6 +70,10 @@ final class ModelDownloadConnection: NSObject, CassiniModelDownloadService, @unc
     }
     private static func failure(_ error: Error) -> NSError {
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return NSError(domain:NSCocoaErrorDomain,code:NSUserCancelledError) }
+        if let network = error as? URLError { return network as NSError }
+        let native = error as NSError
+        if native.domain == NSPOSIXErrorDomain, native.code == Int(ENOSPC) { return native }
+        if native.domain == NSCocoaErrorDomain, native.code == NSFileWriteOutOfSpaceError { return native }
         var info: [String:Any] = [NSLocalizedDescriptionKey:String(describing:error)], code = 0
         if case ModelDownloadError.diskSpace(let required,let available) = error {
             code = 1; info["required"] = NSNumber(value:required); info["available"] = NSNumber(value:available)

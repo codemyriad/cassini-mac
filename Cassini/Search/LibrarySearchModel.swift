@@ -23,12 +23,15 @@ import CassiniSearch
     @ObservationIgnored private var indexTask: Task<SearchIndex,Error>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var fixtureSelectionDone = false
-    @ObservationIgnored private let makeIndex: @Sendable (URL) throws -> SearchIndex
+    @ObservationIgnored private let makeIndex: @Sendable (URL, Bool) throws -> SearchIndex
     @ObservationIgnored private let reportFailure: @MainActor (Error) -> Void
     @ObservationIgnored private var errorShown = false
-    init(makeIndex: @escaping @Sendable (URL) throws -> SearchIndex = { cache in
+    init(makeIndex: @escaping @Sendable (URL, Bool) throws -> SearchIndex = { cache, semanticEnabled in
             let embedder: (any TextEmbedder)? = {
-                guard let modelDir = EmbeddingGemmaPin.installedDirectory(),
+                guard semanticEnabled,
+                      let manifest = Bundle.main.url(forResource:"voice-model-manifest",withExtension:"json",subdirectory:"UX"),
+                      let data = try? Data(contentsOf:manifest),
+                      let modelDir = EmbeddingGemmaPin.installedDirectory(in:SemanticModelController.appData,manifest:data),
                       let frameworks = Bundle.main.privateFrameworksURL
                 else { return nil }
                 let ort = frameworks.appendingPathComponent("libonnxruntime.1.23.2.dylib")
@@ -41,6 +44,28 @@ import CassiniSearch
         self.makeIndex = makeIndex; self.reportFailure = reportFailure
     }
     var selected: SearchHit? { hits.first { $0.id == selectedID } }
+    private var cacheDirectory: URL {
+        LibraryStore.shared.context.screenshot ? FileManager.default.temporaryDirectory.appendingPathComponent("CassiniSearchFixture-\(ProcessInfo.processInfo.processIdentifier)") :
+            FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("MeetingSearch-v1")
+    }
+    /// Downloads and removal can happen after the first search. All later queries wait for
+    /// the old foreground/background work to drain before opening the same SQLite cache.
+    func modelAvailabilityChanged(installed: Bool) async {
+        let previousQuery = task, previousIndex = indexTask
+        previousQuery?.cancel(); generation &+= 1
+        hits = []; selectedID = nil
+        let create = makeIndex, cache = cacheDirectory
+        let replacement = Task.detached {
+            let old = try? await previousIndex?.value
+            await old?.stopDenseIndexing()
+            await previousQuery?.value
+            await old?.shutdown()
+            return try create(cache, installed)
+        }
+        indexTask = replacement
+        _ = try? await replacement.value
+        refresh()
+    }
     var hasActiveFilters: Bool { speaker != nil || date != .any || starred || own }
     var names: [String] { SearchIndex.names(meetings) }
     var count: String { LibraryFormat.searchCount(places:Int64(hits.count),meetings:Int64(Set(hits.map(\.meetingKey)).count)) }
@@ -73,10 +98,9 @@ import CassiniSearch
         let revision = generation, snapshot = meetings, query = query, filter = SearchFilter(speaker:speaker,date:date,own:own,starredKeys:starred ? LibraryStore.shared.preferences.starredKeys : nil)
         let context = LibraryStore.shared.context, now = context.now ?? Date(), zone = context.timeZone
         if indexTask == nil {
-            let cache = context.screenshot ? FileManager.default.temporaryDirectory.appendingPathComponent("CassiniSearchFixture-\(ProcessInfo.processInfo.processIdentifier)") :
-                FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("MeetingSearch-v1")
+            let cache = cacheDirectory
             let create = makeIndex
-            indexTask = Task.detached { try create(cache) }
+            indexTask = Task.detached { try create(cache, true) }
         }
         let ready = indexTask!
         searching = true
@@ -98,6 +122,12 @@ import CassiniSearch
                 }
                 #endif
                 searching = false; errorShown = false
+                await index.waitForDenseIndexing()
+                try Task.checkCancellation()
+                let denseResults = try await index.search(query,filter:filter,now:now,timeZone:zone)
+                guard !Task.isCancelled, revision == generation else { return }
+                hits = denseResults
+                if let selectedID, !denseResults.contains(where: { $0.id == selectedID }) { self.selectedID = nil }
             } catch is CancellationError {} catch {
                 guard !Task.isCancelled, revision == generation else { return }
                 indexTask = nil // A failed initialization must not poison later queries.

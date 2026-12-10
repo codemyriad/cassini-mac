@@ -2,6 +2,7 @@
 import Foundation
 
 public extension ModelPin {
+    static let semanticSearch = Self(id:"embeddinggemma-2-text-int8",sourceSHA256:"89cef0454bc6e723f9f7fc53df0e2c881ba672fd00d8678c02d677f0b1ebee2c")
     static let savedVoices = Self(id:"campplus-voxceleb-16k",sourceSHA256:"357a834f702b80161e5b981182c038e18553c1f2ca752ed6cec2052365d4129b")
     static let parakeetUltra = Self(id:"parakeet-ultra-0.6b-int8-v2",sourceSHA256:"50c15b94ea9cb1c2f8dbcdcbc0f15b450169154deeb206923cb5388f60892366")
     /// Only for retiring the previously shipped installation after v2 verifies.
@@ -14,6 +15,7 @@ public extension ModelPin {
     func install(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void)
     func installVoices(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void)
     func installCohereNano(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void)
+    func installSemanticSearch(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void)
     func cancel()
     #if DEBUG
     func probeEnvironment(port: UInt16, destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (Bool,Bool,NSError?) -> Void)

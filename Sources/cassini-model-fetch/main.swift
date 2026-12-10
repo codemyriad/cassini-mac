@@ -11,9 +11,11 @@ if arguments.last == "--voices" {
     pin = .savedVoices; arguments.removeLast()
 } else if arguments.last == "--cohere-nano" {
     pin = .cohereNano; arguments.removeLast()
+} else if arguments.last == "--semantic-search" {
+    pin = .semanticSearch; arguments.removeLast()
 }
 guard arguments.count == 2, arguments[0] == "--output" else {
-    fputs("Usage: cassini-model-fetch --output APP_DATA_DIRECTORY [--voices|--cohere-nano]\n",stderr); exit(64)
+    fputs("Usage: cassini-model-fetch --output APP_DATA_DIRECTORY [--voices|--cohere-nano|--semantic-search]\n",stderr); exit(64)
 }
 do {
     let output = URL(fileURLWithPath:arguments[1],isDirectory:true)

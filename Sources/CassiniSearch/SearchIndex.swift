@@ -108,6 +108,11 @@ public actor SearchIndex {
         }
         return names.values.sorted { $0.compare($1,options:[.caseInsensitive,.numeric],locale:Locale(identifier:"en_GB")) == .orderedAscending }
     }
+    public func shutdown() async { await semantic.shutdown() }
+    public func stopDenseIndexing() async { await semantic.stopDenseIndexing() }
+
+    /// Let the UI show lexical results immediately, then refresh when dense rows are published.
+    public func waitForDenseIndexing() async { await semantic.waitForDenseIndexing() }
     public func replace(_ snapshot: [LibraryMeeting], visibleKeys: Set<String>? = nil, embedSynchronously: Bool = false) async throws {
         await semantic.attachCoordinator()
         let incoming = Dictionary(uniqueKeysWithValues:snapshot.map { ($0.libraryKey,$0) })

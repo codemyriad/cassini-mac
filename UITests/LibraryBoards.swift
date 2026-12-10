@@ -1111,6 +1111,9 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(text("Transcription",in:window))
         XCTAssertTrue(text("Transcribed on this computer. Your meetings never leave it.",in:window))
         XCTAssertTrue(window.buttons["settings-download-parakeet"].waitForExistence(timeout:5))
+        XCTAssertTrue(window.descendants(matching:.any).matching(identifier:"settings-semantic-row").firstMatch.waitForExistence(timeout:5))
+        XCTAssertTrue(window.buttons["settings-download-semantic"].exists)
+        XCTAssertFalse(window.buttons["settings-remove-semantic"].exists)
         XCTAssertTrue(text("Parakeet Ultra",in:window)); XCTAssertFalse(text("Tell speakers apart",in:window))
         let parakeet = window.radioButtons["settings-parakeet-radio"]
         XCTAssertTrue(parakeet.waitForExistence(timeout:5),app.debugDescription)
