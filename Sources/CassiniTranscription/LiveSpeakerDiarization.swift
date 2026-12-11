@@ -43,39 +43,61 @@ public enum LiveSpeakerTrackResolver {
         )
     }
 
-    /// Returns `true` when `track` carries mixed multi-speaker audio eligible for Tier 2
-    /// streaming Sortformer diarization (`system` audio, unseparated `media` without a
-    /// DOM participant name, or single-track room-mic recording without remote tracks).
+    /// Returns `true` when `track` belongs to a D24 / D121 diarization-eligible group
+    /// across the complete session layout in `manifest` (including silent tracks and
+    /// `sourceTrackId` grouping).
     public static func isMixedAudioTrack(_ track: RecordingTrack, in manifest: RecordingManifest) -> Bool {
-        if track.kind == "system" {
-            return true
+        func makeInput(_ t: RecordingTrack) -> D24Diarization.GroupTrackInput {
+            let participantName = LibraryAudioTrack.participantName(
+                label: t.label,
+                labelSource: t.labelSource,
+                kind: t.kind
+            )
+            return D24Diarization.GroupTrackInput(
+                id: t.id,
+                kind: t.kind,
+                sourceTrackId: t.sourceTrackId,
+                participantName: participantName,
+                labelSource: t.labelSource,
+                startOffsetMs: Int64((t.startOffsetMs ?? 0).rounded()),
+                frames: Int64(t.frames),
+                sampleRate: t.sampleRate
+            )
         }
-        if ["microphone", "local"].contains(track.kind) {
-            // Room-mic call: only local microphone track(s), no separate remote/system tracks.
-            let hasRemoteOrSystem = manifest.tracks.contains {
-                !["microphone", "local"].contains($0.kind)
-            }
-            return !hasRemoteOrSystem
+        var inputs = manifest.tracks.map(makeInput)
+        if !manifest.tracks.contains(where: { $0.id == track.id }) {
+            inputs.append(makeInput(track))
         }
-        let participantName = LibraryAudioTrack.participantName(
-            label: track.label,
-            labelSource: track.labelSource,
-            kind: track.kind
-        )
-        return participantName == nil
+        let groups = D24Diarization.groupTracks(origin: "own", tracks: inputs)
+        return groups.first(where: { $0.tracks.contains(track.id) })?.eligible ?? false
     }
 }
 
-/// One diarized speech span in 16 kHz mono track-local samples.
+/// One diarized speech span in 16 kHz mono track-local samples, optionally carrying
+/// native float32 seconds from the diarizer backend for exact D24 turn normalization.
 public struct LiveDiarizationSpan: Codable, Equatable, Sendable {
     public let startSample: Int
     public let endSample: Int
     public let speakerCluster: Int32
+    /// Native backend start time in seconds (float32-precision), preserved verbatim for D24
+    /// `truncate(Double(Float(seconds)) * 1000)` normalization without sample-rounding drift.
+    public let startSeconds: Double?
+    /// Native backend end time in seconds (float32-precision), preserved verbatim for D24
+    /// `truncate(Double(Float(seconds)) * 1000)` normalization without sample-rounding drift.
+    public let endSeconds: Double?
 
-    public init(startSample: Int, endSample: Int, speakerCluster: Int32) {
+    public init(
+        startSample: Int,
+        endSample: Int,
+        speakerCluster: Int32,
+        startSeconds: Double? = nil,
+        endSeconds: Double? = nil
+    ) {
         self.startSample = startSample
         self.endSample = endSample
         self.speakerCluster = speakerCluster
+        self.startSeconds = startSeconds
+        self.endSeconds = endSeconds
     }
 }
 
@@ -221,7 +243,11 @@ public struct LiveDiarizationSnapshot: Codable, Equatable, Sendable {
         feed("\(groupedPCMSampleCount)")
         feed(isBatchEquivalent ? "batch-eq:1" : "batch-eq:0")
         for span in spans {
-            feed("\(span.startSample):\(span.endSample):\(span.speakerCluster)")
+            if let s = span.startSeconds, let e = span.endSeconds {
+                feed("\(span.startSample):\(span.endSample):\(span.speakerCluster):\(s.bitPattern):\(e.bitPattern)")
+            } else {
+                feed("\(span.startSample):\(span.endSample):\(span.speakerCluster)")
+            }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }

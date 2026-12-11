@@ -154,13 +154,13 @@ struct LiveSpeakerDiarizationTests {
 
     @Test func tier1ResolvesYouCompanionParticipantAndOthersAndClassifiesMixedTracks() {
         let mic = RecordingTrack(id: "mic", label: "MacBook Pro Mic", kind: "microphone", file: "track-mic.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: 16_000, labelSource: "device")
-        let alex = RecordingTrack(id: "r1", label: "Alex Rivera", kind: "media", file: "track-r1.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: 16_000, labelSource: "dom", sourceTrackId: "remote-alex")
-        let unnamedRemote = RecordingTrack(id: "r2", label: "tab-audio-2", kind: "media", file: "track-r2.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: 16_000, labelSource: "browser", sourceTrackId: "remote-2")
+        let alex = RecordingTrack(id: "r1", label: "Alex Rivera", kind: "remote", file: "track-r1.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: 16_000, labelSource: "dom", sourceTrackId: "remote-alex")
+        let wholeTabMedia = RecordingTrack(id: "r2", label: "tab-audio-2", kind: "media", file: "track-r2.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: 16_000, labelSource: "browser", sourceTrackId: "remote-2")
         let system = RecordingTrack(id: "sys", label: "System Audio", kind: "system", file: "track-sys.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: 16_000, labelSource: "device")
 
         let multiTrackManifest = RecordingManifest(
             version: 1, id: UUID(), createdAt: Date(), title: "Call", source: "chromium", state: "recording", problem: nil,
-            tracks: [mic, alex, unnamedRemote, system]
+            tracks: [mic, alex, wholeTabMedia, system]
         )
         let roomMicManifest = RecordingManifest(
             version: 1, id: UUID(), createdAt: Date(), title: "Room", source: "native", state: "recording", problem: nil,
@@ -177,7 +177,7 @@ struct LiveSpeakerDiarizationTests {
         #expect(alexInfo.name == "Alex Rivera")
         #expect(alexInfo.provenance == .track)
 
-        let unnamedInfo = LiveSpeakerTrackResolver.resolveTrackSpeaker(track: unnamedRemote, youLabel: "You", othersLabel: "Others", colourIndex: 2)
+        let unnamedInfo = LiveSpeakerTrackResolver.resolveTrackSpeaker(track: wholeTabMedia, youLabel: "You", othersLabel: "Others", colourIndex: 2)
         #expect(unnamedInfo.id == "track-remote-2")
         #expect(unnamedInfo.name == "Others")
 
@@ -185,10 +185,10 @@ struct LiveSpeakerDiarizationTests {
         #expect(sysInfo.id == "others")
         #expect(sysInfo.name == "Others")
 
-        // Mixed-track eligibility: system and unnamed media are mixed; per-participant DOM track is NOT mixed.
+        // Mixed-track eligibility: system and whole-tab media are mixed; per-participant DOM remote track is NOT mixed.
         #expect(!LiveSpeakerTrackResolver.isMixedAudioTrack(mic, in: multiTrackManifest))
         #expect(!LiveSpeakerTrackResolver.isMixedAudioTrack(alex, in: multiTrackManifest))
-        #expect(LiveSpeakerTrackResolver.isMixedAudioTrack(unnamedRemote, in: multiTrackManifest))
+        #expect(LiveSpeakerTrackResolver.isMixedAudioTrack(wholeTabMedia, in: multiTrackManifest))
         #expect(LiveSpeakerTrackResolver.isMixedAudioTrack(system, in: multiTrackManifest))
         // Single-track room-mic IS eligible for Tier 2 mixed-audio diarization.
         #expect(LiveSpeakerTrackResolver.isMixedAudioTrack(mic, in: roomMicManifest))
@@ -520,7 +520,7 @@ struct LiveSpeakerDiarizationTests {
         try Self.writeWAV(url: dir.appendingPathComponent("track-remote.wav"), samples: speechWave)
 
         let micTrack = RecordingTrack(id: "mic", label: "Mic", kind: "microphone", file: "track-mic.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: UInt64(speechWave.count), labelSource: "device")
-        let remoteBefore = RecordingTrack(id: "remote", label: "track-1", kind: "media", file: "track-remote.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 100, frames: UInt64(speechWave.count), labelSource: "browser", sourceTrackId: "remote-1")
+        let remoteBefore = RecordingTrack(id: "remote", label: "track-1", kind: "remote", file: "track-remote.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 100, frames: UInt64(speechWave.count), labelSource: "browser", sourceTrackId: "remote-1")
         try Self.writeSessionJSON(directory: dir, id: sessionId, tracks: [micTrack, remoteBefore])
 
         // Enable Tier 2 diarization with a 2 s window so the remote track receives a `live-remote-spk-1`
@@ -572,7 +572,7 @@ struct LiveSpeakerDiarizationTests {
         #expect(preRenameSpeaker.provenance == .auto)
 
         // Browser Companion discovers authoritative DOM participant name "Chris" mid-recording.
-        let remoteAfter = RecordingTrack(id: "remote", label: "Chris", kind: "media", file: "track-remote.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 100, frames: UInt64(speechWave.count), labelSource: "dom", sourceTrackId: "remote-1")
+        let remoteAfter = RecordingTrack(id: "remote", label: "Chris", kind: "remote", file: "track-remote.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 100, frames: UInt64(speechWave.count), labelSource: "dom", sourceTrackId: "remote-1")
         try Self.writeSessionJSON(directory: dir, id: sessionId, tracks: [micTrack, remoteAfter])
         _ = try follower.step()
 
@@ -1400,5 +1400,186 @@ struct LiveSpeakerDiarizationTests {
             #expect(snap.count == 1)
             #expect(snap[0].speakerId == "live-sys-spk-1")
         }
+    }
+
+    // MARK: - Finding 4: D121 Session-Wide Remote-Group Eligibility & Mid-Recording Changes
+
+    @Test func liveEligibilityMatchesD121AcrossMultipleRemoteGroupsSilentTracksAndSourceTrackId() {
+        let mic = RecordingTrack(id: "mic", label: "Mic", kind: "microphone", file: "track-mic.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: 16_000, labelSource: "device")
+        let remoteA = RecordingTrack(id: "r1", label: "Remote 1", kind: "remote", file: "track-r1.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: 16_000, labelSource: "browser", sourceTrackId: "wire-1")
+        let remoteB = RecordingTrack(id: "r2", label: "Remote 2", kind: "remote", file: "track-r2.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: 0, labelSource: "browser", sourceTrackId: "wire-2")
+        let remoteASpan2 = RecordingTrack(id: "r1b", label: "Remote 1", kind: "remote", file: "track-r1b.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 5_000, frames: 16_000, labelSource: "browser", sourceTrackId: "wire-1")
+        let remoteASpan2Named = RecordingTrack(id: "r1b", label: "Alice", kind: "remote", file: "track-r1b.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 5_000, frames: 16_000, labelSource: "dom", sourceTrackId: "wire-1")
+        let system = RecordingTrack(id: "sys", label: "System", kind: "system", file: "track-sys.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: 16_000, labelSource: "device")
+
+        // 1. Multiple unnamed remote groups (even when one is silent / 0 frames) -> BOTH ineligible (D121);
+        //    system track remains eligible.
+        let multiRemote = RecordingManifest(
+            version: 1, id: UUID(), createdAt: Date(), title: "SFU", source: "chromium", state: "recording", problem: nil,
+            tracks: [mic, remoteA, remoteB, system]
+        )
+        #expect(!LiveSpeakerTrackResolver.isMixedAudioTrack(mic, in: multiRemote))
+        #expect(!LiveSpeakerTrackResolver.isMixedAudioTrack(remoteA, in: multiRemote))
+        #expect(!LiveSpeakerTrackResolver.isMixedAudioTrack(remoteB, in: multiRemote))
+        #expect(LiveSpeakerTrackResolver.isMixedAudioTrack(system, in: multiRemote))
+
+        // 2. Two spans sharing the same `sourceTrackId` form ONE remote group -> eligible while unnamed.
+        let singleGrouped = RecordingManifest(
+            version: 1, id: UUID(), createdAt: Date(), title: "Single Remote", source: "chromium", state: "recording", problem: nil,
+            tracks: [mic, remoteA, remoteASpan2]
+        )
+        #expect(LiveSpeakerTrackResolver.isMixedAudioTrack(remoteA, in: singleGrouped))
+        #expect(LiveSpeakerTrackResolver.isMixedAudioTrack(remoteASpan2, in: singleGrouped))
+
+        // 3. Once any span in that `sourceTrackId` group has a DOM name, the whole group becomes ineligible.
+        let namedGrouped = RecordingManifest(
+            version: 1, id: UUID(), createdAt: Date(), title: "Named Remote", source: "chromium", state: "recording", problem: nil,
+            tracks: [mic, remoteA, remoteASpan2Named]
+        )
+        #expect(!LiveSpeakerTrackResolver.isMixedAudioTrack(remoteA, in: namedGrouped))
+        #expect(!LiveSpeakerTrackResolver.isMixedAudioTrack(remoteASpan2Named, in: namedGrouped))
+    }
+
+    @Test func midRecordingSecondRemoteTrackInvalidatesLiveDiarizationAndReassignsSegments() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cassini-d121-live-change-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sessionId = UUID()
+        let speechWave = [Float](repeating: 0.0, count: 16_000)
+            + [Float](repeating: 0.35, count: 16_000)
+            + [Float](repeating: 0.0, count: 16_000)
+        try Self.writeWAV(url: dir.appendingPathComponent("track-mic.wav"), samples: [Float](repeating: 0.0, count: 16_000))
+        try Self.writeWAV(url: dir.appendingPathComponent("track-r1.wav"), samples: speechWave)
+
+        let mic = RecordingTrack(id: "mic", label: "Mic", kind: "microphone", file: "track-mic.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: 16_000, labelSource: "device")
+        let remote1 = RecordingTrack(id: "r1", label: "Remote 1", kind: "remote", file: "track-r1.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: UInt64(speechWave.count), labelSource: "browser", sourceTrackId: "wire-1")
+        try Self.writeSessionJSON(directory: dir, id: sessionId, tracks: [mic, remote1])
+
+        let diarizer = MockDiarizerBackend { samples in
+            [LiveDiarizationSpan(startSample: 0, endSample: samples.count, speakerCluster: 0)]
+        }
+        let coordinator = LiveDiarizationCoordinator(
+            config: LiveDiarizationConfig(sampleRate: 16_000, windowSamples: 2 * 16_000, stepSamples: 1 * 16_000),
+            diarizer: diarizer,
+            uiLanguage: .en
+        )
+        let store = LiveTranscriptStore()
+        let folderKey = dir.path
+        let follower = try SessionFollower(
+            directory: dir,
+            modelIdentity: "test-asr@d121",
+            youLabel: "You",
+            othersLabel: "Others",
+            diarizationCoordinator: coordinator,
+            makeDetector: { ConstantSpeechDetector() },
+            recognize: { _ in WhistleTranscript(text: "Hello from remote", language: "en", words: []) },
+            onSegment: { seg in store.append(seg, for: folderKey) },
+            onSpeakerUpdate: { info in store.updateSpeaker(info, for: folderKey) },
+            onSegmentSpeakerReassignment: { assignments in store.reassignSegmentSpeakers(assignments, for: folderKey) }
+        )
+
+        // Initially lone unnamed remote track -> eligible -> diarizer runs and emits provisional cluster.
+        while try follower.step() {}
+        let initialSnap = store.snapshot(for: folderKey)
+        let remoteSeg = try #require(initialSnap.first { $0.trackId == "r1" })
+        #expect(store.resolvedSpeaker(for: remoteSeg, in: folderKey)?.id == "live-r1-spk-1")
+        let callsBeforeSecondRemote = diarizer.callCount
+        #expect(callsBeforeSecondRemote >= 1)
+
+        // Second unnamed (even silent / 0-frame) remote track appears in session.json ->
+        // remote-group count becomes 2 -> D121 disables diarization on r1 and reassigns its segment
+        // back to the authoritative track speaker `track-wire-1`.
+        let silentRemote2 = RecordingTrack(id: "r2", label: "Remote 2", kind: "remote", file: "track-r2.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 3_000, frames: 0, labelSource: "browser", sourceTrackId: "wire-2")
+        try Self.writeSessionJSON(directory: dir, id: sessionId, tracks: [mic, remote1, silentRemote2])
+        _ = try follower.step()
+
+        let resolvedAfter = try #require(store.resolvedSpeaker(for: remoteSeg, in: folderKey))
+        #expect(resolvedAfter.id == "track-wire-1")
+        #expect(resolvedAfter.provenance == .track)
+        #expect(follower.takeLiveDiarizationSnapshots()["r1"] == nil)
+        #expect(diarizer.callCount == callsBeforeSecondRemote)
+    }
+
+    // MARK: - Finding 5: Coordinator -> LiveTranscriptStore Voice Invalidation
+
+    @Test func liveTranscriptStoreAppliesAuthoritativeVoiceForgetWhileBlockingStaleSegmentDowngrade() async throws {
+        let voicesDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cassini-live-forget-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: voicesDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: voicesDir) }
+
+        let aliceEmb = Self.unitVector(axis: 0)
+        let voiceStore = SavedVoicesStore(directory: voicesDir)
+        let snap0 = try await voiceStore.snapshot()
+        let voiceId = try await voiceStore.enroll(
+            name: "Alice",
+            embedding: aliceEmb,
+            seconds: 5.0,
+            generation: snap0.generation,
+            clip: VoiceClip(meeting: UUID().uuidString, speaker: "others~1", startMs: 0, endMs: 5000)
+        )
+        let snap1 = try await voiceStore.snapshot()
+        let initialVoices = snap1.voices
+
+        let store = LiveTranscriptStore()
+        let folder = "/tmp/live-forget-e2e"
+
+        let diarizer = MockDiarizerBackend { samples in
+            [LiveDiarizationSpan(startSample: 0, endSample: samples.count, speakerCluster: 0)]
+        }
+        let voiceBackend = MockVoiceEmbeddingBackend { _ in aliceEmb }
+        let coordinator = LiveDiarizationCoordinator(
+            config: LiveDiarizationConfig(
+                sampleRate: 16_000,
+                windowSamples: 2 * 16_000,
+                stepSamples: 1 * 16_000,
+                minCleanSpeechSamplesForVoiceMatch: 1 * 16_000,
+                maxVoiceClipSamples: 4 * 16_000
+            ),
+            diarizer: diarizer,
+            voiceBackend: voiceBackend,
+            savedVoices: initialVoices,
+            voicesDirectory: voicesDir,
+            uiLanguage: .en
+        )
+
+        // 1. Coordinator matches Alice and updates the store; existing segment resolves to Alice (.auto).
+        let matchUpdates = coordinator.appendSamples([Float](repeating: 0.3, count: 2 * 16_000), for: "sys", sheddingLevel: .full)
+        for u in matchUpdates { store.updateSpeaker(u, for: folder) }
+        let matchedSpeaker = try #require(coordinator.speakerForSegment(trackId: "sys", startSample: 0, endSample: 16_000))
+        #expect(matchedSpeaker.provenance == .auto)
+        #expect(matchedSpeaker.name == "Alice")
+
+        let seg1 = LiveTranscriptSegment(key: "seg-1", trackId: "sys", startMs: 0, endMs: 1_000, text: "Hello", speaker: matchedSpeaker)
+        #expect(store.append(seg1, for: folder))
+        #expect(store.resolvedSpeaker(for: seg1, in: folder)?.name == "Alice")
+        #expect(store.resolvedSpeaker(for: seg1, in: folder)?.provenance == .auto)
+
+        // 2. Stale segment arriving with old provisional speaker MUST NOT downgrade `.auto`.
+        let staleProvisional = LiveSpeakerInfo(id: matchedSpeaker.id, name: "Speaker 1", provenance: .provisional, colourIndex: 0)
+        let staleSeg = LiveTranscriptSegment(key: "seg-2", trackId: "sys", startMs: 500, endMs: 1_500, text: "Late", speaker: staleProvisional)
+        #expect(store.append(staleSeg, for: folder))
+        #expect(store.resolvedSpeaker(for: seg1, in: folder)?.name == "Alice")
+        #expect(store.resolvedSpeaker(for: seg1, in: folder)?.provenance == .auto)
+
+        // 3. Saved voice is forgotten -> coordinator emits provisional replacement -> store MUST apply it!
+        try await voiceStore.forget(voiceId)
+        let forgetUpdates = coordinator.refreshSavedVoices()
+        #expect(!forgetUpdates.isEmpty)
+        for u in forgetUpdates {
+            #expect(store.updateSpeaker(u, for: folder))
+        }
+        let afterForget1 = try #require(store.resolvedSpeaker(for: seg1, in: folder))
+        #expect(afterForget1.provenance == .provisional)
+        #expect(afterForget1.name == "Speaker 1")
+        #expect(afterForget1.voiceId == nil)
+        #expect(!afterForget1.isAutoRecognised)
+
+        // Subsequent segment also displays the provisional label (not stale Alice).
+        let afterForget2 = try #require(store.resolvedSpeaker(for: staleSeg, in: folder))
+        #expect(afterForget2.provenance == .provisional)
+        #expect(afterForget2.name == "Speaker 1")
     }
 }

@@ -641,4 +641,323 @@ import Testing
         let forgottenSpeakers = try #require(forgottenMeta["speakers"] as? [[String: Any]])
         #expect(forgottenSpeakers.contains { ($0["provenance"] as? String) == "recognised" } == false)
     }
+
+    // MARK: - Finding 1: ParakeetEngine float32 -> D24 Normalization Conformance
+
+    @Test func parakeetBackendConversionPreservesFloat32TruncationForD24WordAttribution() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cassini-d24-f32-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Native float32 0.35 is 0.3499999940395355..., so D24 truncation produces 349 ms,
+        // NOT 350 ms (which sample rounding `round(0.35 * 16000) = 5600 -> 5600 * 1000 / 16000 = 350` produced).
+        let boundary = Double(Float(0.35))
+        let rawSherpaSpans = [
+            SherpaDiarizationSpan(startSeconds: Double(Float(0.0)), endSeconds: boundary, speakerIndex: 0),
+            SherpaDiarizationSpan(startSeconds: boundary, endSeconds: Double(Float(1.0)), speakerIndex: 1),
+        ]
+        let converted = NemotronDiarizationEngine.convertToLiveSpans(rawSherpaSpans, sampleCount: 16_000)
+        let normalized = D24Diarization.normalizeSpans(converted, durationMs: 1_000)
+        #expect(normalized == [
+            D24Diarization.Turn(speaker: 0, startMs: 0, endMs: 349),
+            D24Diarization.Turn(speaker: 1, startMs: 349, endMs: 1_000),
+        ])
+
+        // A word spanning 300–400 ms has 49 ms overlap with speaker 0 and 51 ms with speaker 1 -> `others~2`.
+        // Sample rounding (350 ms) would produce a 50/50 tie and misattribute it to `others~1`.
+        let directApplied = D24Diarization.applyGroup(
+            groupId: "others",
+            turns: normalized,
+            words: [
+                .init(startMs: 100, endMs: 200),
+                .init(startMs: 300, endMs: 400),
+                .init(startMs: 600, endMs: 700),
+            ]
+        )
+        #expect(directApplied.conclusive)
+        #expect(directApplied.wordSpeakerIds == ["others~1", "others~2", "others~2"])
+
+        // End-to-end through MeetingTranscriber.run using the exact backend conversion path.
+        // Use 1.5 s (> 32 D56 32 ms frames) so the track is not classified as silent.
+        let pcm = Self.makePCM16Speech(seconds: 1.5, freqHz: 440)
+        let meetingDir = try Self.makeSavedMeeting(in: root, tracks: [
+            (id: "sys", kind: "system", sourceTrackId: nil, label: "System", labelSource: "device", startOffsetMs: 0, pcm: pcm),
+        ])
+        let diarizer = StubDiarizer { samples in
+            NemotronDiarizationEngine.convertToLiveSpans(
+                [
+                    SherpaDiarizationSpan(startSeconds: Double(Float(0.0)), endSeconds: boundary, speakerIndex: 0),
+                    SherpaDiarizationSpan(startSeconds: boundary, endSeconds: Double(Float(1.5)), speakerIndex: 1),
+                ],
+                sampleCount: samples.count
+            )
+        }
+        let ctx = MeetingTranscriber.FinalDiarizationContext(
+            diarizer: diarizer,
+            config: LiveDiarizationConfig(minDurationOnSeconds: 0.3, minDurationOffSeconds: 0.5)
+        )
+        try MeetingTranscriber.run(
+            directory: meetingDir,
+            detector: FixedSpeechDetector(),
+            model: "test-model",
+            modelIdentity: "test-model@1",
+            initialETA: 0.1,
+            me: "Me",
+            others: "The others",
+            uiLanguage: .en,
+            diarization: ctx,
+            recognize: { _ in
+                WhistleTranscript(text: "one boundary two", language: "en", words: [
+                    .init(word: "one", start: 0.1, end: 0.2, probability: 0.99),
+                    .init(word: "boundary", start: 0.3, end: 0.4, probability: 0.99),
+                    .init(word: "two", start: 0.6, end: 0.7, probability: 0.99),
+                ])
+            }
+        )
+
+        let turnsDoc = try #require(D24Diarization.SpeakerTurnsDocument.load(from: meetingDir))
+        #expect(turnsDoc.groups.first?.turns == [
+            D24Diarization.Turn(speaker: 0, startMs: 0, endMs: 349),
+            D24Diarization.Turn(speaker: 1, startMs: 349, endMs: 1_500),
+        ])
+        struct Sidecar: Decodable { let items: [LibraryTranscriptItem] }
+        let sidecar = try JSONDecoder().decode(Sidecar.self, from: Data(contentsOf: meetingDir.appendingPathComponent("transcript.json")))
+        let boundaryWord = try #require(sidecar.items.first { $0.text == "boundary" })
+        #expect(boundaryWord.speaker == "others~2")
+    }
+
+    // MARK: - Finding 2: Stored Turns PCM SHA-256 Validation & Legacy Invalidation
+
+    @Test func storedTurnsValidateGroupedPCMSha256AndInvalidateLegacyEntries() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cassini-d24-pcm-cache-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let audioA = Self.makePCM16Speech(seconds: 2.0, freqHz: 220)
+        let audioB = Self.makePCM16Speech(seconds: 2.0, freqHz: 880)
+        #expect(audioA.count == audioB.count)
+        #expect(audioA != audioB)
+
+        let meetingDir = try Self.makeSavedMeeting(in: root, tracks: [
+            (id: "sys", kind: "system", sourceTrackId: nil, label: "System", labelSource: "device", startOffsetMs: 0, pcm: audioA),
+        ])
+
+        final class CountingDiarizer: LiveDiarizerBackend, @unchecked Sendable {
+            let modelIdentity = "nemotron-3-diarization-int8@cache-test"
+            var callCount = 0
+            var swapped = false
+            func diarize(samples: [Float]) throws -> [LiveDiarizationSpan] {
+                callCount += 1
+                let mid = samples.count / 2
+                if swapped {
+                    return [
+                        LiveDiarizationSpan(startSample: 0, endSample: mid, speakerCluster: 1),
+                        LiveDiarizationSpan(startSample: mid, endSample: samples.count, speakerCluster: 0),
+                    ]
+                }
+                return [
+                    LiveDiarizationSpan(startSample: 0, endSample: mid, speakerCluster: 0),
+                    LiveDiarizationSpan(startSample: mid, endSample: samples.count, speakerCluster: 1),
+                ]
+            }
+        }
+
+        func resetTranscriptToQueued(_ dir: URL) throws {
+            let metaURL = dir.appendingPathComponent("meeting.json")
+            let rawData = try Data(contentsOf: metaURL)
+            let parsed = try JSONSerialization.jsonObject(with: rawData)
+            var obj = try #require(parsed as? [String: Any])
+            obj["transcript"] = ["status": "queued", "model": NSNull(), "reference": NSNull()]
+            let data = try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
+            try data.write(to: metaURL, options: .atomic)
+        }
+
+        let diarizer = CountingDiarizer()
+        let config = LiveDiarizationConfig(minDurationOnSeconds: 0.3, minDurationOffSeconds: 0.5)
+        let ctx = MeetingTranscriber.FinalDiarizationContext(diarizer: diarizer, config: config)
+        let recognize: ([Float]) -> WhistleTranscript = { _ in
+            WhistleTranscript(text: "first second", language: "en", words: [
+                .init(word: "first", start: 0.2, end: 0.5, probability: 0.99),
+                .init(word: "second", start: 1.2, end: 1.5, probability: 0.99),
+            ])
+        }
+
+        // 1. Initial run populates `speaker-turns.json` with `inputSHA256`.
+        try MeetingTranscriber.run(
+            directory: meetingDir, detector: FixedSpeechDetector(), model: "test-model",
+            modelIdentity: "test-model@1", initialETA: 0.1, uiLanguage: .en, diarization: ctx, recognize: recognize
+        )
+        #expect(diarizer.callCount == 1)
+        let docA = try #require(D24Diarization.SpeakerTurnsDocument.load(from: meetingDir))
+        let shaA = try #require(docA.groups.first?.inputSHA256)
+        #expect(shaA.count == 64)
+
+        // 2. Re-run with identical audio hits cache (diarizer NOT called again).
+        try resetTranscriptToQueued(meetingDir)
+        try MeetingTranscriber.run(
+            directory: meetingDir, detector: FixedSpeechDetector(), model: "test-model",
+            modelIdentity: "test-model@1", initialETA: 0.1, uiLanguage: .en, diarization: ctx, recognize: recognize
+        )
+        #expect(diarizer.callCount == 1)
+
+        // 3. Replace WAV payload with DIFFERENT audio of the EXACT same duration -> cache MUST miss!
+        let wavURL = try #require(
+            FileManager.default.contentsOfDirectory(at: meetingDir, includingPropertiesForKeys: nil)
+                .first { $0.pathExtension == "wav" }
+        )
+        let originalWav = try Data(contentsOf: wavURL)
+        var replacedWav = Data(originalWav.prefix(44))
+        replacedWav.append(audioB)
+        try replacedWav.write(to: wavURL, options: .atomic)
+        diarizer.swapped = true
+        try resetTranscriptToQueued(meetingDir)
+        try MeetingTranscriber.run(
+            directory: meetingDir, detector: FixedSpeechDetector(), model: "test-model",
+            modelIdentity: "test-model@1", initialETA: 0.1, uiLanguage: .en, diarization: ctx, recognize: recognize
+        )
+        #expect(diarizer.callCount == 2)
+        let docB = try #require(D24Diarization.SpeakerTurnsDocument.load(from: meetingDir))
+        let shaB = try #require(docB.groups.first?.inputSHA256)
+        #expect(shaB != shaA)
+        #expect(docB.groups.first?.turns.first?.speaker == 1)
+
+        // 4. Legacy `speaker-turns.json` without `inputSHA256` MUST be invalidated and re-diarized.
+        let legacyDoc = D24Diarization.SpeakerTurnsDocument(
+            model: diarizer.modelIdentity,
+            params: .init(minDurationOn: 0.3, minDurationOff: 0.5),
+            groups: [.init(id: "others", durationMs: 2_000, inputSHA256: nil, turns: docA.groups[0].turns)]
+        )
+        try legacyDoc.saveAtomically(to: meetingDir)
+        try resetTranscriptToQueued(meetingDir)
+        try MeetingTranscriber.run(
+            directory: meetingDir, detector: FixedSpeechDetector(), model: "test-model",
+            modelIdentity: "test-model@1", initialETA: 0.1, uiLanguage: .en, diarization: ctx, recognize: recognize
+        )
+        #expect(diarizer.callCount == 3)
+        let refreshedDoc = try #require(D24Diarization.SpeakerTurnsDocument.load(from: meetingDir))
+        #expect(refreshedDoc.groups.first?.inputSHA256 == shaB)
+    }
+
+    // MARK: - Finding 3: D56 `voiceSource` Identity Stamp & Re-Diarization Reset
+
+    @Test func rediarizationResetsNamesAndMergesWhenVoicesReorderButPreservesUnchangedIdentities() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cassini-d56-rediarize-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pcm = Self.makePCM16Speech(seconds: 3.0, freqHz: 330)
+        let meetingDir = try Self.makeSavedMeeting(in: root, tracks: [
+            (id: "sys", kind: "system", sourceTrackId: nil, label: "System", labelSource: "device", startOffsetMs: 0, pcm: pcm),
+        ])
+
+        final class ReorderableDiarizer: LiveDiarizerBackend, @unchecked Sendable {
+            let modelIdentity = "nemotron-3-diarization-int8@d56-test"
+            var reordered = false
+            func diarize(samples: [Float]) throws -> [LiveDiarizationSpan] {
+                let s1 = samples.count / 3
+                let s2 = (samples.count * 2) / 3
+                if !reordered {
+                    // Speaker 0 speaks [0, 1s] and [2s, 3s]; Speaker 1 speaks [1s, 2s].
+                    // -> others~1 = speaker 0, others~2 = speaker 1.
+                    return [
+                        LiveDiarizationSpan(startSample: 0, endSample: s1, speakerCluster: 0),
+                        LiveDiarizationSpan(startSample: s1, endSample: s2, speakerCluster: 1),
+                        LiveDiarizationSpan(startSample: s2, endSample: samples.count, speakerCluster: 0),
+                    ]
+                } else {
+                    // Re-diarization shifts turn boundaries / reorders voices:
+                    // -> others~1 now covers [0, 2s] and others~2 covers [2s, 3s].
+                    return [
+                        LiveDiarizationSpan(startSample: 0, endSample: s2, speakerCluster: 1),
+                        LiveDiarizationSpan(startSample: s2, endSample: samples.count, speakerCluster: 0),
+                    ]
+                }
+            }
+        }
+
+        let diarizer = ReorderableDiarizer()
+        let config = LiveDiarizationConfig(minDurationOnSeconds: 0.3, minDurationOffSeconds: 0.5)
+        let ctx = MeetingTranscriber.FinalDiarizationContext(diarizer: diarizer, config: config)
+        let recognize: ([Float]) -> WhistleTranscript = { _ in
+            WhistleTranscript(text: "one two three", language: "en", words: [
+                .init(word: "one", start: 0.2, end: 0.5, probability: 0.99),
+                .init(word: "two", start: 1.2, end: 1.5, probability: 0.99),
+                .init(word: "three", start: 2.2, end: 2.5, probability: 0.99),
+            ])
+        }
+
+        // 1. Initial diarization stamps `voiceSource` on `others~1` and `others~2`.
+        try MeetingTranscriber.run(
+            directory: meetingDir, detector: FixedSpeechDetector(), model: "test-model",
+            modelIdentity: "test-model@1", initialETA: 0.1, uiLanguage: .en, diarization: ctx, recognize: recognize
+        )
+        let metaURL = meetingDir.appendingPathComponent("meeting.json")
+        var meta1 = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: metaURL)) as? [String: Any])
+        var speakers1 = try #require(meta1["speakers"] as? [[String: Any]])
+        let spk1Initial = try #require(speakers1.first { ($0["id"] as? String) == "others~1" })
+        let spk2Initial = try #require(speakers1.first { ($0["id"] as? String) == "others~2" })
+        let vs1Initial = try #require(D24Diarization.VoiceSource(json: spk1Initial["voiceSource"]))
+        let vs2Initial = try #require(D24Diarization.VoiceSource(json: spk2Initial["voiceSource"]))
+        #expect(vs1Initial.inputSHA256 == vs2Initial.inputSHA256)
+        #expect(vs1Initial.turnsSHA256 != vs2Initial.turnsSHA256)
+
+        // 2. User names `others~1` -> "Alice", `others~2` -> "Bob", and adds a merge entry.
+        for i in speakers1.indices {
+            if (speakers1[i]["id"] as? String) == "others~1" {
+                speakers1[i]["name"] = "Alice"
+                speakers1[i]["provenance"] = "user"
+            } else if (speakers1[i]["id"] as? String) == "others~2" {
+                speakers1[i]["name"] = "Bob"
+                speakers1[i]["provenance"] = "user"
+            }
+        }
+        meta1["speakers"] = speakers1
+        meta1["speakerMerges"] = [["from": "others~2", "into": "others~1"]]
+        meta1["transcript"] = ["status": "queued", "model": NSNull(), "reference": NSNull()]
+        try JSONSerialization.data(withJSONObject: meta1, options: [.sortedKeys]).write(to: metaURL, options: .atomic)
+
+        // 3. Re-run with unchanged turns (even after deleting speaker-turns.json to force re-diarization):
+        //    identical `voiceSource` MUST preserve user names and merges!
+        let turnsFile = meetingDir.appendingPathComponent("speaker-turns.json")
+        #expect(FileManager.default.fileExists(atPath: turnsFile.path))
+        try FileManager.default.removeItem(at: turnsFile)
+        try MeetingTranscriber.run(
+            directory: meetingDir, detector: FixedSpeechDetector(), model: "test-model",
+            modelIdentity: "test-model@1", initialETA: 0.1, uiLanguage: .en, diarization: ctx, recognize: recognize
+        )
+        var meta2 = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: metaURL)) as? [String: Any])
+        let speakers2 = try #require(meta2["speakers"] as? [[String: Any]])
+        #expect(speakers2.first { ($0["id"] as? String) == "others~1" }?["name"] as? String == "Alice")
+        #expect(speakers2.first { ($0["id"] as? String) == "others~2" }?["name"] as? String == "Bob")
+        #expect((meta2["speakerMerges"] as? [[String: Any]])?.count == 1)
+
+        // 4. Re-diarize with reordered voices (cache miss): `voiceSource.turnsSHA256` changes ->
+        //    existing user names "Alice"/"Bob" and `speakerMerges` MUST be reset, and `voiceSource` updated!
+        diarizer.reordered = true
+        #expect(FileManager.default.fileExists(atPath: turnsFile.path))
+        try FileManager.default.removeItem(at: turnsFile)
+        meta2["transcript"] = ["status": "queued", "model": NSNull(), "reference": NSNull()]
+        try JSONSerialization.data(withJSONObject: meta2, options: [.sortedKeys]).write(to: metaURL, options: .atomic)
+
+        try MeetingTranscriber.run(
+            directory: meetingDir, detector: FixedSpeechDetector(), model: "test-model",
+            modelIdentity: "test-model@1", initialETA: 0.1, uiLanguage: .en, diarization: ctx, recognize: recognize
+        )
+        let meta3 = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: metaURL)) as? [String: Any])
+        let speakers3 = try #require(meta3["speakers"] as? [[String: Any]])
+        let spk1After = try #require(speakers3.first { ($0["id"] as? String) == "others~1" })
+        let spk2After = try #require(speakers3.first { ($0["id"] as? String) == "others~2" })
+        #expect(spk1After["name"] is NSNull)
+        #expect(spk1After["provenance"] as? String == "unnamed")
+        #expect(spk2After["name"] is NSNull)
+        #expect(spk2After["provenance"] as? String == "unnamed")
+        #expect(meta3["speakerMerges"] == nil)
+        let vs1After = try #require(D24Diarization.VoiceSource(json: spk1After["voiceSource"]))
+        let vs2After = try #require(D24Diarization.VoiceSource(json: spk2After["voiceSource"]))
+        #expect(vs1After.turnsSHA256 != vs1Initial.turnsSHA256)
+        #expect(vs2After.turnsSHA256 != vs2Initial.turnsSHA256)
+    }
 }

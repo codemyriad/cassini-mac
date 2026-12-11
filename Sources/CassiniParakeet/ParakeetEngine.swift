@@ -178,15 +178,32 @@ public final class NemotronDiarizationEngine: LiveDiarizerBackend, @unchecked Se
         try samples.withUnsafeBufferPointer { try diarize(samples: $0) }
     }
 
+    public static func convertToLiveSpans(
+        _ raw: [SherpaDiarizationSpan],
+        sampleCount: Int,
+        sampleRate: Int = 16_000
+    ) -> [LiveDiarizationSpan] {
+        let rate = Double(sampleRate)
+        return raw.compactMap { span in
+            guard span.speakerIndex >= 0,
+                  span.startSeconds.isFinite,
+                  span.endSeconds.isFinite,
+                  span.endSeconds > span.startSeconds else { return nil }
+            let s = max(0, min(sampleCount, Int((span.startSeconds * rate).rounded())))
+            let e = max(s, min(sampleCount, Int((span.endSeconds * rate).rounded())))
+            return LiveDiarizationSpan(
+                startSample: s,
+                endSample: e,
+                speakerCluster: span.speakerIndex,
+                startSeconds: span.startSeconds,
+                endSeconds: span.endSeconds
+            )
+        }
+    }
+
     public func diarize(samples: UnsafeBufferPointer<Float>) throws -> [LiveDiarizationSpan] {
         let raw: [SherpaDiarizationSpan] = try diarize(samples: samples)
-        let sampleRate = 16_000.0
-        return raw.compactMap { span in
-            let s = max(0, min(samples.count, Int((span.startSeconds * sampleRate).rounded())))
-            let e = max(s, min(samples.count, Int((span.endSeconds * sampleRate).rounded())))
-            guard e > s else { return nil }
-            return LiveDiarizationSpan(startSample: s, endSample: e, speakerCluster: span.speakerIndex)
-        }
+        return Self.convertToLiveSpans(raw, sampleCount: samples.count)
     }
 }
 

@@ -127,6 +127,39 @@ public enum D24Diarization {
 
     // MARK: - Turn Normalization (D24.3)
 
+    private static func normalizeSingleTurn(
+        startSeconds: Double,
+        endSeconds: Double,
+        speaker: Int32,
+        durationMs: Int64
+    ) -> Turn? {
+        guard speaker >= 0, startSeconds.isFinite, endSeconds.isFinite else { return nil }
+        let fStart = Float(startSeconds)
+        let fEnd = Float(endSeconds)
+        guard fStart.isFinite, fEnd.isFinite else { return nil }
+        let maxMsDouble = Double(durationMs)
+        let sDouble = Double(fStart) * 1000.0
+        let eDouble = Double(fEnd) * 1000.0
+        let startMs: Int64
+        if sDouble <= 0 {
+            startMs = 0
+        } else if sDouble >= maxMsDouble {
+            startMs = durationMs
+        } else {
+            startMs = Int64(sDouble)
+        }
+        let endMs: Int64
+        if eDouble <= 0 {
+            endMs = 0
+        } else if eDouble >= maxMsDouble {
+            endMs = durationMs
+        } else {
+            endMs = Int64(eDouble)
+        }
+        guard endMs > startMs else { return nil }
+        return Turn(speaker: speaker, startMs: startMs, endMs: endMs)
+    }
+
     /// D24 `normalizeTurns`: coerce finite seconds to IEEE-754 float32, promote to Double,
     /// multiply by 1000, truncate toward zero, clamp to `[0, durationMs]`, drop invalid/empty/negative-speaker
     /// turns, and sort by `(startMs, endMs, speaker)`.
@@ -134,38 +167,23 @@ public enum D24Diarization {
         guard durationMs > 0 else { return [] }
         var out: [Turn] = []
         out.reserveCapacity(rawTurns.count)
-        let maxMsDouble = Double(durationMs)
         for raw in rawTurns {
-            guard raw.speaker >= 0, raw.startSeconds.isFinite, raw.endSeconds.isFinite else { continue }
-            let fStart = Float(raw.startSeconds)
-            let fEnd = Float(raw.endSeconds)
-            guard fStart.isFinite, fEnd.isFinite else { continue }
-            let sDouble = Double(fStart) * 1000.0
-            let eDouble = Double(fEnd) * 1000.0
-            let startMs: Int64
-            if sDouble <= 0 {
-                startMs = 0
-            } else if sDouble >= maxMsDouble {
-                startMs = durationMs
-            } else {
-                startMs = Int64(sDouble)
+            if let turn = normalizeSingleTurn(
+                startSeconds: raw.startSeconds,
+                endSeconds: raw.endSeconds,
+                speaker: raw.speaker,
+                durationMs: durationMs
+            ) {
+                out.append(turn)
             }
-            let endMs: Int64
-            if eDouble <= 0 {
-                endMs = 0
-            } else if eDouble >= maxMsDouble {
-                endMs = durationMs
-            } else {
-                endMs = Int64(eDouble)
-            }
-            guard endMs > startMs else { continue }
-            out.append(Turn(speaker: raw.speaker, startMs: startMs, endMs: endMs))
         }
         return sortTurns(out)
     }
 
-    /// Converts 16 kHz sample-indexed `LiveDiarizationSpan`s on the group timeline into
-    /// canonical D24 integer-millisecond turns clamped to `[0, durationMs]`.
+    /// Converts diarizer `LiveDiarizationSpan`s on the group timeline into canonical D24
+    /// integer-millisecond turns clamped to `[0, durationMs]`.
+    /// When native float32 `startSeconds`/`endSeconds` are present, uses exact D24
+    /// `truncate(Double(Float(seconds)) * 1000)` normalization without sample-rounding drift.
     public static func normalizeSpans(
         _ spans: [LiveDiarizationSpan],
         sampleRate: Int = D24Diarization.sampleRate,
@@ -175,11 +193,22 @@ public enum D24Diarization {
         var out: [Turn] = []
         out.reserveCapacity(spans.count)
         for span in spans {
-            guard span.speakerCluster >= 0 else { continue }
-            let startMs = max(0, min(durationMs, Int64(span.startSample) * 1000 / Int64(sampleRate)))
-            let endMs = max(0, min(durationMs, Int64(span.endSample) * 1000 / Int64(sampleRate)))
-            guard endMs > startMs else { continue }
-            out.append(Turn(speaker: span.speakerCluster, startMs: startMs, endMs: endMs))
+            if let startSeconds = span.startSeconds, let endSeconds = span.endSeconds {
+                if let turn = normalizeSingleTurn(
+                    startSeconds: startSeconds,
+                    endSeconds: endSeconds,
+                    speaker: span.speakerCluster,
+                    durationMs: durationMs
+                ) {
+                    out.append(turn)
+                }
+            } else {
+                guard span.speakerCluster >= 0 else { continue }
+                let startMs = max(0, min(durationMs, Int64(span.startSample) * 1000 / Int64(sampleRate)))
+                let endMs = max(0, min(durationMs, Int64(span.endSample) * 1000 / Int64(sampleRate)))
+                guard endMs > startMs else { continue }
+                out.append(Turn(speaker: span.speakerCluster, startMs: startMs, endMs: endMs))
+            }
         }
         return sortTurns(out)
     }
@@ -710,6 +739,47 @@ public enum D24Diarization {
         }
     }
 
+    // MARK: - D56 `voiceSource` Identity Stamp
+
+    /// D56 (`speakers[].voiceSource`): fingerprints the grouped PCM input and canonical turns
+    /// that produced a diarized voice ID (`<group>~<n>`), so re-diarization preserves user names
+    /// and merges only for unchanged identities and resets them when identities change.
+    public struct VoiceSource: Codable, Equatable, Sendable {
+        public let inputSHA256: String
+        public let turnsSHA256: String
+
+        public init(inputSHA256: String, turnsSHA256: String) {
+            self.inputSHA256 = inputSHA256
+            self.turnsSHA256 = turnsSHA256
+        }
+
+        public init?(json: Any?) {
+            guard let dict = json as? [String: Any],
+                  let input = dict["inputSHA256"] as? String,
+                  let turns = dict["turnsSHA256"] as? String else {
+                return nil
+            }
+            self.inputSHA256 = input
+            self.turnsSHA256 = turns
+        }
+
+        public var json: [String: Any] {
+            ["inputSHA256": inputSHA256, "turnsSHA256": turnsSHA256]
+        }
+    }
+
+    /// Computes a deterministic 64-char lowercase hex SHA-256 over the canonical sorted turns
+    /// belonging to `voiceId` (mapped to `nativeSpeaker` in `turns`).
+    public static func voiceTurnsSha256(voiceId: String, turns: [Turn], nativeSpeaker: Int32) -> String {
+        var hasher = SHA256()
+        hasher.update(data: Data(voiceId.utf8))
+        hasher.update(data: Data([0]))
+        for turn in sortTurns(turns) where turn.speaker == nativeSpeaker {
+            hasher.update(data: Data("\(turn.startMs):\(turn.endMs)\n".utf8))
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     // MARK: - Canonical `speaker-turns.json` Persistence (D24.3)
 
     public struct SpeakerTurnsDocument: Codable, Equatable, Sendable {
@@ -729,11 +799,13 @@ public enum D24Diarization {
         public struct GroupEntry: Codable, Equatable, Sendable {
             public let id: String
             public let durationMs: Int64
+            public let inputSHA256: String?
             public let turns: [Turn]
 
-            public init(id: String, durationMs: Int64, turns: [Turn]) {
+            public init(id: String, durationMs: Int64, inputSHA256: String? = nil, turns: [Turn]) {
                 self.id = id
                 self.durationMs = durationMs
+                self.inputSHA256 = inputSHA256
                 self.turns = turns
             }
         }

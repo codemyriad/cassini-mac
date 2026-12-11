@@ -343,11 +343,10 @@ public final class LiveTranscriptStore: @unchecked Sendable {
     private func mergeSpeakerLocked(_ info: LiveSpeakerInfo, into bucket: inout Bucket, allowOverwrite: Bool = false) -> Bool {
         if let existing = bucket.speakers[info.id] {
             if existing == info { return false }
-            // Never downgrade a named/auto speaker back to provisional on a late segment arrival.
+            // Never downgrade a named/auto speaker back to provisional on a late segment arrival;
+            // authoritative speaker updates (`allowOverwrite: true`) are allowed to invalidate
+            // automatic matches (e.g. when a saved voice is forgotten or its profile changes).
             if !allowOverwrite && !existing.isProvisional && info.isProvisional {
-                return false
-            }
-            if existing.provenance == .auto && info.provenance == .provisional {
                 return false
             }
         }
