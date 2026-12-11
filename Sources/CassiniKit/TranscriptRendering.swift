@@ -118,18 +118,14 @@ public enum TranscriptRendering {
             let end = bound(time,inclusive:false)
             return end == 0 ? nil : lastPositions[end-1]
         }
-        /// Allow a brief multi-word acknowledgement to span one enclosed host fragment plus
-        /// one resuming host tail, while rejecting a speaker who weaves through the host across
-        /// multiple restarts or overlaps two resuming host fragments.
+        /// Up to two host fragments may start during a reply, and at most one may end inside it.
         func fitsHostFragments(_ start: Int64, _ end: Int64) -> Bool {
             let lo = bound(start,inclusive:true)
             let hi = bound(end,inclusive:true)
             let startingInside = hi - lo
             if startingInside <= 1 { return true }
             guard startingInside == 2 else { return false }
-            var enclosedInside = 0
-            for i in lo..<hi where ends[i] <= end { enclosedInside += 1 }
-            return enclosedInside == 1
+            return ends[lo] > end || ends[lo + 1] > end
         }
     }
     private static func wordLike(_ text: String) -> Bool {
