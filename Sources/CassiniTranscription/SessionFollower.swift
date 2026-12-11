@@ -49,6 +49,9 @@ public final class SessionFollower {
             let endSample: Int
         }
         var awaitingDiarization: [AwaitingDiarizationSegment] = []
+        /// Segment IDs emitted on this track while it carried a Tier 2 `live-...` speaker ID,
+        /// so a late Tier 1 DOM participant name can reassign them in-place.
+        var diarizedSegmentIds: [String] = []
 
         var haloFrames: Int { header.sampleRate == 48000 ? 48 : 0 }
         var nextSessionTimeMs: Double {
@@ -262,6 +265,11 @@ public final class SessionFollower {
     public func step() throws -> Bool {
         if isCancelled || isPaused { return false }
         refreshManifest()
+        if let diarizationCoordinator {
+            for speaker in diarizationCoordinator.refreshSavedVoices() {
+                onSpeakerUpdate?(speaker)
+            }
+        }
         if isCancelled || isPaused { return false }
         if try drainPendingSegments() {
             return true
@@ -384,12 +392,17 @@ public final class SessionFollower {
                 text: cached.entry.text,
                 speaker: resolvedSpeaker
             )
-            if emitted, state.isMixedTrack, diarizationCoordinator != nil, diarizedSpeaker == nil {
-                state.awaitingDiarization.append(.init(
-                    segmentId: "\(state.id):\(cached.key)",
-                    startSample: segment.startSample,
-                    endSample: segment.endSample
-                ))
+            if emitted, state.isMixedTrack, diarizationCoordinator != nil {
+                let segId = "\(state.id):\(cached.key)"
+                if diarizedSpeaker != nil {
+                    state.diarizedSegmentIds.append(segId)
+                } else {
+                    state.awaitingDiarization.append(.init(
+                        segmentId: segId,
+                        startSample: segment.startSample,
+                        endSample: segment.endSample
+                    ))
+                }
             }
             return
         }
@@ -408,12 +421,17 @@ public final class SessionFollower {
                 text: entry.text,
                 speaker: resolvedSpeaker
             )
-            if emitted, state.isMixedTrack, diarizationCoordinator != nil, diarizedSpeaker == nil {
-                state.awaitingDiarization.append(.init(
-                    segmentId: "\(state.id):\(key)",
-                    startSample: segment.startSample,
-                    endSample: segment.endSample
-                ))
+            if emitted, state.isMixedTrack, diarizationCoordinator != nil {
+                let segId = "\(state.id):\(key)"
+                if diarizedSpeaker != nil {
+                    state.diarizedSegmentIds.append(segId)
+                } else {
+                    state.awaitingDiarization.append(.init(
+                        segmentId: segId,
+                        startSample: segment.startSample,
+                        endSample: segment.endSample
+                    ))
+                }
             }
         }
     }
@@ -452,6 +470,7 @@ public final class SessionFollower {
                 startSample: pending.startSample,
                 endSample: pending.endSample
             ) {
+                state.diarizedSegmentIds.append(pending.segmentId)
                 assignments.append(LiveSegmentSpeakerAssignment(segmentId: pending.segmentId, speaker: speaker))
             } else {
                 remaining.append(pending)
@@ -560,7 +579,19 @@ public final class SessionFollower {
                 if existing.startOffsetMs == nil, let offset = track.startOffsetMs {
                     existing.startOffsetMs = offset
                 }
+                let wasMixed = existing.isMixedTrack
                 existing.isMixedTrack = isMixed
+                if wasMixed && !isMixed {
+                    existing.awaitingDiarization.removeAll()
+                    diarizationCoordinator?.discardTrack(existing.id)
+                    if !existing.diarizedSegmentIds.isEmpty {
+                        let assignments = existing.diarizedSegmentIds.map {
+                            LiveSegmentSpeakerAssignment(segmentId: $0, speaker: resolvedSpeaker)
+                        }
+                        existing.diarizedSegmentIds.removeAll()
+                        onSegmentSpeakerReassignment?(assignments)
+                    }
+                }
                 if existing.trackSpeaker != resolvedSpeaker {
                     existing.trackSpeaker = resolvedSpeaker
                     onSpeakerUpdate?(resolvedSpeaker)

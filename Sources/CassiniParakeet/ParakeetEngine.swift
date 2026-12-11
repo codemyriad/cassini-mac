@@ -241,22 +241,44 @@ public enum WorkerDiarizationSupport {
         public let diarizer: any LiveDiarizerBackend
         public let voiceBackend: (any LiveVoiceEmbeddingBackend)?
         public let savedVoices: [SavedVoice]
+        public let voicesDirectory: URL?
+        public let voicesGeneration: Int64
+        public let voicesSignature: String?
         public let config: LiveDiarizationConfig
 
         public init(
             diarizer: any LiveDiarizerBackend,
             voiceBackend: (any LiveVoiceEmbeddingBackend)?,
             savedVoices: [SavedVoice],
+            voicesDirectory: URL? = nil,
+            voicesGeneration: Int64 = 0,
+            voicesSignature: String? = nil,
             config: LiveDiarizationConfig = LiveDiarizationConfig()
         ) {
             self.diarizer = diarizer
             self.voiceBackend = voiceBackend
             self.savedVoices = savedVoices
+            self.voicesDirectory = voicesDirectory
+            self.voicesGeneration = voicesGeneration
+            self.voicesSignature = voicesSignature
             self.config = config
         }
 
         public func makeCoordinator(uiLanguage: CassiniLanguage) -> LiveDiarizationCoordinator {
-            LiveDiarizationCoordinator(
+            if let voicesDirectory {
+                let snap = SavedVoicesStore.readSnapshotReadOnly(directory: voicesDirectory)
+                return LiveDiarizationCoordinator(
+                    config: config,
+                    diarizer: diarizer,
+                    voiceBackend: voiceBackend,
+                    savedVoices: snap.voices,
+                    voicesDirectory: voicesDirectory,
+                    voicesGeneration: snap.generation,
+                    voicesSignature: snap.fileSignature,
+                    uiLanguage: uiLanguage
+                )
+            }
+            return LiveDiarizationCoordinator(
                 config: config,
                 diarizer: diarizer,
                 voiceBackend: voiceBackend,
@@ -268,11 +290,13 @@ public enum WorkerDiarizationSupport {
         public func makeFinalContext(
             liveSnapshots: [String: LiveDiarizationSnapshot]
         ) -> MeetingTranscriber.FinalDiarizationContext {
-            MeetingTranscriber.FinalDiarizationContext(
+            let currentVoices = voicesDirectory.map { SavedVoicesStore.readVoicesReadOnly(directory: $0) } ?? savedVoices
+            return MeetingTranscriber.FinalDiarizationContext(
                 diarizer: diarizer,
                 config: config,
                 voiceBackend: voiceBackend,
-                savedVoices: savedVoices,
+                savedVoices: currentVoices,
+                voicesDirectory: voicesDirectory,
                 liveSnapshots: liveSnapshots
             )
         }
@@ -301,24 +325,36 @@ public enum WorkerDiarizationSupport {
         guard let diarEngine = try? NemotronDiarizationEngine(assets: diarAssets) else { return nil }
 
         var voiceSession: VoiceEmbeddingSession?
+        var voicesDirURL: URL?
         var savedVoices: [SavedVoice] = []
+        var voicesGeneration: Int64 = 0
+        var voicesSignature: String?
         if let voiceDir = voiceModelPath, !voiceDir.isEmpty,
            let voicesDir = voicesDirectoryPath, !voicesDir.isEmpty {
             let voiceURL = URL(fileURLWithPath: voiceDir)
-            let loadedVoices = SavedVoicesStore.readVoicesReadOnly(directory: URL(fileURLWithPath: voicesDir))
-            if !loadedVoices.isEmpty {
-                let voiceAssets: ParakeetAssets?
-                if let existingAssets {
-                    voiceAssets = try? existingAssets.verifiedVoiceModel(in: voiceURL)
-                } else {
-                    voiceAssets = try? ParakeetAssets.bundledVoiceModel(in: voiceURL)
-                }
-                if let voiceAssets, let session = try? VoiceEmbeddingSession(assets: voiceAssets) {
-                    voiceSession = session
-                    savedVoices = loadedVoices
-                }
+            let dirURL = URL(fileURLWithPath: voicesDir)
+            voicesDirURL = dirURL
+            let snap = SavedVoicesStore.readSnapshotReadOnly(directory: dirURL)
+            savedVoices = snap.voices
+            voicesGeneration = snap.generation
+            voicesSignature = snap.fileSignature
+            let voiceAssets: ParakeetAssets?
+            if let existingAssets {
+                voiceAssets = try? existingAssets.verifiedVoiceModel(in: voiceURL)
+            } else {
+                voiceAssets = try? ParakeetAssets.bundledVoiceModel(in: voiceURL)
+            }
+            if let voiceAssets, let session = try? VoiceEmbeddingSession(assets: voiceAssets) {
+                voiceSession = session
             }
         }
-        return Loaded(diarizer: diarEngine, voiceBackend: voiceSession, savedVoices: savedVoices)
+        return Loaded(
+            diarizer: diarEngine,
+            voiceBackend: voiceSession,
+            savedVoices: savedVoices,
+            voicesDirectory: voicesDirURL,
+            voicesGeneration: voicesGeneration,
+            voicesSignature: voicesSignature
+        )
     }
 }

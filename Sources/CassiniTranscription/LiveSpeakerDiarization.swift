@@ -427,7 +427,10 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
     public let config: LiveDiarizationConfig
     private let diarizer: any LiveDiarizerBackend
     private let voiceBackend: (any LiveVoiceEmbeddingBackend)?
-    private let savedVoices: [SavedVoice]
+    private let voicesDirectory: URL?
+    private var savedVoices: [SavedVoice]
+    private var savedVoicesGeneration: Int64
+    private var savedVoicesSignature: String?
     private let uiLanguage: CassiniLanguage
     private let lock = NSLock()
     private var tracks: [String: TrackDiarizationState] = [:]
@@ -438,13 +441,43 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         diarizer: any LiveDiarizerBackend,
         voiceBackend: (any LiveVoiceEmbeddingBackend)? = nil,
         savedVoices: [SavedVoice] = [],
+        voicesDirectory: URL? = nil,
+        voicesGeneration: Int64 = 0,
+        voicesSignature: String? = nil,
         uiLanguage: CassiniLanguage = .system
     ) {
         self.config = config
         self.diarizer = diarizer
         self.voiceBackend = voiceBackend
-        self.savedVoices = savedVoices
+        self.voicesDirectory = voicesDirectory
+        if let voicesDirectory, savedVoices.isEmpty, voicesSignature == nil {
+            let snap = SavedVoicesStore.readSnapshotReadOnly(directory: voicesDirectory)
+            self.savedVoices = snap.voices
+            self.savedVoicesGeneration = snap.generation
+            self.savedVoicesSignature = snap.fileSignature
+        } else {
+            self.savedVoices = savedVoices
+            self.savedVoicesGeneration = voicesGeneration
+            self.savedVoicesSignature = voicesSignature
+        }
         self.uiLanguage = uiLanguage
+    }
+
+    /// Discards live diarization state for `trackId` (e.g., when a late DOM participant name
+    /// makes the track an authoritative single-speaker Tier 1 track).
+    public func discardTrack(_ trackId: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        tracks.removeValue(forKey: trackId)
+    }
+
+    /// Checks `voicesDirectory` for saved-voice renames, forgets, or additions and
+    /// immediately updates or reverts any affected live `.auto` speakers.
+    @discardableResult
+    public func refreshSavedVoices() -> [LiveSpeakerInfo] {
+        lock.lock()
+        defer { lock.unlock() }
+        return refreshSavedVoicesLocked()
     }
 
     /// Appends newly resampled 16 kHz mono samples for a mixed track, running rolling
@@ -477,7 +510,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
             return []
         }
 
-        var updatedSpeakers: [LiveSpeakerInfo] = []
+        var updatedSpeakers: [LiveSpeakerInfo] = refreshSavedVoicesLocked()
         while state.totalSamples >= state.nextWindowEndSample {
             let windowEnd = state.nextWindowEndSample
             let windowStart = max(0, windowEnd - config.windowSamples)
@@ -547,7 +580,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
             return []
         }
         let slice = Array(state.pcmBuffer[localStart..<localEnd])
-        var updated: [LiveSpeakerInfo] = []
+        var updated: [LiveSpeakerInfo] = refreshSavedVoicesLocked()
         do {
             let rawSpans = try diarizer.diarize(samples: slice)
             updated.append(contentsOf: integrateWindowSpansLocked(
@@ -626,6 +659,69 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
     }
 
     // MARK: - Private helpers
+
+    private func refreshSavedVoicesLocked() -> [LiveSpeakerInfo] {
+        guard let voicesDirectory else { return [] }
+        guard let snapshot = SavedVoicesStore.readSnapshotIfChanged(
+            directory: voicesDirectory,
+            previousSignature: savedVoicesSignature
+        ) else {
+            return []
+        }
+        savedVoicesSignature = snapshot.fileSignature
+        guard snapshot.generation != savedVoicesGeneration || snapshot.voices != savedVoices else {
+            return []
+        }
+        let previousById = Dictionary(uniqueKeysWithValues: savedVoices.map { ($0.id, $0) })
+        let currentById = Dictionary(uniqueKeysWithValues: snapshot.voices.map { ($0.id, $0) })
+        savedVoices = snapshot.voices
+        savedVoicesGeneration = snapshot.generation
+
+        var updated: [LiveSpeakerInfo] = []
+        for state in tracks.values {
+            for (cluster, info) in state.speakersByCluster {
+                if info.provenance == .auto {
+                    if let voiceId = info.voiceId,
+                       let currentVoice = currentById[voiceId],
+                       previousById[voiceId]?.mean == currentVoice.mean {
+                        if currentVoice.name != info.name {
+                            let renamed = LiveSpeakerInfo(
+                                id: info.id,
+                                name: currentVoice.name,
+                                provenance: .auto,
+                                colourIndex: info.colourIndex,
+                                voiceId: currentVoice.id
+                            )
+                            state.speakersByCluster[cluster] = renamed
+                            updated.append(renamed)
+                        }
+                    } else {
+                        // Voice was forgotten or its profile changed: revert to provisional
+                        // "Speaker N" and allow re-matching against current saved voices.
+                        let label = LibraryLocalization.shared.text(
+                            "common.speaker.unnamed",
+                            ["n": String(cluster)],
+                            language: uiLanguage
+                        )
+                        let reverted = LiveSpeakerInfo(
+                            id: info.id,
+                            name: label,
+                            provenance: .provisional,
+                            colourIndex: 0,
+                            voiceId: nil
+                        )
+                        state.speakersByCluster[cluster] = reverted
+                        state.lastVoiceMatchClipCount.removeValue(forKey: cluster)
+                        updated.append(reverted)
+                    }
+                } else if info.isProvisional {
+                    // Allow previously unmatched speakers to re-match newly added/updated voices.
+                    state.lastVoiceMatchClipCount.removeValue(forKey: cluster)
+                }
+            }
+        }
+        return updated
+    }
 
     private func trimPCMBufferLocked(_ state: TrackDiarizationState) {
         // Retain at most one full window of recent audio for the next overlapping window.

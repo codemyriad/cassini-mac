@@ -94,26 +94,70 @@ public actor SavedVoicesStore {
             .appendingPathComponent("Cassini/voices",isDirectory:true)
     }
     public static func validName(_ name:String) -> Bool { SpeakerEdits.validName(name) && SpeakerEdits.normalizedName(name) != nil }
-    /// Strictly read-only snapshot of saved voices for worker-process live voiceprint matching.
-    public static func readVoicesReadOnly(directory: URL) -> [SavedVoice] {
+    /// Read-only snapshot of the saved-voices store, including its monotonic generation
+    /// and a filesystem stat signature for cheap change detection.
+    public struct ReadOnlySnapshot: Equatable, Sendable {
+        public let generation: Int64
+        public let voices: [SavedVoice]
+        public let fileSignature: String
+
+        public init(generation: Int64, voices: [SavedVoice], fileSignature: String = "") {
+            self.generation = generation
+            self.voices = voices
+            self.fileSignature = fileSignature
+        }
+    }
+
+    private static func statSignature(for file: URL) -> String {
+        var info = stat()
+        guard lstat(file.path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFREG else {
+            return ""
+        }
+        return "\(info.st_dev):\(info.st_ino):\(info.st_mtimespec.tv_sec):\(info.st_mtimespec.tv_nsec):\(info.st_size)"
+    }
+
+    /// Strictly read-only snapshot of saved voices + store generation for worker-process
+    /// live voiceprint matching and final publication.
+    public static func readSnapshotReadOnly(directory: URL) -> ReadOnlySnapshot {
         let file = directory.appendingPathComponent("people.json")
         let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { return [] }
+        guard fd >= 0 else { return ReadOnlySnapshot(generation: 0, voices: [], fileSignature: "") }
         var info = stat()
         guard fstat(fd, &info) == 0,
               info.st_mode & S_IFMT == S_IFREG,
               info.st_size > 0,
               info.st_size <= 16 << 20 else {
             close(fd)
-            return []
+            return ReadOnlySnapshot(generation: 0, voices: [], fileSignature: "")
         }
+        let signature = "\(info.st_dev):\(info.st_ino):\(info.st_mtimespec.tv_sec):\(info.st_mtimespec.tv_nsec):\(info.st_size)"
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         guard let data = try? handle.readToEnd(),
               let doc = try? JSONDecoder().decode(Document.self, from: data) else {
-            return []
+            return ReadOnlySnapshot(generation: 0, voices: [], fileSignature: signature)
         }
-        return doc.voices.filter { !$0.stale }
+        return ReadOnlySnapshot(
+            generation: doc.generation,
+            voices: doc.voices.filter { !$0.stale },
+            fileSignature: signature
+        )
+    }
+
+    /// Returns a fresh snapshot only when `people.json`'s stat signature differs from `previousSignature`.
+    public static func readSnapshotIfChanged(directory: URL, previousSignature: String?) -> ReadOnlySnapshot? {
+        let file = directory.appendingPathComponent("people.json")
+        let currentSignature = statSignature(for: file)
+        if let previousSignature, currentSignature == previousSignature {
+            return nil
+        }
+        return readSnapshotReadOnly(directory: directory)
+    }
+
+    /// Strictly read-only snapshot of saved voices for worker-process live voiceprint matching.
+    public static func readVoicesReadOnly(directory: URL) -> [SavedVoice] {
+        readSnapshotReadOnly(directory: directory).voices
     }
     private let directory: URL
     public init(directory: URL = SavedVoicesStore.defaultDirectory) { self.directory=directory }

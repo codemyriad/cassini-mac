@@ -511,7 +511,8 @@ struct LiveSpeakerDiarizationTests {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let sessionId = UUID()
-        // 1 s silence + 1 s speech + 1 s silence at 16 kHz so SpeechGate closes a segment cleanly.
+        // 1 s silence + 1 s speech + 1 s silence at 16 kHz (48_000 samples) so SpeechGate closes a segment
+        // AND a 2 s diarization window completes before the late DOM participant name arrives.
         let speechWave = [Float](repeating: 0.0, count: 16_000)
             + [Float](repeating: 0.3, count: 16_000)
             + [Float](repeating: 0.0, count: 16_000)
@@ -522,6 +523,27 @@ struct LiveSpeakerDiarizationTests {
         let remoteBefore = RecordingTrack(id: "remote", label: "track-1", kind: "media", file: "track-remote.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 100, frames: UInt64(speechWave.count), labelSource: "browser", sourceTrackId: "remote-1")
         try Self.writeSessionJSON(directory: dir, id: sessionId, tracks: [micTrack, remoteBefore])
 
+        // Enable Tier 2 diarization with a 2 s window so the remote track receives a `live-remote-spk-1`
+        // assignment (and even an automatic voiceprint match) BEFORE the DOM name arrives.
+        let fakeDiarizer = MockDiarizerBackend { samples in
+            [LiveDiarizationSpan(startSample: 0, endSample: samples.count, speakerCluster: 0)]
+        }
+        let aliceVoice = Self.savedVoice(id: "voice-alice", name: "Alice", axis: 0, slot: 0)
+        let fakeVoiceBackend = MockVoiceEmbeddingBackend { _ in Self.unitVector(axis: 0) }
+        let diarizationConfig = LiveDiarizationConfig(
+            windowSamples: 32_000,
+            stepSamples: 16_000,
+            minCleanSpeechSamplesForVoiceMatch: 16_000,
+            maxVoiceClipSamples: 64_000
+        )
+        let coordinator = LiveDiarizationCoordinator(
+            config: diarizationConfig,
+            diarizer: fakeDiarizer,
+            voiceBackend: fakeVoiceBackend,
+            savedVoices: [aliceVoice],
+            uiLanguage: .en
+        )
+
         let store = LiveTranscriptStore()
         let folderKey = dir.path
         let follower = try SessionFollower(
@@ -529,10 +551,12 @@ struct LiveSpeakerDiarizationTests {
             modelIdentity: "test-asr@v1",
             youLabel: "You",
             othersLabel: "Others",
+            diarizationCoordinator: coordinator,
             makeDetector: { ConstantSpeechDetector() },
             recognize: { _ in WhistleTranscript(text: "Hello from track", language: "en", words: []) },
             onSegment: { seg in store.append(seg, for: folderKey) },
-            onSpeakerUpdate: { info in store.updateSpeaker(info, for: folderKey) }
+            onSpeakerUpdate: { info in store.updateSpeaker(info, for: folderKey) },
+            onSegmentSpeakerReassignment: { assignments in store.reassignSegmentSpeakers(assignments, for: folderKey) }
         )
 
         while try follower.step() {}
@@ -542,16 +566,29 @@ struct LiveSpeakerDiarizationTests {
         let micSeg = try #require(initialSnap.first { $0.trackId == "mic" })
         let remoteSeg = try #require(initialSnap.first { $0.trackId == "remote" })
         #expect(store.resolvedSpeaker(for: micSeg, in: folderKey)?.name == "You")
-        #expect(store.resolvedSpeaker(for: remoteSeg, in: folderKey)?.name == "Others")
+        let preRenameSpeaker = try #require(store.resolvedSpeaker(for: remoteSeg, in: folderKey))
+        #expect(preRenameSpeaker.id == "live-remote-spk-1")
+        #expect(preRenameSpeaker.name == "Alice")
+        #expect(preRenameSpeaker.provenance == .auto)
 
-        // Browser Companion discovers DOM participant name "Chris" mid-recording.
+        // Browser Companion discovers authoritative DOM participant name "Chris" mid-recording.
         let remoteAfter = RecordingTrack(id: "remote", label: "Chris", kind: "media", file: "track-remote.wav", sampleRate: 16_000, channels: 1, startOffsetMs: 100, frames: UInt64(speechWave.count), labelSource: "dom", sourceTrackId: "remote-1")
         try Self.writeSessionJSON(directory: dir, id: sessionId, tracks: [micTrack, remoteAfter])
         _ = try follower.step()
 
-        // Existing segment's ID is unchanged, and its speaker resolves retroactively to "Chris".
-        #expect(store.resolvedSpeaker(for: remoteSeg, in: folderKey)?.name == "Chris")
-        #expect(store.snapshot(for: folderKey).map(\.id) == initialSnap.map(\.id))
+        // Existing diarized segment's ID is unchanged, and its speaker is reassigned in-place
+        // from `live-remote-spk-1` ("Alice") to authoritative `track-remote-1` ("Chris").
+        let postRenameSnap = store.snapshot(for: folderKey)
+        #expect(postRenameSnap.map(\.id) == initialSnap.map(\.id))
+        let postRenameRemoteSeg = try #require(postRenameSnap.first { $0.trackId == "remote" })
+        let postRenameSpeaker = try #require(store.resolvedSpeaker(for: postRenameRemoteSeg, in: folderKey))
+        #expect(postRenameSpeaker.id == "track-remote-1")
+        #expect(postRenameSpeaker.name == "Chris")
+        #expect(postRenameSpeaker.provenance == .track)
+
+        // Discarded live diarization state must not leak a stale snapshot for the now-named track.
+        let snapshots = follower.takeLiveDiarizationSnapshots()
+        #expect(snapshots["remote"] == nil)
     }
 
     @Test func stopTimeRetainsValidASRCacheWhenLiveDiarizationFallsBackAfterShedding() throws {
@@ -978,7 +1015,14 @@ struct LiveSpeakerDiarizationTests {
         let items = try #require(transcriptJSON["items"] as? [[String: Any]])
         #expect(!items.isEmpty)
         let speakersInTranscript = Set(items.compactMap { $0["speaker"] as? String })
-        #expect(speakersInTranscript == Set(["live-sys-spk-0", "live-sys-spk-1"]))
+        #expect(speakersInTranscript == Set(["others~1", "others~2"]))
+
+        // Canonical D24 `speaker-turns.json` is persisted for both live-assisted and cold runs.
+        let liveTurnsDoc = try #require(D24Diarization.SpeakerTurnsDocument.load(from: liveDir))
+        let coldTurnsDoc = try #require(D24Diarization.SpeakerTurnsDocument.load(from: coldDir))
+        #expect(liveTurnsDoc == coldTurnsDoc)
+        #expect(liveTurnsDoc.groups.map(\.id) == ["others"])
+        #expect(!liveTurnsDoc.groups[0].turns.isEmpty)
 
         // 4. Compare published meeting.json speakers (IDs, names, provenances) & speakerSeparation!
         let liveMeta = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: liveDir.appendingPathComponent("meeting.json"))) as? [String: Any])
@@ -990,7 +1034,7 @@ struct LiveSpeakerDiarizationTests {
         #expect(liveSpeakersData == coldSpeakersData)
 
         let alexEntry = try #require(liveSpeakers.first { ($0["name"] as? String) == "Alex" })
-        #expect(alexEntry["id"] as? String == "live-sys-spk-0")
+        #expect(alexEntry["id"] as? String == "others~1")
         #expect(alexEntry["provenance"] as? String == "recognised")
 
         let details = try #require(liveMeta["recordingDetails"] as? [String: Any])
