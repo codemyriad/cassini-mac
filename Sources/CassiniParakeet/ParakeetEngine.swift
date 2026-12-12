@@ -346,15 +346,16 @@ public enum WorkerDiarizationSupport {
         var savedVoices: [SavedVoice] = []
         var voicesGeneration: Int64 = 0
         var voicesSignature: String?
-        if let voiceDir = voiceModelPath, !voiceDir.isEmpty,
-           let voicesDir = voicesDirectoryPath, !voicesDir.isEmpty {
-            let voiceURL = URL(fileURLWithPath: voiceDir)
+        if let voicesDir = voicesDirectoryPath, !voicesDir.isEmpty {
             let dirURL = URL(fileURLWithPath: voicesDir)
             voicesDirURL = dirURL
             let snap = SavedVoicesStore.readSnapshotReadOnly(directory: dirURL)
             savedVoices = snap.voices
             voicesGeneration = snap.generation
             voicesSignature = snap.fileSignature
+        }
+        if let voiceDir = voiceModelPath, !voiceDir.isEmpty {
+            let voiceURL = URL(fileURLWithPath: voiceDir)
             let voiceAssets: ParakeetAssets?
             if let existingAssets {
                 voiceAssets = try? existingAssets.verifiedVoiceModel(in: voiceURL)

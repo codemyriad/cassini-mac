@@ -71,6 +71,36 @@ public enum LiveSpeakerTrackResolver {
         let groups = D24Diarization.groupTracks(origin: "own", tracks: inputs)
         return groups.first(where: { $0.tracks.contains(track.id) })?.eligible ?? false
     }
+
+    /// Returns `true` when `track` is an unnamed non-`me` track eligible for
+    /// single-speaker live CAM++ saved-voice matching even when Sortformer
+    /// diarization is skipped (e.g. unnamed `remote` tracks in multi-remote SFU
+    /// calls, HARMONY §3.1).
+    public static func isSingleSpeakerVoiceMatchEligible(
+        _ track: RecordingTrack,
+        in manifest: RecordingManifest
+    ) -> Bool {
+        guard !isMixedAudioTrack(track, in: manifest) else { return false }
+        if ["microphone", "local"].contains(track.kind) { return false }
+        let participantName = LibraryAudioTrack.participantName(
+            label: track.label,
+            labelSource: track.labelSource,
+            kind: track.kind
+        )
+        return participantName == nil
+    }
+}
+
+/// Records that a tentatively created provisional diarization speaker (`fromSpeakerId`)
+/// was reconciled back into an earlier speaker (`to`) once enough identity evidence arrived.
+public struct LiveSpeakerMerge: Equatable, Sendable {
+    public let fromSpeakerId: String
+    public let to: LiveSpeakerInfo
+
+    public init(fromSpeakerId: String, to: LiveSpeakerInfo) {
+        self.fromSpeakerId = fromSpeakerId
+        self.to = to
+    }
 }
 
 /// One diarized speech span in 16 kHz mono track-local samples, optionally carrying
@@ -443,6 +473,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         var voiceClipsByCluster: [Int32: [Float]] = [:]
         var lastVoiceMatchClipCount: [Int32: Int] = [:]
         var embeddingsByCluster: [Int32: [Float]] = [:]
+        var pendingMerges: [LiveSpeakerMerge] = []
 
         init(trackId: String, windowSamples: Int) {
             self.trackId = trackId
@@ -450,8 +481,26 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         }
     }
 
+    private final class SingleSpeakerVoiceState {
+        let trackId: String
+        var baseSpeaker: LiveSpeakerInfo
+        var currentSpeaker: LiveSpeakerInfo
+        var voiceClip: [Float] = []
+        var lastVoiceMatchClipCount: Int = 0
+        var embedding: [Float]?
+
+        init(trackId: String, speaker: LiveSpeakerInfo) {
+            self.trackId = trackId
+            self.baseSpeaker = speaker
+            self.currentSpeaker = speaker
+        }
+    }
+
+    private static let sameSpeakerMinCosine: Float = 0.72
+    private static let sameSpeakerMinRivalMargin: Float = 0.08
+
     public let config: LiveDiarizationConfig
-    private let diarizer: any LiveDiarizerBackend
+    private let diarizer: (any LiveDiarizerBackend)?
     private let voiceBackend: (any LiveVoiceEmbeddingBackend)?
     private let voicesDirectory: URL?
     private var savedVoices: [SavedVoice]
@@ -460,11 +509,12 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
     private let uiLanguage: CassiniLanguage
     private let lock = NSLock()
     private var tracks: [String: TrackDiarizationState] = [:]
+    private var singleSpeakerTracks: [String: SingleSpeakerVoiceState] = [:]
     private var nextNamedColourIndex = 0
 
     public init(
         config: LiveDiarizationConfig = LiveDiarizationConfig(),
-        diarizer: any LiveDiarizerBackend,
+        diarizer: (any LiveDiarizerBackend)? = nil,
         voiceBackend: (any LiveVoiceEmbeddingBackend)? = nil,
         savedVoices: [SavedVoice] = [],
         voicesDirectory: URL? = nil,
@@ -489,12 +539,87 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         self.uiLanguage = uiLanguage
     }
 
-    /// Discards live diarization state for `trackId` (e.g., when a late DOM participant name
-    /// makes the track an authoritative single-speaker Tier 1 track).
+    /// Discards live diarization and voice-matching state for `trackId` (e.g., when a late
+    /// DOM participant name makes the track an authoritative single-speaker Tier 1 track).
     public func discardTrack(_ trackId: String) {
         lock.lock()
         defer { lock.unlock() }
         tracks.removeValue(forKey: trackId)
+        singleSpeakerTracks.removeValue(forKey: trackId)
+    }
+
+    /// Returns and clears any pending returning-speaker merges recorded for `trackId`.
+    public func drainSpeakerMerges(for trackId: String) -> [LiveSpeakerMerge] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let state = tracks[trackId], !state.pendingMerges.isEmpty else { return [] }
+        let merges = state.pendingMerges
+        state.pendingMerges.removeAll(keepingCapacity: true)
+        return merges
+    }
+
+    /// Returns the current live speaker (possibly `.auto` matched via CAM++) for a
+    /// single-speaker voice-match track, or `nil` if the track has not been registered.
+    public func singleSpeaker(for trackId: String) -> LiveSpeakerInfo? {
+        lock.lock()
+        defer { lock.unlock() }
+        return singleSpeakerTracks[trackId]?.currentSpeaker
+    }
+
+    /// Appends 16 kHz mono speech samples for an unnamed single-speaker non-`me` track
+    /// (e.g. a remote participant in a multi-remote SFU call) for opportunistic CAM++
+    /// saved-voice matching without invoking Sortformer diarization (HARMONY §3.1).
+    /// Returns any newly matched, renamed, or retracted speakers across tracked participants.
+    public func appendSingleSpeakerVoiceSamples(
+        _ samples: [Float],
+        for trackId: String,
+        speaker: LiveSpeakerInfo,
+        sheddingLevel: LiveSheddingLevel
+    ) -> [LiveSpeakerInfo] {
+        guard !samples.isEmpty else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+
+        let state = singleSpeakerTracks[trackId] ?? {
+            let created = SingleSpeakerVoiceState(trackId: trackId, speaker: speaker)
+            singleSpeakerTracks[trackId] = created
+            return created
+        }()
+        state.baseSpeaker = speaker
+        if state.currentSpeaker.provenance != .auto {
+            state.currentSpeaker = speaker
+        }
+
+        let remainingCapacity = config.maxVoiceClipSamples - state.voiceClip.count
+        if remainingCapacity > 0 {
+            let take = min(samples.count, remainingCapacity)
+            state.voiceClip.append(contentsOf: samples.prefix(take))
+        }
+
+        var updated: [LiveSpeakerInfo] = refreshSavedVoicesLocked()
+        guard sheddingLevel.allowsVoiceMatching, let voiceBackend else {
+            return updated
+        }
+
+        let retryDelta = config.minCleanSpeechSamplesForVoiceMatch
+        if state.voiceClip.count >= config.minCleanSpeechSamplesForVoiceMatch {
+            let lastTried = state.lastVoiceMatchClipCount
+            if lastTried == 0 || state.voiceClip.count - lastTried >= retryDelta {
+                state.lastVoiceMatchClipCount = state.voiceClip.count
+                let bounded = state.voiceClip.count <= config.maxVoiceClipSamples
+                    ? state.voiceClip
+                    : Array(state.voiceClip.prefix(config.maxVoiceClipSamples))
+                if let rawEmbedding = try? voiceBackend.computeEmbedding(samples: bounded),
+                   let embedding = Voiceprint.normalized(rawEmbedding) {
+                    state.embedding = embedding
+                }
+            }
+        }
+
+        if !savedVoices.isEmpty {
+            updated.append(contentsOf: recomputeGlobalVoiceAssignmentsLocked())
+        }
+        return updated
     }
 
     /// Checks `voicesDirectory` for saved-voice renames, forgets, or additions and
@@ -517,6 +642,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         guard !samples.isEmpty else { return [] }
         lock.lock()
         defer { lock.unlock() }
+        guard let diarizer else { return [] }
 
         let state = tracks[trackId] ?? {
             let created = TrackDiarizationState(trackId: trackId, windowSamples: config.windowSamples)
@@ -563,7 +689,8 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
                     windowStart: windowStart,
                     windowEnd: windowEnd,
                     windowPCM: slice,
-                    state: state
+                    state: state,
+                    sheddingLevel: sheddingLevel
                 )
                 updatedSpeakers.append(contentsOf: created)
                 state.processedUpToSample = windowEnd
@@ -577,10 +704,14 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
 
         trimPCMBufferLocked(state)
 
-        // Opportunistic live CAM++ voiceprint matching (only at `.full` shedding level).
-        if sheddingLevel.allowsVoiceMatching, let voiceBackend, !savedVoices.isEmpty {
-            let relabeled = runOpportunisticVoiceMatchingLocked(state: state, voiceBackend: voiceBackend)
-            updatedSpeakers.append(contentsOf: relabeled)
+        // Update retained speaker embeddings & reconcile returning speakers across windows
+        // whenever CAM++ is available and not shed (even when savedVoices is empty).
+        if sheddingLevel.allowsVoiceMatching, let voiceBackend {
+            updateClusterEmbeddingsLocked(state: state, voiceBackend: voiceBackend)
+            reconcileReturningClustersLocked(state: state)
+            if !savedVoices.isEmpty {
+                updatedSpeakers.append(contentsOf: recomputeGlobalVoiceAssignmentsLocked())
+            }
         }
 
         return updatedSpeakers
@@ -591,7 +722,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
     public func flushTrack(_ trackId: String, sheddingLevel: LiveSheddingLevel) -> [LiveSpeakerInfo] {
         lock.lock()
         defer { lock.unlock() }
-        guard let state = tracks[trackId] else { return [] }
+        guard let diarizer, let state = tracks[trackId] else { return [] }
         guard sheddingLevel.allowsDiarization else {
             state.wasShed = true
             return []
@@ -614,15 +745,20 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
                 windowStart: windowStart,
                 windowEnd: windowEnd,
                 windowPCM: slice,
-                state: state
+                state: state,
+                sheddingLevel: sheddingLevel
             ))
             state.processedUpToSample = windowEnd
         } catch {
             state.wasInterrupted = true
             return []
         }
-        if sheddingLevel.allowsVoiceMatching, let voiceBackend, !savedVoices.isEmpty {
-            updated.append(contentsOf: runOpportunisticVoiceMatchingLocked(state: state, voiceBackend: voiceBackend))
+        if sheddingLevel.allowsVoiceMatching, let voiceBackend {
+            updateClusterEmbeddingsLocked(state: state, voiceBackend: voiceBackend)
+            reconcileReturningClustersLocked(state: state)
+            if !savedVoices.isEmpty {
+                updated.append(contentsOf: recomputeGlobalVoiceAssignmentsLocked())
+            }
         }
         return updated
     }
@@ -668,7 +804,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
     public func snapshot(for trackId: String) -> LiveDiarizationSnapshot? {
         lock.lock()
         defer { lock.unlock() }
-        guard let state = tracks[trackId], state.totalSamples > 0 else { return nil }
+        guard let diarizer, let state = tracks[trackId], state.totalSamples > 0 else { return nil }
         let pcmHash = state.pcmHasher.finalize().map { String(format: "%02x", $0) }.joined()
         return LiveDiarizationSnapshot(
             trackId: trackId,
@@ -746,6 +882,35 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
                 }
             }
         }
+        for single in singleSpeakerTracks.values {
+            let info = single.currentSpeaker
+            if info.provenance == .auto {
+                if let voiceId = info.voiceId,
+                   let currentVoice = currentById[voiceId],
+                   previousById[voiceId]?.mean == currentVoice.mean {
+                    if currentVoice.name != info.name {
+                        let renamed = LiveSpeakerInfo(
+                            id: info.id,
+                            name: currentVoice.name,
+                            provenance: .auto,
+                            colourIndex: info.colourIndex,
+                            voiceId: currentVoice.id
+                        )
+                        single.currentSpeaker = renamed
+                        updated.append(renamed)
+                    }
+                } else {
+                    single.currentSpeaker = single.baseSpeaker
+                    single.lastVoiceMatchClipCount = 0
+                    updated.append(single.baseSpeaker)
+                }
+            } else {
+                single.lastVoiceMatchClipCount = 0
+            }
+        }
+        if !savedVoices.isEmpty {
+            updated.append(contentsOf: recomputeGlobalVoiceAssignmentsLocked())
+        }
         return updated
     }
 
@@ -764,7 +929,8 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         windowStart: Int,
         windowEnd: Int,
         windowPCM: [Float],
-        state: TrackDiarizationState
+        state: TrackDiarizationState,
+        sheddingLevel: LiveSheddingLevel
     ) -> [LiveSpeakerInfo] {
         let shifted = rawSpans.compactMap { span -> LiveDiarizationSpan? in
             let s = max(windowStart, windowStart + span.startSample)
@@ -815,6 +981,44 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
 
         var newlyCreated: [LiveSpeakerInfo] = []
         let distinctLocals = Set(shifted.map(\.speakerCluster)).sorted()
+
+        // Reconcile returning speakers that have no temporal overlap in the current window
+        // against retained speaker embeddings before minting new provisional identities.
+        if sheddingLevel.allowsVoiceMatching, let voiceBackend, !state.embeddingsByCluster.isEmpty {
+            for local in distinctLocals where localToGlobal[local] == nil {
+                let clean = extractCleanSamples(
+                    for: local,
+                    in: shifted,
+                    windowStart: windowStart,
+                    windowPCM: windowPCM,
+                    maxSamples: config.maxVoiceClipSamples
+                )
+                guard clean.count >= config.minCleanSpeechSamplesForVoiceMatch,
+                      let rawEmb = try? voiceBackend.computeEmbedding(samples: clean),
+                      let emb = Voiceprint.normalized(rawEmb) else { continue }
+                var bestGlobal: Int32?
+                var bestScore: Float = -.infinity
+                var rivalScore: Float = -.infinity
+                for (global, existingEmb) in state.embeddingsByCluster {
+                    guard let score = VoiceMatcher.cosine(emb, existingEmb) else { continue }
+                    if score > bestScore {
+                        rivalScore = bestScore
+                        bestScore = score
+                        bestGlobal = global
+                    } else if score > rivalScore {
+                        rivalScore = score
+                    }
+                }
+                if let matched = bestGlobal,
+                   !usedGlobals.contains(matched),
+                   bestScore >= Self.sameSpeakerMinCosine,
+                   (bestScore - rivalScore) >= Self.sameSpeakerMinRivalMargin {
+                    localToGlobal[local] = matched
+                    usedGlobals.insert(matched)
+                }
+            }
+        }
+
         for local in distinctLocals where localToGlobal[local] == nil {
             let global = state.nextSpeakerOrdinal
             state.nextSpeakerOrdinal += 1
@@ -897,46 +1101,274 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         return newlyCreated
     }
 
-    private func runOpportunisticVoiceMatchingLocked(
+    private func extractCleanSamples(
+        for cluster: Int32,
+        in spans: [LiveDiarizationSpan],
+        windowStart: Int,
+        windowPCM: [Float],
+        maxSamples: Int
+    ) -> [Float] {
+        var result: [Float] = []
+        for (idx, span) in spans.enumerated() where span.speakerCluster == cluster {
+            let remaining = maxSamples - result.count
+            guard remaining > 0 else { break }
+            var clipStart = span.startSample
+            var clipEnd = span.endSample
+            for (otherIdx, other) in spans.enumerated() where otherIdx != idx && other.speakerCluster != cluster {
+                if other.endSample <= clipStart || other.startSample >= clipEnd { continue }
+                if other.startSample <= clipStart && other.endSample >= clipEnd {
+                    clipEnd = clipStart
+                    break
+                } else if other.startSample <= clipStart {
+                    clipStart = max(clipStart, other.endSample)
+                } else if other.endSample >= clipEnd {
+                    clipEnd = min(clipEnd, other.startSample)
+                } else {
+                    let leftLen = other.startSample - clipStart
+                    let rightLen = clipEnd - other.endSample
+                    if leftLen >= rightLen {
+                        clipEnd = other.startSample
+                    } else {
+                        clipStart = other.endSample
+                    }
+                }
+            }
+            guard clipEnd > clipStart else { continue }
+            let localStart = clipStart - windowStart
+            let localEnd = min(clipEnd - windowStart, localStart + remaining)
+            guard localStart >= 0, localEnd <= windowPCM.count, localEnd > localStart else { continue }
+            result.append(contentsOf: windowPCM[localStart..<localEnd])
+        }
+        return result
+    }
+
+    private func updateClusterEmbeddingsLocked(
         state: TrackDiarizationState,
         voiceBackend: any LiveVoiceEmbeddingBackend
-    ) -> [LiveSpeakerInfo] {
-        var prints: [VoiceMatcher.Print] = []
+    ) {
         let retryDelta = config.minCleanSpeechSamplesForVoiceMatch
-
-        for (cluster, info) in state.speakersByCluster where info.isProvisional {
+        for cluster in state.speakersByCluster.keys.sorted() {
             guard let clip = state.voiceClipsByCluster[cluster],
                   clip.count >= config.minCleanSpeechSamplesForVoiceMatch else { continue }
             let lastTried = state.lastVoiceMatchClipCount[cluster] ?? 0
             if lastTried > 0 && clip.count - lastTried < retryDelta { continue }
             state.lastVoiceMatchClipCount[cluster] = clip.count
 
-            let bounded = clip.count <= config.maxVoiceClipSamples ? clip : Array(clip.prefix(config.maxVoiceClipSamples))
+            let bounded = clip.count <= config.maxVoiceClipSamples
+                ? clip
+                : Array(clip.prefix(config.maxVoiceClipSamples))
             guard let rawEmbedding = try? voiceBackend.computeEmbedding(samples: bounded),
                   let embedding = Voiceprint.normalized(rawEmbedding) else { continue }
             state.embeddingsByCluster[cluster] = embedding
-            prints.append(VoiceMatcher.Print(speaker: info.id, embedding: embedding))
         }
+    }
 
-        guard !prints.isEmpty else { return [] }
-        let matches = VoiceMatcher.assign(prints, voices: savedVoices)
+    private func clustersOverlapInTime(_ a: Int32, _ b: Int32, spans: [LiveDiarizationSpan]) -> Bool {
+        var activeAEnd = Int.min
+        var activeBEnd = Int.min
+        for span in spans {
+            if span.speakerCluster == a {
+                if activeBEnd > span.startSample { return true }
+                activeAEnd = max(activeAEnd, span.endSample)
+            } else if span.speakerCluster == b {
+                if activeAEnd > span.startSample { return true }
+                activeBEnd = max(activeBEnd, span.endSample)
+            }
+        }
+        return false
+    }
+
+    private func reconcileReturningClustersLocked(state: TrackDiarizationState) {
+        let sortedClusters = state.speakersByCluster.keys.sorted()
+        guard sortedClusters.count >= 2 else { return }
+
+        for newer in sortedClusters {
+            guard let newerEmb = state.embeddingsByCluster[newer],
+                  let newerInfo = state.speakersByCluster[newer] else { continue }
+            let earlierCandidates = state.speakersByCluster.keys.filter { $0 < newer }.sorted()
+            guard !earlierCandidates.isEmpty else { continue }
+
+            var bestOlder: Int32?
+            var bestScore: Float = -.infinity
+            var rivalScore: Float = -.infinity
+            for other in state.speakersByCluster.keys where other != newer {
+                guard let otherEmb = state.embeddingsByCluster[other],
+                      let score = VoiceMatcher.cosine(newerEmb, otherEmb) else { continue }
+                if score > bestScore {
+                    rivalScore = bestScore
+                    bestScore = score
+                    bestOlder = other
+                } else if score > rivalScore {
+                    rivalScore = score
+                }
+            }
+
+            guard let target = bestOlder,
+                  target < newer,
+                  bestScore >= Self.sameSpeakerMinCosine,
+                  (bestScore - rivalScore) >= Self.sameSpeakerMinRivalMargin,
+                  !clustersOverlapInTime(target, newer, spans: state.spans),
+                  let targetInfo = state.speakersByCluster[target] else {
+                continue
+            }
+
+            // Rewrite spans from `newer` to `target` and coalesce adjacent touching spans.
+            var mergedSpans: [LiveDiarizationSpan] = []
+            mergedSpans.reserveCapacity(state.spans.count)
+            for span in state.spans {
+                let rewritten = span.speakerCluster == newer
+                    ? LiveDiarizationSpan(
+                        startSample: span.startSample,
+                        endSample: span.endSample,
+                        speakerCluster: target,
+                        startSeconds: span.startSeconds,
+                        endSeconds: span.endSeconds
+                    )
+                    : span
+                if let last = mergedSpans.last,
+                   last.speakerCluster == rewritten.speakerCluster,
+                   last.endSample >= rewritten.startSample {
+                    mergedSpans[mergedSpans.count - 1] = LiveDiarizationSpan(
+                        startSample: last.startSample,
+                        endSample: max(last.endSample, rewritten.endSample),
+                        speakerCluster: last.speakerCluster
+                    )
+                } else {
+                    mergedSpans.append(rewritten)
+                }
+            }
+            state.spans = mergedSpans
+
+            // Fold the returning speaker's clip into the original cluster's bounded cache.
+            if let extraClip = state.voiceClipsByCluster.removeValue(forKey: newer), !extraClip.isEmpty {
+                let existingCount = state.voiceClipsByCluster[target]?.count ?? 0
+                let remaining = config.maxVoiceClipSamples - existingCount
+                if remaining > 0 {
+                    state.voiceClipsByCluster[target, default: []].append(contentsOf: extraClip.prefix(remaining))
+                }
+            }
+            state.speakersByCluster.removeValue(forKey: newer)
+            state.embeddingsByCluster.removeValue(forKey: newer)
+            state.lastVoiceMatchClipCount.removeValue(forKey: newer)
+            if newer == state.nextSpeakerOrdinal - 1 {
+                state.nextSpeakerOrdinal = newer
+            }
+
+            // Update any transitive merges that targeted `newerInfo` and record the merge.
+            for idx in state.pendingMerges.indices where state.pendingMerges[idx].to.id == newerInfo.id {
+                state.pendingMerges[idx] = LiveSpeakerMerge(
+                    fromSpeakerId: state.pendingMerges[idx].fromSpeakerId,
+                    to: targetInfo
+                )
+            }
+            state.pendingMerges.append(LiveSpeakerMerge(fromSpeakerId: newerInfo.id, to: targetInfo))
+        }
+    }
+
+    private func recomputeGlobalVoiceAssignmentsLocked() -> [LiveSpeakerInfo] {
+        guard !savedVoices.isEmpty else { return [] }
+        var allPrints: [VoiceMatcher.Print] = []
+        for trackId in tracks.keys.sorted() {
+            guard let state = tracks[trackId] else { continue }
+            for cluster in state.speakersByCluster.keys.sorted() {
+                guard let info = state.speakersByCluster[cluster],
+                      let embedding = state.embeddingsByCluster[cluster] else { continue }
+                allPrints.append(VoiceMatcher.Print(speaker: info.id, embedding: embedding))
+            }
+        }
+        for trackId in singleSpeakerTracks.keys.sorted() {
+            guard let single = singleSpeakerTracks[trackId],
+                  let embedding = single.embedding else { continue }
+            allPrints.append(VoiceMatcher.Print(speaker: single.currentSpeaker.id, embedding: embedding))
+        }
+        guard !allPrints.isEmpty else { return [] }
+
+        let matches = VoiceMatcher.assign(allPrints, voices: savedVoices)
+        let automaticBySpeakerId = Dictionary(
+            uniqueKeysWithValues: matches.filter(\.automatic).map { ($0.speaker, $0) }
+        )
         let voicesById = Dictionary(uniqueKeysWithValues: savedVoices.map { ($0.id, $0) })
         var relabeled: [LiveSpeakerInfo] = []
 
-        for match in matches where match.automatic {
-            guard let voice = voicesById[match.voiceID],
-                  let entry = state.speakersByCluster.first(where: { $0.value.id == match.speaker }) else { continue }
-            let colourIndex = nextNamedColourIndex
-            nextNamedColourIndex += 1
-            let upgraded = LiveSpeakerInfo(
-                id: entry.value.id,
-                name: voice.name,
-                provenance: .auto,
-                colourIndex: colourIndex,
-                voiceId: voice.id
-            )
-            state.speakersByCluster[entry.key] = upgraded
-            relabeled.append(upgraded)
+        for trackId in tracks.keys.sorted() {
+            guard let state = tracks[trackId] else { continue }
+            for cluster in state.speakersByCluster.keys.sorted() {
+                guard let info = state.speakersByCluster[cluster],
+                      state.embeddingsByCluster[cluster] != nil else { continue }
+                if let match = automaticBySpeakerId[info.id],
+                   let voice = voicesById[match.voiceID] {
+                    if info.provenance != .auto || info.voiceId != voice.id || info.name != voice.name {
+                        let colourIndex: Int
+                        if info.provenance == .auto {
+                            colourIndex = info.colourIndex
+                        } else {
+                            colourIndex = nextNamedColourIndex
+                            nextNamedColourIndex += 1
+                        }
+                        let upgraded = LiveSpeakerInfo(
+                            id: info.id,
+                            name: voice.name,
+                            provenance: .auto,
+                            colourIndex: colourIndex,
+                            voiceId: voice.id
+                        )
+                        state.speakersByCluster[cluster] = upgraded
+                        relabeled.append(upgraded)
+                        for idx in state.pendingMerges.indices where state.pendingMerges[idx].to.id == upgraded.id {
+                            state.pendingMerges[idx] = LiveSpeakerMerge(
+                                fromSpeakerId: state.pendingMerges[idx].fromSpeakerId,
+                                to: upgraded
+                            )
+                        }
+                    }
+                } else if info.provenance == .auto {
+                    // Rival evidence made this previously automatic match ambiguous; retract
+                    // back to provisional "Speaker N" (D25 rivalry margin).
+                    let label = LibraryLocalization.shared.text(
+                        "common.speaker.unnamed",
+                        ["n": String(cluster)],
+                        language: uiLanguage
+                    )
+                    let retracted = LiveSpeakerInfo(
+                        id: info.id,
+                        name: label,
+                        provenance: .provisional,
+                        colourIndex: 0,
+                        voiceId: nil
+                    )
+                    state.speakersByCluster[cluster] = retracted
+                    relabeled.append(retracted)
+                    for idx in state.pendingMerges.indices where state.pendingMerges[idx].to.id == retracted.id {
+                        state.pendingMerges[idx] = LiveSpeakerMerge(
+                            fromSpeakerId: state.pendingMerges[idx].fromSpeakerId,
+                            to: retracted
+                        )
+                    }
+                }
+            }
+        }
+
+        for trackId in singleSpeakerTracks.keys.sorted() {
+            guard let single = singleSpeakerTracks[trackId],
+                  single.embedding != nil else { continue }
+            let info = single.currentSpeaker
+            if let match = automaticBySpeakerId[info.id],
+               let voice = voicesById[match.voiceID] {
+                if info.provenance != .auto || info.voiceId != voice.id || info.name != voice.name {
+                    let upgraded = LiveSpeakerInfo(
+                        id: info.id,
+                        name: voice.name,
+                        provenance: .auto,
+                        colourIndex: info.colourIndex,
+                        voiceId: voice.id
+                    )
+                    single.currentSpeaker = upgraded
+                    relabeled.append(upgraded)
+                }
+            } else if info.provenance == .auto {
+                single.currentSpeaker = single.baseSpeaker
+                relabeled.append(single.baseSpeaker)
+            }
         }
 
         return relabeled

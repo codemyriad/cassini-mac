@@ -98,7 +98,15 @@ import Testing
                     boundaryMs: track.startOffsetMs
                 ),
             ])
-            try session.appendNative(id: track.id, pcm: track.pcm, offsetMs: track.startOffsetMs)
+            let maxChunkBytes = 128 * 1024
+            var offset = 0
+            var ms = track.startOffsetMs
+            while offset < track.pcm.count {
+                let end = min(track.pcm.count, offset + maxChunkBytes)
+                try session.appendNative(id: track.id, pcm: track.pcm.subdata(in: offset..<end), offsetMs: ms)
+                ms += Double((end - offset) / 2) / 16.0
+                offset = end
+            }
         }
         try session.finish()
         return session.directory
@@ -582,9 +590,9 @@ import Testing
 
         // 3. Finalization context constructed before the rename still reads current store -> publishes "Alice Smith".
         let speech = Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
-            + Self.makePCM16Speech(seconds: 2.0, freqHz: 200)
+            + Self.makePCM16Speech(seconds: 5.0, freqHz: 200)
             + Self.makePCM16Speech(seconds: 1.0, freqHz: nil)
-            + Self.makePCM16Speech(seconds: 2.0, freqHz: 1200)
+            + Self.makePCM16Speech(seconds: 5.0, freqHz: 1200)
             + Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
         let renamedMeetingDir = try Self.makeSavedMeeting(in: root, tracks: [
             (id: "sys", kind: "system", sourceTrackId: nil, label: "System", labelSource: "device", startOffsetMs: 0, pcm: speech),
@@ -602,7 +610,7 @@ import Testing
             diarization: finalCtxWithStaleInitial,
             recognize: { samples in
                 let dur = Double(samples.count) / 16_000.0
-                return WhistleTranscript(text: "hello", language: "en", words: [.init(word: "hello", start: 0.1, end: min(dur, 0.5), probability: 0.99)])
+                return WhistleTranscript(text: "hello", language: "en", words: [.init(word: "hello", start: 0.0, end: dur, probability: 0.99)])
             }
         )
         let renamedMeta = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: renamedMeetingDir.appendingPathComponent("meeting.json"))) as? [String: Any])
@@ -634,7 +642,7 @@ import Testing
             diarization: finalCtxWithStaleInitial,
             recognize: { samples in
                 let dur = Double(samples.count) / 16_000.0
-                return WhistleTranscript(text: "hello", language: "en", words: [.init(word: "hello", start: 0.1, end: min(dur, 0.5), probability: 0.99)])
+                return WhistleTranscript(text: "hello", language: "en", words: [.init(word: "hello", start: 0.0, end: dur, probability: 0.99)])
             }
         )
         let forgottenMeta = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: forgottenMeetingDir.appendingPathComponent("meeting.json"))) as? [String: Any])

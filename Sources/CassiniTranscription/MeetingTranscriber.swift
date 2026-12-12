@@ -892,55 +892,54 @@ public enum MeetingTranscriber {
                             )
                         }
                         if let voiceBackend = diarization.voiceBackend, !currentSavedVoices.isEmpty {
-                            let turnSpans = turns.map { turn in
-                                LiveDiarizationSpan(
-                                    startSample: Int(turn.startMs) * D24Diarization.sampleRate / 1000,
-                                    endSample: Int(turn.endMs) * D24Diarization.sampleRate / 1000,
-                                    speakerCluster: turn.speaker
+                            let groupTranscriptItems = groupItemIndices.map { idx in
+                                LibraryTranscriptItem(
+                                    speaker: items[idx].word.speaker,
+                                    startMs: items[idx].word.startMs,
+                                    endMs: items[idx].word.endMs,
+                                    text: items[idx].word.text
                                 )
                             }
-                            let spanIndex = DiarizationSpanIndex(sortedSpans: turnSpans)
-                            let cleanRanges = Self.extractCleanClipRanges(
-                                spanIndex: spanIndex,
-                                sampleCount: groupBuffer.sampleCount,
-                                maxClipSamples: diarization.config.maxVoiceClipSamples
+                            let samplesPerMs = D24Diarization.sampleRate / 1000
+                            let maxClipSamples = min(
+                                45 * D24Diarization.sampleRate,
+                                diarization.config.maxVoiceClipSamples
                             )
                             var prints: [VoiceMatcher.Print] = []
                             for voiceId in applied.voiceIds {
                                 guard let cluster = applied.voiceIdToNativeSpeaker[voiceId] else { continue }
-                                let embedding: [Float]?
-                                if reusedLive, let cachedEmb = snapshot?.speakerEmbeddings[cluster],
-                                   let normalized = Voiceprint.normalized(cachedEmb) {
-                                    embedding = normalized
-                                } else if let ranges = cleanRanges[cluster] {
-                                    let totalSamples = ranges.reduce(0) { $0 + $1.count }
-                                    if totalSamples >= diarization.config.minCleanSpeechSamplesForVoiceMatch {
-                                        var clip: [Float] = []
-                                        clip.reserveCapacity(min(totalSamples, diarization.config.maxVoiceClipSamples))
-                                        for range in ranges {
-                                            let remaining = diarization.config.maxVoiceClipSamples - clip.count
-                                            guard remaining > 0 else { break }
-                                            let bounded = range.lowerBound..<min(range.upperBound, range.lowerBound + remaining)
-                                            if let part = try? groupBuffer.readSamples(in: bounded) {
-                                                clip.append(contentsOf: part)
-                                            }
-                                        }
-                                        if clip.count >= diarization.config.minCleanSpeechSamplesForVoiceMatch,
-                                           let rawEmb = try? voiceBackend.computeEmbedding(samples: clip),
-                                           let normalized = Voiceprint.normalized(rawEmb) {
-                                            embedding = normalized
-                                        } else {
-                                            embedding = nil
-                                        }
-                                    } else {
-                                        embedding = nil
+                                let otherRanges = turns
+                                    .filter { $0.speaker != cluster && $0.endMs > $0.startMs }
+                                    .map { $0.startMs..<$0.endMs }
+                                let windows = VoiceSelection.windows(
+                                    speaker: voiceId,
+                                    words: groupTranscriptItems,
+                                    durationMs: groupBuffer.durationMs,
+                                    otherRanges: otherRanges
+                                )
+                                guard !windows.isEmpty else { continue }
+                                let plannedSamples = windows.reduce(0) { acc, w in
+                                    let lo = max(0, min(groupBuffer.sampleCount, Int(w.lowerBound) * samplesPerMs))
+                                    let hi = max(lo, min(groupBuffer.sampleCount, Int(w.upperBound) * samplesPerMs))
+                                    return acc + (hi - lo)
+                                }
+                                var clip: [Float] = []
+                                clip.reserveCapacity(min(plannedSamples, maxClipSamples))
+                                for window in windows {
+                                    let remaining = maxClipSamples - clip.count
+                                    guard remaining > 0 else { break }
+                                    let lo = max(0, min(groupBuffer.sampleCount, Int(window.lowerBound) * samplesPerMs))
+                                    let hi = max(lo, min(groupBuffer.sampleCount, Int(window.upperBound) * samplesPerMs))
+                                    let bounded = lo..<min(hi, lo + remaining)
+                                    guard !bounded.isEmpty else { continue }
+                                    if let part = try? groupBuffer.readSamples(in: bounded) {
+                                        clip.append(contentsOf: part)
                                     }
-                                } else {
-                                    embedding = nil
                                 }
-                                if let embedding {
-                                    prints.append(VoiceMatcher.Print(speaker: voiceId, embedding: embedding))
-                                }
+                                guard clip.count >= diarization.config.minCleanSpeechSamplesForVoiceMatch,
+                                      let rawEmb = try? voiceBackend.computeEmbedding(samples: clip),
+                                      let normalized = Voiceprint.normalized(rawEmb) else { continue }
+                                prints.append(VoiceMatcher.Print(speaker: voiceId, embedding: normalized))
                             }
                             if !prints.isEmpty {
                                 let voicesById = Dictionary(uniqueKeysWithValues: currentSavedVoices.map { ($0.id, $0) })
@@ -1244,57 +1243,6 @@ public enum MeetingTranscriber {
             }
             return clusterMap[chosen.speakerCluster] ?? fallback
         }
-    }
-
-    /// Computes non-overlapping clean sample ranges per speaker cluster capped at `maxClipSamples`
-    /// without loading PCM into memory. Runs in O(S log S) over sorted spans.
-    static func extractCleanClipRanges(
-        spanIndex: DiarizationSpanIndex,
-        sampleCount: Int,
-        maxClipSamples: Int
-    ) -> [Int32: [Range<Int>]] {
-        let spans = spanIndex.spans
-        var rangesByCluster: [Int32: [Range<Int>]] = [:]
-        var samplesByCluster: [Int32: Int] = [:]
-        for (idx, span) in spans.enumerated() {
-            let existing = samplesByCluster[span.speakerCluster] ?? 0
-            let remaining = maxClipSamples - existing
-            guard remaining > 0 else { continue }
-            var clipStart = max(0, span.startSample)
-            var clipEnd = min(sampleCount, span.endSample)
-            guard clipEnd > clipStart else { continue }
-            var otherIdx = spanIndex.firstIndexWithEndAfter(clipStart)
-            while otherIdx < spans.count {
-                let other = spans[otherIdx]
-                if other.startSample >= clipEnd { break }
-                if otherIdx != idx && other.speakerCluster != span.speakerCluster && other.endSample > clipStart {
-                    if other.startSample <= clipStart && other.endSample >= clipEnd {
-                        clipEnd = clipStart
-                        break
-                    } else if other.startSample <= clipStart {
-                        clipStart = max(clipStart, other.endSample)
-                    } else if other.endSample >= clipEnd {
-                        clipEnd = min(clipEnd, other.startSample)
-                    } else {
-                        let leftLen = other.startSample - clipStart
-                        let rightLen = clipEnd - other.endSample
-                        if leftLen >= rightLen {
-                            clipEnd = other.startSample
-                        } else {
-                            clipStart = other.endSample
-                        }
-                    }
-                }
-                otherIdx += 1
-            }
-            guard clipEnd > clipStart else { continue }
-            let takeEnd = min(clipEnd, clipStart + remaining)
-            if takeEnd > clipStart {
-                rangesByCluster[span.speakerCluster, default: []].append(clipStart..<takeEnd)
-                samplesByCluster[span.speakerCluster] = existing + (takeEnd - clipStart)
-            }
-        }
-        return rangesByCluster
     }
 
     private static func parseDiarizationModelIdentity(_ identity: String) -> (modelId: String, modelRevision: String) {
