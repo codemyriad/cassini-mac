@@ -51,8 +51,15 @@ public enum MeetingAudioDecoder {
         if url.pathExtension.lowercased() == "wav" {
             let data = try file.read(upToCount: 44) ?? Data()
             if let header = parseCanonicalWAVHeader(data) {
-                while let block = try file.read(upToCount: 8192 * header.stride), block.count >= header.stride {
-                    try consume(pcm16ToMonoFloat(block, channels: header.channels), header.sampleRate)
+                while true {
+                    let done: Bool = try autoreleasepool {
+                        guard let block = try file.read(upToCount: 8192 * header.stride), block.count >= header.stride else {
+                            return true
+                        }
+                        try consume(pcm16ToMonoFloat(block, channels: header.channels), header.sampleRate)
+                        return false
+                    }
+                    if done { break }
                 }
             } else {
                 try decodeChunkedPCM16WAV(file, consume: consume)
@@ -282,10 +289,91 @@ public final class SegmentedAudio {
     public func samples(_ segment: SpeechSegment) throws -> [Float] {
         let count = segment.endSample - segment.startSample
         guard count > 0 && count <= 384512 else { throw TranscriptionFailure.audioFormat }
-        try stream.seek(toOffset: UInt64(segment.startSample * 4))
-        let data = try stream.read(upToCount: count * 4) ?? Data()
-        guard data.count == count * 4 else { throw TranscriptionFailure.audioFormat }
-        return data.withUnsafeBytes { bytes in (0..<count).map { bytes.loadUnaligned(fromByteOffset: $0 * 4, as: Float.self) } }
+        return try readSamples(in: segment.startSample..<segment.endSample)
+    }
+    /// Reads a bounded slice of 16 kHz mono float32 samples from the file-backed scratch.
+    public func readSamples(in range: Range<Int>) throws -> [Float] {
+        let lower = max(0, range.lowerBound)
+        let upper = min(sampleCount, range.upperBound)
+        let count = upper - lower
+        guard count > 0 else { return [] }
+        guard count <= 1_000_000 else { throw TranscriptionFailure.audioFormat }
+        let fd = stream.fileDescriptor
+        guard fd >= 0 else { throw TranscriptionFailure.audioFormat }
+        var result = [Float](repeating: 0, count: count)
+        let totalBytes = count * MemoryLayout<Float>.stride
+        let fileOffset = off_t(lower * MemoryLayout<Float>.stride)
+        var bytesRead = 0
+        try result.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { throw TranscriptionFailure.audioFormat }
+            while bytesRead < totalBytes {
+                let n = pread(fd, base.advanced(by: bytesRead), totalBytes - bytesRead, fileOffset + off_t(bytesRead))
+                guard n > 0 else { throw TranscriptionFailure.audioFormat }
+                bytesRead += n
+            }
+        }
+        return result
+    }
+    /// Computes canonical little-endian IEEE-754 SHA-256 of the file-backed 16 kHz mono float32 PCM
+    /// in bounded 256 KiB chunks using a single reusable buffer (no autorelease accumulation).
+    public func pcmSha256() throws -> String {
+        var hasher = SHA256()
+        guard sampleCount > 0 else {
+            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        }
+        let fd = stream.fileDescriptor
+        guard fd >= 0 else { throw TranscriptionFailure.audioFormat }
+        let chunkSamples = 65_536 // 256 KiB
+        let chunkBytes = chunkSamples * MemoryLayout<Float>.stride
+        var buffer = [UInt8](repeating: 0, count: chunkBytes)
+        var remainingSamples = sampleCount
+        var fileOffset: off_t = 0
+        try buffer.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { throw TranscriptionFailure.audioFormat }
+            while remainingSamples > 0 {
+                let takeSamples = min(remainingSamples, chunkSamples)
+                let targetBytes = takeSamples * MemoryLayout<Float>.stride
+                var got = 0
+                while got < targetBytes {
+                    let n = pread(fd, base.advanced(by: got), targetBytes - got, fileOffset + off_t(got))
+                    guard n > 0 else { throw TranscriptionFailure.audioFormat }
+                    got += n
+                }
+                #if _endian(little)
+                hasher.update(data: UnsafeRawBufferPointer(start: base, count: targetBytes))
+                #else
+                var le = [UInt32](repeating: 0, count: takeSamples)
+                for i in 0..<takeSamples {
+                    le[i] = raw.loadUnaligned(fromByteOffset: i * 4, as: Float.self).bitPattern.littleEndian
+                }
+                le.withUnsafeBytes { hasher.update(data: $0) }
+                #endif
+                fileOffset += off_t(targetBytes)
+                remainingSamples -= takeSamples
+            }
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+    /// Memory-maps the file-backed 16 kHz mono float32 scratch read-only with sequential access hints
+    /// so offline diarization runs without allocating a full-track heap copy.
+    public func withMappedSamples<T>(_ body: (UnsafeBufferPointer<Float>) throws -> T) throws -> T {
+        guard sampleCount > 0 else {
+            return try body(UnsafeBufferPointer(start: nil, count: 0))
+        }
+        let byteCount = sampleCount * MemoryLayout<Float>.stride
+        let fd = stream.fileDescriptor
+        guard fd >= 0 else { throw TranscriptionFailure.audioFormat }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_size >= Int64(byteCount) else {
+            throw TranscriptionFailure.audioFormat
+        }
+        guard let raw = mmap(nil, byteCount, PROT_READ, MAP_PRIVATE, fd, 0), raw != MAP_FAILED else {
+            throw TranscriptionFailure.audioFormat
+        }
+        defer { _ = munmap(raw, byteCount) }
+        _ = madvise(raw, byteCount, MADV_SEQUENTIAL)
+        let typed = raw.assumingMemoryBound(to: Float.self)
+        return try body(UnsafeBufferPointer(start: typed, count: sampleCount))
     }
     /// D38 reads the raw mono recognizer input, never Silero's HPF samples.
     func rmsDbfs(from startMs: Int64, to endMs: Int64, offsetMs: Int64) throws -> Double? {

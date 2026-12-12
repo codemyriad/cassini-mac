@@ -6,6 +6,7 @@ import Observation
 import CassiniLibrary
 import CassiniPlayback
 import CassiniModels
+import CassiniParakeet
 import CassiniTranscription
 import CassiniWhistle
 
@@ -275,6 +276,142 @@ import CassiniWhistle
             throw SavedVoicesError.unavailable
         }
         return try JSONDecoder().decode(EmbeddingResult.self,from:result.stdout)
+    }
+    func leaseForJob() async -> SavedVoiceModelLease? {
+        if !loaded { await refresh() }
+        guard modelReady else { return nil }
+        let model = Self.modelDirectory, jobs = SpeechModelController.jobsDirectory
+        return await Task.detached(priority: .userInitiated) {
+            try? FileManager.default.createDirectory(at: jobs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            return try? SavedVoiceModelLease(model: model, temporaryRoot: jobs)
+        }.value
+    }
+}
+
+/// Manages installation, verification, removal, and hard-link leasing of the
+/// Nemotron-3-Diarization (`models.tellSpeakersApart.name`) Tier 2 speaker separation model.
+@MainActor @Observable final class DiarizationModelController {
+    static let shared = DiarizationModelController()
+    private(set) var loaded = false
+    private(set) var busy = false
+    private(set) var modelReady = false
+    private(set) var downloadBytes: Int64 = 0
+    private(set) var installedBytes: Int64 = 0
+    private(set) var downloading = false
+    private(set) var progress: Double = 0
+    private(set) var message: String?
+    private var modelRemovalConfirmation = ModelRemovalConfirmation()
+    @ObservationIgnored private var modelGeneration = UUID()
+    @ObservationIgnored private var client: ModelDownloadClient?
+    @ObservationIgnored private var downloadTask: Task<Void, Never>?
+
+    var confirmingModelRemoval: Bool {
+        get { modelRemovalConfirmation.pending }
+        set { if !newValue { modelRemovalConfirmation.cancel() } }
+    }
+    var canRemoveModel: Bool { modelReady && !busy && !downloading }
+
+    static var modelDirectory: URL {
+        SpeechModelController.appData.appendingPathComponent(
+            "models/" + ModelPin.nemotronDiarization.id + "/" + ModelPin.nemotronDiarization.sourceSHA256
+        )
+    }
+
+    func refresh() async {
+        let manifest = Bundle.main.url(forResource: "voice-model-manifest", withExtension: "json", subdirectory: "UX")
+        if let plan = await Task.detached(priority: .utility, operation: {
+            manifest.flatMap { url in
+                (try? Data(contentsOf: url)).flatMap { try? ModelManifest.plan($0, pin: .nemotronDiarization) }
+            }
+        }).value {
+            downloadBytes = Int64(plan.compressedBytes)
+            installedBytes = Int64(plan.rawBytes)
+        }
+        let file = Self.modelDirectory.appendingPathComponent(NemotronDiarizationPin.fileName)
+        defer { loaded = true }
+        modelReady = await Task.detached(priority: .utility) {
+            guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey]),
+                  values.fileSize == Int(NemotronDiarizationPin.fileBytes),
+                  values.isSymbolicLink != true,
+                  let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return false }
+            return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == NemotronDiarizationPin.fileSHA256
+        }.value
+        if !modelReady { modelRemovalConfirmation.cancel() }
+    }
+
+    func download() {
+        guard !downloading else { return }
+        modelRemovalConfirmation.cancel()
+        modelGeneration = UUID()
+        message = nil
+        downloading = true
+        progress = 0
+        let client = ModelDownloadClient { value in
+            Task { @MainActor in Self.shared.progress = value }
+        }
+        self.client = client
+        downloadTask = Task {
+            do {
+                _ = try await client.install(appData: SpeechModelController.appData, target: .nemotronDiarization)
+            } catch is CancellationError {}
+            catch {
+                message = UXText.text(
+                    "errors.modelDownloadFailed.line",
+                    ["model": UXText.text("models.tellSpeakersApart.name")]
+                )
+            }
+            downloading = false
+            self.client = nil
+            downloadTask = nil
+            await refresh()
+        }
+    }
+
+    func cancelDownload() {
+        downloadTask?.cancel()
+        client?.cancel()
+    }
+
+    func requestModelRemoval() {
+        _ = modelRemovalConfirmation.request(removable: modelReady, idle: !busy && !downloading, generation: modelGeneration)
+    }
+
+    func cancelModelRemoval() {
+        modelRemovalConfirmation.cancel()
+    }
+
+    func confirmModelRemoval() {
+        guard modelRemovalConfirmation.confirm(removable: modelReady, idle: !busy && !downloading, generation: modelGeneration) else { return }
+        removeModel()
+    }
+
+    func removeModel() {
+        guard modelReady, !busy, !downloading else { return }
+        modelRemovalConfirmation.cancel()
+        modelGeneration = UUID()
+        busy = true
+        Task {
+            do {
+                try await ModelDownloader(appData: SpeechModelController.appData, userAgent: ModelUserAgent.app()).remove(.nemotronDiarization)
+                modelReady = false
+            } catch {
+                message = UXText.text(
+                    "errors.modelDownloadFailed.line",
+                    ["model": UXText.text("models.tellSpeakersApart.name")]
+                )
+            }
+            busy = false
+        }
+    }
+
+    func leaseForJob() async -> NemotronDiarizationModelLease? {
+        if !loaded { await refresh() }
+        guard modelReady else { return nil }
+        let model = Self.modelDirectory, jobs = SpeechModelController.jobsDirectory
+        return await Task.detached(priority: .userInitiated) {
+            try? FileManager.default.createDirectory(at: jobs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            return try? NemotronDiarizationModelLease(model: model, temporaryRoot: jobs)
+        }.value
     }
 }
 

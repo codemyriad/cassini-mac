@@ -4,7 +4,8 @@ import Observation
 import CassiniTranscription
 
 /// Coalesced `@MainActor` feed bridging off-main `WarmSpeechWorker` live-segment
-/// events (`followSegment`) to SwiftUI views without per-segment UI churn (BUG-CLASSES #2).
+/// (`followSegment`) and retroactive speaker-relabel (`followSpeakerUpdate`) events
+/// to SwiftUI views without per-segment UI churn (BUG-CLASSES #2, D118 / D-1369).
 @MainActor @Observable final class LiveTranscriptFeed {
     static let shared = LiveTranscriptFeed()
 
@@ -45,6 +46,7 @@ import CassiniTranscription
     }
 
     private(set) var snapshots: [String: [LiveTranscriptSegment]] = [:]
+    private(set) var speakersByFolder: [String: [String: LiveSpeakerInfo]] = [:]
 
     @ObservationIgnored private nonisolated let store = LiveTranscriptStore()
     @ObservationIgnored private nonisolated let pending = PendingState()
@@ -63,14 +65,29 @@ import CassiniTranscription
         snapshots[Self.canonicalPath(folder)] ?? []
     }
 
-    /// Parses and stores an unsolicited `followSegment` JSON line off the main actor,
-    /// coalescing UI publication to at most one bounded main-actor snapshot per burst.
+    func speakers(for folder: URL) -> [String: LiveSpeakerInfo] {
+        speakersByFolder[Self.canonicalPath(folder)] ?? [:]
+    }
+
+    /// Parses and stores an unsolicited `followSegment` or `followSpeakerUpdate` JSON line
+    /// off the main actor, coalescing UI publication to at most one bounded main-actor snapshot per burst.
     nonisolated func ingest(eventData: Data, for canonicalFolderPath: String) {
-        guard let envelope = try? JSONDecoder().decode(LiveSegmentEvent.self, from: eventData),
-              envelope.event == LiveSegmentEvent.eventName else {
-            return
+        struct EventKind: Decodable { let event: String }
+        guard let kind = try? JSONDecoder().decode(EventKind.self, from: eventData) else { return }
+
+        var changed = false
+        if kind.event == LiveSegmentEvent.eventName,
+           let envelope = try? JSONDecoder().decode(LiveSegmentEvent.self, from: eventData) {
+            changed = store.append(envelope.segment, for: canonicalFolderPath)
+        } else if kind.event == LiveSpeakerUpdateEvent.eventName,
+                  let envelope = try? JSONDecoder().decode(LiveSpeakerUpdateEvent.self, from: eventData) {
+            changed = store.updateSpeaker(envelope.speaker, for: canonicalFolderPath)
+        } else if kind.event == LiveSegmentSpeakerReassignmentEvent.eventName,
+                  let envelope = try? JSONDecoder().decode(LiveSegmentSpeakerReassignmentEvent.self, from: eventData) {
+            changed = store.reassignSegmentSpeakers(envelope.assignments, for: canonicalFolderPath)
         }
-        guard store.append(envelope.segment, for: canonicalFolderPath) else { return }
+
+        guard changed else { return }
         if pending.markDirty(canonicalFolderPath) {
             Task { @MainActor [weak self] in
                 self?.flushPendingPublishes()
@@ -82,10 +99,16 @@ import CassiniTranscription
         let dirty = pending.drain()
         for path in dirty {
             let next = store.snapshot(for: path, limit: LiveTranscriptStore.defaultSnapshotLimit)
+            let nextSpeakers = store.speakers(for: path)
             if next.isEmpty {
                 snapshots.removeValue(forKey: path)
             } else {
                 snapshots[path] = next
+            }
+            if nextSpeakers.isEmpty {
+                speakersByFolder.removeValue(forKey: path)
+            } else {
+                speakersByFolder[path] = nextSpeakers
             }
         }
     }
@@ -95,22 +118,28 @@ import CassiniTranscription
         store.clear(folderPath: path)
         pending.remove(path)
         snapshots.removeValue(forKey: path)
+        speakersByFolder.removeValue(forKey: path)
     }
 
     func clearAll() {
         store.clearAll()
         pending.removeAll()
         snapshots.removeAll()
+        speakersByFolder.removeAll()
     }
 
     #if DEBUG
-    func seedForScreenshot(folder: URL, segments: [LiveTranscriptSegment]) {
+    func seedForScreenshot(folder: URL, segments: [LiveTranscriptSegment], speakers: [LiveSpeakerInfo] = []) {
         let path = Self.canonicalPath(folder)
         store.clear(folderPath: path)
+        for speaker in speakers {
+            store.updateSpeaker(speaker, for: path)
+        }
         for segment in segments {
             store.append(segment, for: path)
         }
         snapshots[path] = store.snapshot(for: path, limit: LiveTranscriptStore.defaultSnapshotLimit)
+        speakersByFolder[path] = store.speakers(for: path)
     }
     #endif
 }

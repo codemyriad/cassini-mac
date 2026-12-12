@@ -8,6 +8,44 @@ import CassiniRecording
 import CassiniWhistle
 
 public enum MeetingTranscriber {
+    /// Configuration and runtime backends for Stop-time speaker separation (D118 / D-1369).
+    /// When provided, `MeetingTranscriber.run` validates any live diarization snapshot via
+    /// `LiveDiarizationBatchEquivalenceGate` (reusing it only on exact batch equivalence) and
+    /// otherwise runs standard offline diarization while preserving valid ASR cache entries.
+    public struct FinalDiarizationContext: Sendable {
+        public let diarizer: any LiveDiarizerBackend
+        public let config: LiveDiarizationConfig
+        public let voiceBackend: (any LiveVoiceEmbeddingBackend)?
+        public let savedVoices: [SavedVoice]
+        public let voicesDirectory: URL?
+        public let liveSnapshots: [String: LiveDiarizationSnapshot]
+
+        public init(
+            diarizer: any LiveDiarizerBackend,
+            config: LiveDiarizationConfig = LiveDiarizationConfig(),
+            voiceBackend: (any LiveVoiceEmbeddingBackend)? = nil,
+            savedVoices: [SavedVoice] = [],
+            voicesDirectory: URL? = nil,
+            liveSnapshots: [String: LiveDiarizationSnapshot] = [:]
+        ) {
+            self.diarizer = diarizer
+            self.config = config
+            self.voiceBackend = voiceBackend
+            self.savedVoices = savedVoices
+            self.voicesDirectory = voicesDirectory
+            self.liveSnapshots = liveSnapshots
+        }
+
+        /// Returns the current saved-voice profiles, re-reading `voicesDirectory` on demand
+        /// so renames or forgets made during a long recording are always respected at finalization.
+        public func currentSavedVoices() -> [SavedVoice] {
+            if let voicesDirectory {
+                return SavedVoicesStore.readVoicesReadOnly(directory: voicesDirectory)
+            }
+            return savedVoices
+        }
+    }
+
     public enum AttemptPrecheck: Sendable, Equatable {
         case eligible
         case alreadySettled
@@ -164,10 +202,65 @@ public enum MeetingTranscriber {
     static func placedStart(offsetMs: Double?) -> Int { Int(TrackPlacement.frame(ms:offsetMs ?? 0,rate:16000)) }
     /// Session milliseconds of a track-local 16 kHz sample (word times add the segment start here,
     /// and each word's start inside the segment in clamped).
+    struct DiarizedSpeakerMetadata {
+        let name: String?
+        let provenance: String
+        let voiceSource: D24Diarization.VoiceSource
+    }
+
     static func updatedSpeakerMetadata(existing: [[String: Any]], tracks: [TranscriptSpeaker],
                                        ordered: [LibraryTranscriptItem], status: String,
-                                       uiLanguage: CassiniLanguage) -> [[String: Any]] {
-        var speakers = existing
+                                       uiLanguage: CassiniLanguage,
+                                       diarizedSpeakers: [String: DiarizedSpeakerMetadata] = [:],
+                                       recognisedSpeakers: [String: String] = [:],
+                                       diarizedGroups: Set<String> = [],
+                                       conclusivelySplitGroups: Set<String> = []) -> [[String: Any]] {
+        updatedSpeakerMetadataWithInvalidations(
+            existing: existing,
+            tracks: tracks,
+            ordered: ordered,
+            status: status,
+            uiLanguage: uiLanguage,
+            diarizedSpeakers: diarizedSpeakers,
+            recognisedSpeakers: recognisedSpeakers,
+            diarizedGroups: diarizedGroups,
+            conclusivelySplitGroups: conclusivelySplitGroups
+        ).speakers
+    }
+
+    static func updatedSpeakerMetadataWithInvalidations(
+        existing: [[String: Any]],
+        tracks: [TranscriptSpeaker],
+        ordered: [LibraryTranscriptItem],
+        status: String,
+        uiLanguage: CassiniLanguage,
+        diarizedSpeakers: [String: DiarizedSpeakerMetadata] = [:],
+        recognisedSpeakers: [String: String] = [:],
+        diarizedGroups: Set<String> = [],
+        conclusivelySplitGroups: Set<String> = []
+    ) -> (speakers: [[String: Any]], invalidatedVoiceIDs: Set<String>) {
+        let spokenIDs = Set(ordered.map(\.speaker))
+        var invalidatedVoiceIDs = Set<String>()
+        var speakers = status == "done" && (!conclusivelySplitGroups.isEmpty || !diarizedGroups.isEmpty)
+            ? existing.filter { entry in
+                guard let id = entry["id"] as? String else { return true }
+                if conclusivelySplitGroups.contains(id),
+                   !spokenIDs.contains(id),
+                   (entry["provenance"] as? String) != "user" {
+                    return false
+                }
+                // D56: Drop stale `<group>~<n>` entries from prior diarization runs of any
+                // group that was re-diarized in this attempt and no longer produces that ID.
+                if let tildeIndex = id.firstIndex(of: "~") {
+                    let parentGroup = String(id[..<tildeIndex])
+                    if diarizedGroups.contains(parentGroup), diarizedSpeakers[id] == nil {
+                        invalidatedVoiceIDs.insert(id)
+                        return false
+                    }
+                }
+                return true
+            }
+            : existing
         var usedSlots = Set<Int>()
         for entry in speakers {
             if let slot = entry["colourIndex"] as? Int, slot >= 0 { usedSlots.insert(slot) }
@@ -198,6 +291,25 @@ public enum MeetingTranscriber {
                 entry["provenance"] = "source"
             }
         }
+        func applyDiarizedName(_ entry: inout [String: Any], diarized: DiarizedSpeakerMetadata) {
+            guard diarized.provenance == "recognised", let recognisedName = diarized.name, !recognisedName.isEmpty else { return }
+            let previousProvenance = entry["provenance"] as? String
+            let nameCleared = entry["nameCleared"] as? Bool == true
+            guard !nameCleared, previousProvenance != "user" else { return }
+            entry["name"] = recognisedName
+            entry["provenance"] = "recognised"
+        }
+        func applyRecognisedUndividedName(_ entry: inout [String: Any], recognisedName: String, trackSpeaker: TranscriptSpeaker) {
+            guard !recognisedName.isEmpty, trackSpeaker.id != "me" else { return }
+            let previousProvenance = entry["provenance"] as? String
+            let nameCleared = entry["nameCleared"] as? Bool == true
+            guard !nameCleared, previousProvenance != "user" else { return }
+            // Preserve authoritative call/DOM participant names (non-`others` tracks with a planned name).
+            let hasAuthoritativeSourceName = (trackSpeaker.name != nil) && trackSpeaker.id != "others"
+            guard !hasAuthoritativeSourceName else { return }
+            entry["name"] = recognisedName
+            entry["provenance"] = "recognised"
+        }
         // D47/D50 + L-41: producing words writes their labels in the writer's language,
         // recomputing unnamed label numbers as partials gain earlier turns, while
         // preserving established colourIndex slots across publishes, resume and retry.
@@ -211,18 +323,60 @@ public enum MeetingTranscriber {
                 } else {
                     speakers[index]["colourIndex"] = nextFreeSlot()
                 }
-                if let trackSpeaker = plannedSpeaker(for: id) {
+                if let diarized = diarizedSpeakers[id] {
+                    let existingVoiceSource = D24Diarization.VoiceSource(json: speakers[index]["voiceSource"])
+                    if existingVoiceSource == diarized.voiceSource {
+                        // D56: unchanged diarized voice identity — keep user name, nameCleared,
+                        // voiceSource, and merges intact; still allow automatic recognition on unnamed voices.
+                        applyDiarizedName(&speakers[index], diarized: diarized)
+                    } else {
+                        // D56: voiceSource differs (or absent on legacy entry) — reset identity-bound
+                        // name, nameCleared, background, and associated merges, and stamp the new voiceSource.
+                        invalidatedVoiceIDs.insert(id)
+                        speakers[index]["name"] = diarized.name as Any? ?? NSNull()
+                        speakers[index]["provenance"] = diarized.provenance
+                        speakers[index].removeValue(forKey: "nameCleared")
+                        speakers[index].removeValue(forKey: "background")
+                        speakers[index]["voiceSource"] = diarized.voiceSource.json
+                    }
+                } else if let trackSpeaker = plannedSpeaker(for: id) {
                     applyPlannedName(&speakers[index], planned: trackSpeaker)
+                    if let recognisedName = recognisedSpeakers[id] {
+                        applyRecognisedUndividedName(&speakers[index], recognisedName: recognisedName, trackSpeaker: trackSpeaker)
+                    }
                 }
                 speakers[index]["label"] = (speakers[index]["name"] as? String) ?? defaultLabel
-            } else if let trackSpeaker = plannedSpeaker(for: id) {
+            } else if let diarized = diarizedSpeakers[id] {
                 speakers.append([
                     "id": id,
-                    "name": trackSpeaker.name as Any? ?? NSNull(),
-                    "provenance": trackSpeaker.name == nil ? "unnamed" : "source",
+                    "name": diarized.name as Any? ?? NSNull(),
+                    "provenance": diarized.provenance,
                     "colourIndex": nextFreeSlot(),
-                    "label": trackSpeaker.name ?? defaultLabel,
+                    "label": diarized.name ?? defaultLabel,
+                    "voiceSource": diarized.voiceSource.json,
                 ])
+            } else if let trackSpeaker = plannedSpeaker(for: id) {
+                let hasAuthoritativeSourceName = (trackSpeaker.name != nil) && trackSpeaker.id != "others" && trackSpeaker.id != "me"
+                if !hasAuthoritativeSourceName,
+                   trackSpeaker.id != "me",
+                   let recognisedName = recognisedSpeakers[id],
+                   !recognisedName.isEmpty {
+                    speakers.append([
+                        "id": id,
+                        "name": recognisedName,
+                        "provenance": "recognised",
+                        "colourIndex": nextFreeSlot(),
+                        "label": recognisedName,
+                    ])
+                } else {
+                    speakers.append([
+                        "id": id,
+                        "name": trackSpeaker.name as Any? ?? NSNull(),
+                        "provenance": trackSpeaker.name == nil ? "unnamed" : "source",
+                        "colourIndex": nextFreeSlot(),
+                        "label": trackSpeaker.name ?? defaultLabel,
+                    ])
+                }
             }
         }
         if status == "done" {
@@ -244,7 +398,7 @@ public enum MeetingTranscriber {
                 }
             }
         }
-        return speakers
+        return (speakers, invalidatedVoiceIDs)
     }
     static func sessionMs(startSample: Int, local: Int) -> Int64 { Int64(startSample + local) * 1000 / 16000 }
     static func clamped(_ words: [WhistleTranscript.Word], startMs: Int64, lengthMs: Int64) throws -> [RecognitionFallback.Word] {
@@ -262,13 +416,14 @@ public enum MeetingTranscriber {
         }
     }
     /// Called synchronously after each committed transcript sidecar, before the next publication.
-    public static func run(directory inputDirectory: URL, engine: WhistleEngine, detector: SpeechDetector, me: String = "Me", others: String = "The others", uiLanguage: CassiniLanguage = .system, precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:], sidecarWritten: () -> Void = {}) throws {
-        try run(directory:inputDirectory,detector:detector,model:"whistle",modelIdentity:WhistleAssets.modelIdentity,initialETA:0.15,me:me,others:others,uiLanguage:uiLanguage,precomputedPrefixes:precomputedPrefixes,sidecarWritten:sidecarWritten,recognize:engine.transcribe)
+    public static func run(directory inputDirectory: URL, engine: WhistleEngine, detector: SpeechDetector, me: String = "Me", others: String = "The others", uiLanguage: CassiniLanguage = .system, precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:], diarization: FinalDiarizationContext? = nil, sidecarWritten: () -> Void = {}) throws {
+        try run(directory:inputDirectory,detector:detector,model:"whistle",modelIdentity:WhistleAssets.modelIdentity,initialETA:0.15,me:me,others:others,uiLanguage:uiLanguage,precomputedPrefixes:precomputedPrefixes,diarization:diarization,sidecarWritten:sidecarWritten,recognize:engine.transcribe)
     }
     public static func run(directory inputDirectory: URL, detector: any SpeechProbabilityProvider, model: String,
                            modelIdentity: String? = nil,
                            initialETA: Double, initialLanguage: String = "auto", me: String = "Me", others: String = "The others", uiLanguage: CassiniLanguage = .system,
                            precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:],
+                           diarization: FinalDiarizationContext? = nil,
                            cohereProfile: CohereFinalProfile? = nil,
                            cohereLanguageModelURL: URL? = nil,
                            sidecarWritten: () -> Void = {},
@@ -308,6 +463,15 @@ public enum MeetingTranscriber {
                 var silent = false
             }
             var tracks: [Track] = []
+            var diarizedSpeakerMeta: [String: DiarizedSpeakerMetadata] = [:]
+            var recognisedUndividedSpeakers: [String: String] = [:]
+            var diarizedGroups = Set<String>()
+            var conclusivelySplitGroups = Set<String>()
+            var hadMixedTracks = false
+            var separationRan = false
+            var separationFailed = false
+            var allReusedLiveDiarization = true
+            var separatedSpeakerIDs = Set<String>()
             let sources: [(URL, String, String, Double?, String?, Double?, [TrackPresence.Gap]?, String?)]
             if received { sources = [(meeting.audioFiles[0], "original", "original", 0, nil, nil, nil, nil)] }
             else {
@@ -374,8 +538,8 @@ public enum MeetingTranscriber {
                 // D52.4 R71: activity inside this track's present, owned time (never the mix).
                 let meter = try activity(audio,kept:kept)
                 let active = meter.active()
-                tracks.append(.init(url: url, sampleCount: audio.sampleCount, speaker: speaker, startSample: startSample, segments: segments, id: id, kept: kept,
-                                    active: active))
+                let plannedTrack = Track(url: url, sampleCount: audio.sampleCount, speaker: speaker, startSample: startSample, segments: segments, id: id, kept: kept, active: active)
+                tracks.append(plannedTrack)
                 // The planning scratch is released here (end of scope), before the next track.
             }
             let silent = Set(silentTracks)
@@ -425,23 +589,59 @@ public enum MeetingTranscriber {
                     metadata["transcript"] = transcript
                     metadata["etaMinutes"] = status == "running" ? eta : NSNull()
                     metadata["error"] = NSNull()
-                    metadata["speakers"] = Self.updatedSpeakerMetadata(
+                    let metadataTracks = status == "done"
+                        ? tracks.filter { !conclusivelySplitGroups.contains($0.speaker.id) }.map(\.speaker)
+                        : tracks.map(\.speaker)
+                    let updated = Self.updatedSpeakerMetadataWithInvalidations(
                         existing: metadata["speakers"] as? [[String:Any]] ?? [],
-                        tracks: tracks.map(\.speaker),
+                        tracks: metadataTracks,
                         ordered: ordered,
                         status: status,
-                        uiLanguage: uiLanguage
+                        uiLanguage: uiLanguage,
+                        diarizedSpeakers: diarizedSpeakerMeta,
+                        recognisedSpeakers: status == "done" ? recognisedUndividedSpeakers : [:],
+                        diarizedGroups: status == "done" ? diarizedGroups : [],
+                        conclusivelySplitGroups: status == "done" ? conclusivelySplitGroups : []
                     )
+                    metadata["speakers"] = updated.speakers
+                    if status == "done", !updated.invalidatedVoiceIDs.isEmpty,
+                       let existingMerges = metadata["speakerMerges"] as? [[String: Any]] {
+                        let filtered = existingMerges.filter { merge in
+                            let from = merge["from"] as? String ?? ""
+                            let into = merge["into"] as? String ?? ""
+                            return !updated.invalidatedVoiceIDs.contains(from) && !updated.invalidatedVoiceIDs.contains(into)
+                        }
+                        if filtered.isEmpty {
+                            metadata.removeValue(forKey: "speakerMerges")
+                        } else {
+                            metadata["speakerMerges"] = filtered
+                        }
+                    }
                     if status == "done" {
                         // D28 writingDown facts of this successful attempt (the schema requires
                         // wallDurationMs, resumed and speakerSeparation). Known facts are replaced by
-                        // each completed attempt; unknown fields survive. Mac has no speaker separation.
+                        // each completed attempt; unknown fields survive.
                         var details = metadata["recordingDetails"] as? [String:Any] ?? [:]
                         var writing = details["writingDown"] as? [String:Any] ?? [:]
                         writing["wallDurationMs"] = Int64(max(0,ProcessInfo.processInfo.systemUptime - attemptStarted) * 1000)
                         writing["resumed"] = resumes
                         writing["speechSegments"] = tracks.reduce(0) { $0 + $1.segments.count }
-                        writing["speakerSeparation"] = ["status":"skipped","reason":"unavailable"]
+                        if separationRan, let diarization {
+                            let parsed = Self.parseDiarizationModelIdentity(diarization.diarizer.modelIdentity)
+                            writing["speakerSeparation"] = [
+                                "status": "completed",
+                                "modelId": parsed.modelId,
+                                "modelRevision": parsed.modelRevision,
+                                "speakersFound": separatedSpeakerIDs.count,
+                                "reused": allReusedLiveDiarization,
+                            ]
+                        } else if separationFailed {
+                            writing["speakerSeparation"] = ["status": "failed", "reason": "processingFailed"]
+                        } else if diarization != nil {
+                            writing["speakerSeparation"] = ["status": "skipped", "reason": hadMixedTracks ? "tooShort" : "notApplicable"]
+                        } else {
+                            writing["speakerSeparation"] = ["status": "skipped", "reason": "unavailable"]
+                        }
                         // D52.3d: set only when separation actually ran.
                         if separated { writing["sourceSpansSeparated"] = true } else { writing.removeValue(forKey:"sourceSpansSeparated") }
                         // D52.4 R71: this attempt's per-track fallback decisions (additive, not displayed).
@@ -491,8 +691,9 @@ public enum MeetingTranscriber {
             /// in its track's kept time; a word clamped to zero length at the end of presence is not.
             func append(_ words: [RecognitionFallback.Word], track index: Int) {
                 var emittedTexts: [String] = []
-                for word in words where Self.writes(startMs:word.startMs,endMs:word.endMs,kept:tracks[index].kept,startSample:tracks[index].startSample) {
-                    items.append(.init(word: .init(speaker: tracks[index].speaker.id, startMs: word.startMs, endMs: word.endMs, text: word.text), track: index, ordinal: items.count))
+                let track = tracks[index]
+                for word in words where Self.writes(startMs:word.startMs,endMs:word.endMs,kept:track.kept,startSample:track.startSample) {
+                    items.append(.init(word: .init(speaker: track.speaker.id, startMs: word.startMs, endMs: word.endMs, text: word.text), track: index, ordinal: items.count))
                     if cohereEvidence != nil { emittedTexts.append(word.text) }
                 }
                 if !emittedTexts.isEmpty {
@@ -584,6 +785,303 @@ public enum MeetingTranscriber {
             fallbackDecisions = RecognitionFallback.decide(decisions.sorted { $0.index < $1.index }.map(\.track)).entries.map(\.json)
             if var evidence = cohereEvidence {
                 language = evidence.finish()
+            }
+            // Step 3b (D24 + D121): group timeline-aligned audio by speaker identity, run diarization
+            // per eligible group, apply chronological word assignment + inconclusive rule, match
+            // current saved voices, and persist canonical `speaker-turns.json`.
+            let layoutInputs: [D24Diarization.GroupTrackInput]
+            if received {
+                let totalFrames = Int64(tracks.first?.sampleCount ?? 0)
+                layoutInputs = [
+                    D24Diarization.GroupTrackInput(
+                        id: "original",
+                        kind: "original",
+                        startOffsetMs: 0,
+                        frames: totalFrames,
+                        sampleRate: D24Diarization.sampleRate
+                    )
+                ]
+            } else {
+                layoutInputs = meeting.audioTracks.map { track in
+                    let id = TranscriptSpeaker.trackID(track)
+                    return D24Diarization.GroupTrackInput(
+                        id: id,
+                        kind: track.sourceKind ?? "media",
+                        sourceTrackId: track.sourceTrackID,
+                        participantName: track.participantName,
+                        labelSource: track.participantName != nil ? "dom" : nil,
+                        startOffsetMs: Int64((track.startOffsetMs ?? 0).rounded()),
+                        frames: Int64(track.frameCount ?? 0),
+                        sampleRate: track.sampleRate ?? D24Diarization.sampleRate
+                    )
+                }
+            }
+            let d24Groups = D24Diarization.groupTracks(origin: received ? "received" : "own", tracks: layoutInputs)
+            let eligibleBaseGroupIDs = Set(d24Groups.filter(\.eligible).map(\.id))
+
+            var groupOrder: [String] = []
+            var tracksByGroup: [String: [Track]] = [:]
+            for track in tracks where !track.silent && track.sampleCount > 0 {
+                let gid = track.speaker.id
+                if tracksByGroup[gid] == nil { groupOrder.append(gid) }
+                tracksByGroup[gid, default: []].append(track)
+            }
+
+            let existingTurnsDoc = D24Diarization.SpeakerTurnsDocument.load(from: directory)
+            let currentSavedVoices = diarization?.currentSavedVoices() ?? []
+            let canMatchVoices = diarization?.voiceBackend != nil && !currentSavedVoices.isEmpty
+            var persistedGroupEntries: [D24Diarization.SpeakerTurnsDocument.GroupEntry] = []
+            var voiceMatchPrints: [VoiceMatcher.Print] = []
+            var voiceMatchVoiceSourceBySpeaker: [String: D24Diarization.VoiceSource] = [:]
+
+            var itemIndicesByGroup: [String: [Int]] = [:]
+            for idx in items.indices {
+                itemIndicesByGroup[items[idx].word.speaker, default: []].append(idx)
+            }
+
+            func makeGroupBuffer(for members: [Track]) throws -> D24Diarization.GroupPCMBuffer {
+                if members.count == 1, members[0].startSample == 0 {
+                    let singleAudio = try SegmentedAudio(url: members[0].url)
+                    return D24Diarization.GroupPCMBuffer(singleAudio: singleAudio)
+                } else {
+                    return try D24Diarization.GroupPCMBuffer(
+                        members: members.map { ($0.url, $0.startSample, $0.sampleCount) }
+                    )
+                }
+            }
+
+            func extractVoicePrint(
+                speakerId: String,
+                groupBuffer: D24Diarization.GroupPCMBuffer,
+                groupItemIndices: [Int],
+                otherRanges: [Range<Int64>]?,
+                voiceBackend: any LiveVoiceEmbeddingBackend,
+                config: LiveDiarizationConfig
+            ) -> VoiceMatcher.Print? {
+                guard !groupItemIndices.isEmpty else { return nil }
+                let groupTranscriptItems = groupItemIndices.map { idx in
+                    LibraryTranscriptItem(
+                        speaker: items[idx].word.speaker,
+                        startMs: items[idx].word.startMs,
+                        endMs: items[idx].word.endMs,
+                        text: items[idx].word.text
+                    )
+                }
+                let windows = VoiceSelection.windows(
+                    speaker: speakerId,
+                    words: groupTranscriptItems,
+                    durationMs: groupBuffer.durationMs,
+                    otherRanges: otherRanges
+                )
+                guard !windows.isEmpty else { return nil }
+                let samplesPerMs = D24Diarization.sampleRate / 1000
+                let maxClipSamples = min(
+                    45 * D24Diarization.sampleRate,
+                    config.maxVoiceClipSamples
+                )
+                let plannedSamples = windows.reduce(0) { acc, w in
+                    let lo = max(0, min(groupBuffer.sampleCount, Int(w.lowerBound) * samplesPerMs))
+                    let hi = max(lo, min(groupBuffer.sampleCount, Int(w.upperBound) * samplesPerMs))
+                    return acc + (hi - lo)
+                }
+                var clip: [Float] = []
+                clip.reserveCapacity(min(plannedSamples, maxClipSamples))
+                for window in windows {
+                    let remaining = maxClipSamples - clip.count
+                    guard remaining > 0 else { break }
+                    let lo = max(0, min(groupBuffer.sampleCount, Int(window.lowerBound) * samplesPerMs))
+                    let hi = max(lo, min(groupBuffer.sampleCount, Int(window.upperBound) * samplesPerMs))
+                    let bounded = lo..<min(hi, lo + remaining)
+                    guard !bounded.isEmpty else { continue }
+                    if let part = try? groupBuffer.readSamples(in: bounded) {
+                        clip.append(contentsOf: part)
+                    }
+                }
+                guard clip.count >= config.minCleanSpeechSamplesForVoiceMatch,
+                      let rawEmb = try? voiceBackend.computeEmbedding(samples: clip),
+                      let normalized = Voiceprint.normalized(rawEmb) else { return nil }
+                return VoiceMatcher.Print(speaker: speakerId, embedding: normalized)
+            }
+
+            for groupId in groupOrder {
+                guard let members = tracksByGroup[groupId], !members.isEmpty else { continue }
+                let baseGroupId = groupId.components(separatedBy: ":overlap:").first ?? groupId
+                let isDiarizationEligible = eligibleBaseGroupIDs.contains(baseGroupId)
+                if isDiarizationEligible {
+                    hadMixedTracks = true
+                }
+                guard let diarization else { continue }
+
+                let shouldBuildBuffer = isDiarizationEligible || (canMatchVoices && groupId != "me")
+                guard shouldBuildBuffer else { continue }
+
+                let groupBuffer: D24Diarization.GroupPCMBuffer
+                do {
+                    groupBuffer = try makeGroupBuffer(for: members)
+                } catch {
+                    if isDiarizationEligible {
+                        separationFailed = true
+                    }
+                    continue
+                }
+
+                let groupItemIndices = itemIndicesByGroup[groupId] ?? []
+                var groupSplitConclusively = false
+
+                if isDiarizationEligible, groupBuffer.sampleCount >= D24Diarization.minSamplesForModel {
+                    do {
+                        let modelParams = D24Diarization.SpeakerTurnsDocument.Params(
+                            minDurationOn: Double(diarization.config.minDurationOnSeconds),
+                            minDurationOff: Double(diarization.config.minDurationOffSeconds)
+                        )
+                        let groupInputSHA256 = try groupBuffer.pcmSha256()
+                        let turns: [D24Diarization.Turn]
+                        let reusedLive: Bool
+                        let snapshot: LiveDiarizationSnapshot? = diarization.liveSnapshots[groupId]
+                            ?? (members.count == 1 ? diarization.liveSnapshots[members[0].id] : nil)
+
+                        if let cachedDoc = existingTurnsDoc,
+                           cachedDoc.model == diarization.diarizer.modelIdentity,
+                           cachedDoc.params == modelParams,
+                           let cachedGroup = cachedDoc.groups.first(where: {
+                               $0.id == groupId
+                                   && $0.durationMs == groupBuffer.durationMs
+                                   && $0.inputSHA256 == groupInputSHA256
+                           }) {
+                            turns = D24Diarization.sortTurns(cachedGroup.turns)
+                            reusedLive = false
+                        } else {
+                            let resolved = try LiveDiarizationBatchEquivalenceGate.resolveFinalSpans(
+                                snapshot: snapshot,
+                                expectedModelIdentity: diarization.diarizer.modelIdentity,
+                                expectedConfig: diarization.config,
+                                groupedPCMSampleCount: groupBuffer.sampleCount,
+                                computePCMSha256: { groupInputSHA256 },
+                                runOffline: {
+                                    try groupBuffer.withMappedSamples { buffer in
+                                        try diarization.diarizer.diarize(samples: buffer)
+                                    }
+                                }
+                            )
+                            turns = D24Diarization.normalizeSpans(resolved.spans, durationMs: groupBuffer.durationMs)
+                            reusedLive = resolved.reusedLive
+                        }
+
+                        diarizedGroups.insert(groupId)
+                        if !turns.isEmpty {
+                            separationRan = true
+                            allReusedLiveDiarization = allReusedLiveDiarization && reusedLive
+                            persistedGroupEntries.append(.init(
+                                id: groupId,
+                                durationMs: groupBuffer.durationMs,
+                                inputSHA256: groupInputSHA256,
+                                turns: turns
+                            ))
+
+                            let groupWords = groupItemIndices.map {
+                                D24Diarization.WordSpan(startMs: items[$0].word.startMs, endMs: items[$0].word.endMs)
+                            }
+                            let applied = D24Diarization.applyGroup(groupId: groupId, turns: turns, words: groupWords)
+                            if applied.conclusive {
+                                groupSplitConclusively = true
+                                conclusivelySplitGroups.insert(groupId)
+                                for (itemIdx, voiceId) in zip(groupItemIndices, applied.wordSpeakerIds) {
+                                    let old = items[itemIdx]
+                                    items[itemIdx] = .init(
+                                        word: .init(speaker: voiceId, startMs: old.word.startMs, endMs: old.word.endMs, text: old.word.text),
+                                        track: old.track,
+                                        ordinal: old.ordinal
+                                    )
+                                }
+                                let groupVoiceSource = D24Diarization.VoiceSource(
+                                    inputSHA256: groupInputSHA256,
+                                    turnsSHA256: D24Diarization.turnsSha256(turns)
+                                )
+                                for voiceId in applied.voiceIds {
+                                    separatedSpeakerIDs.insert(voiceId)
+                                    diarizedSpeakerMeta[voiceId] = DiarizedSpeakerMetadata(
+                                        name: nil,
+                                        provenance: "unnamed",
+                                        voiceSource: groupVoiceSource
+                                    )
+                                }
+                                if canMatchVoices, let voiceBackend = diarization.voiceBackend {
+                                    for voiceId in applied.voiceIds {
+                                        guard let cluster = applied.voiceIdToNativeSpeaker[voiceId] else { continue }
+                                        let otherRanges = turns
+                                            .filter { $0.speaker != cluster && $0.endMs > $0.startMs }
+                                            .map { $0.startMs..<$0.endMs }
+                                        if let print = extractVoicePrint(
+                                            speakerId: voiceId,
+                                            groupBuffer: groupBuffer,
+                                            groupItemIndices: groupItemIndices,
+                                            otherRanges: otherRanges,
+                                            voiceBackend: voiceBackend,
+                                            config: diarization.config
+                                        ) {
+                                            voiceMatchPrints.append(print)
+                                            voiceMatchVoiceSourceBySpeaker[voiceId] = groupVoiceSource
+                                        }
+                                    }
+                                }
+                            } else {
+                                // D24 inconclusive rule: fewer than 2 voices received words; retain original
+                                // D11 group ID and name untouched.
+                                separatedSpeakerIDs.insert(groupId)
+                            }
+                        }
+                    } catch {
+                        separationFailed = true
+                    }
+                }
+
+                // D25 / D-1369: Undivided speakers (skipped diarization groups such as multi-remote
+                // participant tracks, inconclusive diarization groups, empty turns, etc.) except
+                // undivided `me` also contribute voiceprints for meeting-wide saved-voice matching.
+                if !groupSplitConclusively,
+                   groupId != "me",
+                   canMatchVoices,
+                   let voiceBackend = diarization.voiceBackend {
+                    if let print = extractVoicePrint(
+                        speakerId: groupId,
+                        groupBuffer: groupBuffer,
+                        groupItemIndices: groupItemIndices,
+                        otherRanges: nil,
+                        voiceBackend: voiceBackend,
+                        config: diarization.config
+                    ) {
+                        voiceMatchPrints.append(print)
+                    }
+                }
+            }
+
+            // D25: Run saved-voice matching once across all collected prints in the meeting so
+            // rivalry protection spans across groups.
+            if !voiceMatchPrints.isEmpty, !currentSavedVoices.isEmpty {
+                let voicesById = Dictionary(uniqueKeysWithValues: currentSavedVoices.map { ($0.id, $0) })
+                for match in VoiceMatcher.assign(voiceMatchPrints, voices: currentSavedVoices) where match.automatic {
+                    guard let voice = voicesById[match.voiceID] else { continue }
+                    if let groupVoiceSource = voiceMatchVoiceSourceBySpeaker[match.speaker] {
+                        diarizedSpeakerMeta[match.speaker] = DiarizedSpeakerMetadata(
+                            name: voice.name,
+                            provenance: "recognised",
+                            voiceSource: groupVoiceSource
+                        )
+                    } else {
+                        recognisedUndividedSpeakers[match.speaker] = voice.name
+                    }
+                }
+            }
+            if !persistedGroupEntries.isEmpty, let diarization {
+                let doc = D24Diarization.SpeakerTurnsDocument(
+                    model: diarization.diarizer.modelIdentity,
+                    params: .init(
+                        minDurationOn: Double(diarization.config.minDurationOnSeconds),
+                        minDurationOff: Double(diarization.config.minDurationOffSeconds)
+                    ),
+                    groups: persistedGroupEntries
+                )
+                try doc.saveAtomically(to: directory)
             }
             try publish(status: "done")
             SegmentRecognitionCache.Store.remove(in: directory)
@@ -717,5 +1215,155 @@ public enum MeetingTranscriber {
         let stream = try FileHandle(forWritingTo: temp); defer { try? stream.close() }
         try stream.write(contentsOf: data); try stream.synchronize()
         guard rename(temp.path, directory.appendingPathComponent("transcript.json").path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    /// Start-sorted diarization span index with prefix-max ends for O(log S) overlap,
+    /// unrestricted nearest-turn fallback, and clean-clip queries on long (11-hour) recordings.
+    struct DiarizationSpanIndex {
+        let spans: [LiveDiarizationSpan]
+        let prefixMaxEnd: [Int]
+        let prefixBestEndIndex: [Int]
+        let firstAppearanceOrder: [Int32: Int]
+
+        init(sortedSpans: [LiveDiarizationSpan]) {
+            self.spans = sortedSpans
+            var maxEnds: [Int] = []
+            var bestEndIndices: [Int] = []
+            var order: [Int32: Int] = [:]
+            maxEnds.reserveCapacity(sortedSpans.count)
+            bestEndIndices.reserveCapacity(sortedSpans.count)
+            var running = Int.min
+            var runningBestIdx = 0
+            for (idx, span) in sortedSpans.enumerated() {
+                if order[span.speakerCluster] == nil {
+                    order[span.speakerCluster] = order.count
+                }
+                if span.endSample > running {
+                    running = span.endSample
+                    runningBestIdx = idx
+                }
+                maxEnds.append(running)
+                bestEndIndices.append(runningBestIdx)
+            }
+            self.prefixMaxEnd = maxEnds
+            self.prefixBestEndIndex = bestEndIndices
+            self.firstAppearanceOrder = order
+        }
+
+        /// Returns the smallest index `i` such that `prefixMaxEnd[i] > target`, or `spans.count`.
+        func firstIndexWithEndAfter(_ target: Int) -> Int {
+            var lo = 0
+            var hi = prefixMaxEnd.count
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if prefixMaxEnd[mid] <= target {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            return lo
+        }
+
+        private func firstIndexWithEndAtOrAfter(_ target: Int) -> Int {
+            var lo = 0
+            var hi = prefixMaxEnd.count
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if prefixMaxEnd[mid] < target {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            return lo
+        }
+
+        private func firstIndexWithStartAfter(_ target: Int) -> Int {
+            var lo = 0
+            var hi = spans.count
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if spans[mid].startSample <= target {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            return lo
+        }
+
+        func resolveSpeakerID(
+            range: Range<Int>,
+            clusterMap: [Int32: String],
+            fallback: String
+        ) -> String {
+            guard !spans.isEmpty else { return fallback }
+            var overlapByCluster: [Int32: Int] = [:]
+            var encounterOrder: [Int32] = []
+            var idx = firstIndexWithEndAfter(range.lowerBound)
+            while idx < spans.count {
+                let span = spans[idx]
+                if span.startSample >= range.upperBound { break }
+                let overlap = min(range.upperBound, span.endSample) - max(range.lowerBound, span.startSample)
+                if overlap > 0 {
+                    if let existing = overlapByCluster[span.speakerCluster] {
+                        overlapByCluster[span.speakerCluster] = existing + overlap
+                    } else {
+                        overlapByCluster[span.speakerCluster] = overlap
+                        encounterOrder.append(span.speakerCluster)
+                    }
+                }
+                idx += 1
+            }
+            if !encounterOrder.isEmpty {
+                var bestCluster = encounterOrder[0]
+                var bestOverlap = overlapByCluster[bestCluster]!
+                for cluster in encounterOrder.dropFirst() {
+                    let overlap = overlapByCluster[cluster]!
+                    if overlap > bestOverlap {
+                        bestCluster = cluster
+                        bestOverlap = overlap
+                    }
+                }
+                if let id = clusterMap[bestCluster] { return id }
+            }
+            // D24 unrestricted nearest-turn fallback, breaking ties in sorted turn order.
+            var zeroIdx = firstIndexWithEndAtOrAfter(range.lowerBound)
+            while zeroIdx < spans.count {
+                let span = spans[zeroIdx]
+                if span.startSample > range.upperBound { break }
+                if span.endSample >= range.lowerBound, let id = clusterMap[span.speakerCluster] {
+                    return id
+                }
+                zeroIdx += 1
+            }
+            let afterIdx = firstIndexWithStartAfter(range.upperBound)
+            let beforeSpan: LiveDiarizationSpan? = afterIdx > 0 ? spans[prefixBestEndIndex[afterIdx - 1]] : nil
+            let afterSpan: LiveDiarizationSpan? = afterIdx < spans.count ? spans[afterIdx] : nil
+            let chosen: LiveDiarizationSpan
+            switch (beforeSpan, afterSpan) {
+            case let (b?, a?):
+                let beforeGap = range.lowerBound - b.endSample
+                let afterGap = a.startSample - range.upperBound
+                chosen = beforeGap <= afterGap ? b : a
+            case let (b?, nil):
+                chosen = b
+            case let (nil, a?):
+                chosen = a
+            case (nil, nil):
+                return fallback
+            }
+            return clusterMap[chosen.speakerCluster] ?? fallback
+        }
+    }
+
+    private static func parseDiarizationModelIdentity(_ identity: String) -> (modelId: String, modelRevision: String) {
+        let parts = identity.split(separator: "@", maxSplits: 1).map(String.init)
+        let id = parts.first.flatMap { $0.isEmpty ? nil : $0 } ?? "nemotron-3-diarization-int8"
+        let rawRev = parts.count > 1 ? parts[1] : ""
+        let isValidHex = rawRev.utf8.count == 64 && rawRev.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        let rev = isValidHex ? rawRev : String(repeating: "0", count: 64)
+        return (id, rev)
     }
 }

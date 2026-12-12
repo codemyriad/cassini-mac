@@ -11,8 +11,13 @@ struct Request: Decodable {
     let action: String?
     let meeting: String?
     let me: String?
+    let you: String?
     let others: String?
     let uiLanguage: String?
+    let sheddingLevel: Int?
+    let diarizationModel: String?
+    let voiceModel: String?
+    let voicesDirectory: String?
 }
 struct Response: Encodable {
     let id: String?
@@ -116,6 +121,7 @@ do {
     let vadBox = ParakeetVADBox(vad)
     let detector = try SpeechDetector(assets: vad)
     let follower = SessionFollowerController()
+    var loadedDiarization: WorkerDiarizationSupport.Loaded?
     defer { follower.stop(savePrefixes: false) }
     let lines = WhistleLineReader(fd: STDIN_FILENO)
     while let line = try lines.next() {
@@ -139,21 +145,55 @@ do {
             } else if action == "followResume" {
                 follower.resume()
                 response = Response(id: request.id, error: nil, code: nil)
+            } else if action == "followLevel" {
+                if let raw = request.sheddingLevel, let level = LiveSheddingLevel(rawValue: raw) {
+                    follower.setSheddingLevel(level)
+                }
+                response = Response(id: request.id, error: nil, code: nil)
             } else if action == "follow" {
                 guard let meeting = request.meeting else { throw TranscriptionFailure.invalidMeeting }
+                let uiLanguage = request.uiLanguage.flatMap(CassiniLanguage.init(rawValue:)) ?? .system
+                let youLabel = request.you ?? LibraryLocalization.shared.text("live.speaker.you", language: uiLanguage)
+                let othersLabel = request.others ?? LibraryLocalization.shared.text("live.speaker.others", language: uiLanguage)
+                loadedDiarization = WorkerDiarizationSupport.load(
+                    diarizationModelPath: request.diarizationModel,
+                    voiceModelPath: request.voiceModel,
+                    voicesDirectoryPath: request.voicesDirectory,
+                    existingAssets: assets
+                )
+                let diarizationCoordinator = loadedDiarization?.makeCoordinator(uiLanguage: uiLanguage)
                 try follower.start(
                     directory: URL(fileURLWithPath: meeting),
                     modelIdentity: ParakeetPin.transcriptModel,
+                    youLabel: youLabel,
+                    othersLabel: othersLabel,
+                    diarizationCoordinator: diarizationCoordinator,
                     makeDetector: { try SpeechDetector(assets: vadBox.assets) },
                     recognize: { try engineBox.engine.transcribe(samples: $0) },
                     onSegment: { segment in
                         try? stdoutEmitter.writeLine(LiveSegmentEvent(segment: segment))
+                    },
+                    onSpeakerUpdate: { speaker in
+                        try? stdoutEmitter.writeLine(LiveSpeakerUpdateEvent(speaker: speaker))
+                    },
+                    onSegmentSpeakerReassignment: { assignments in
+                        try? stdoutEmitter.writeLine(LiveSegmentSpeakerReassignmentEvent(assignments: assignments))
                     }
                 )
+                if let raw = request.sheddingLevel, let level = LiveSheddingLevel(rawValue: raw) {
+                    follower.setSheddingLevel(level)
+                }
                 response = Response(id: request.id, error: nil, code: nil)
             } else if (action == nil || action == "transcribeMeeting"), let meeting = request.meeting {
                 let meetingURL = URL(fileURLWithPath: meeting)
                 let prefixes = follower.takePrefixes(for: meetingURL)
+                let liveSnapshots = follower.takeDiarizationSnapshots(for: meetingURL)
+                let activeDiarization = loadedDiarization ?? WorkerDiarizationSupport.load(
+                    diarizationModelPath: request.diarizationModel,
+                    voiceModelPath: request.voiceModel,
+                    voicesDirectoryPath: request.voicesDirectory,
+                    existingAssets: assets
+                )
                 try MeetingTranscriber.run(
                     directory: meetingURL,
                     detector: detector,
@@ -165,8 +205,10 @@ do {
                     others: request.others ?? "The others",
                     uiLanguage: request.uiLanguage.flatMap(CassiniLanguage.init(rawValue:)) ?? .system,
                     precomputedPrefixes: prefixes,
+                    diarization: activeDiarization?.makeFinalContext(liveSnapshots: liveSnapshots),
                     recognize: engine.transcribe
                 )
+                loadedDiarization = nil
                 response = Response(id: request.id, error: nil, code: nil)
             } else {
                 throw TranscriptionFailure.invalidMeeting

@@ -131,7 +131,11 @@ struct RecordingPageView: View {
                 }
                 let liveSegments = liveTranscript.segments(for: meeting.folder)
                 if !liveSegments.isEmpty {
-                    LiveTranscriptSectionView(segments: liveSegments, durationMs: nil)
+                    LiveTranscriptSectionView(
+                        segments: liveSegments,
+                        speakers: liveTranscript.speakers(for: meeting.folder),
+                        durationMs: nil
+                    )
                 }
 
             }
@@ -154,10 +158,12 @@ struct RecordingPageView: View {
                 model.update(meeting,isEditing:editingTitle)
                 #if DEBUG
                 if RecordingPageFixture.liveTranscriptEnabled {
+                    let youSpeaker = LiveSpeakerInfo(id: "me", name: UXText.text("live.speaker.you"), provenance: .track, colourIndex: 0)
+                    let remoteSpeaker = LiveSpeakerInfo(id: "track-remote-1", name: "Alex", provenance: .track, colourIndex: 1)
                     LiveTranscriptFeed.shared.seedForScreenshot(folder: meeting.folder, segments: [
-                        LiveTranscriptSegment(key: "seg-1", trackId: "mic", startMs: 4_000, endMs: 9_200, text: "Let's walk through the Q4 rollout timeline before we lock the release branch."),
-                        LiveTranscriptSegment(key: "seg-2", trackId: "remote-1", startMs: 11_500, endMs: 17_800, text: "Sounds good. Audio capture and export checks are green, and the remaining item is live preview."),
-                        LiveTranscriptSegment(key: "seg-3", trackId: "mic", startMs: 19_400, endMs: 25_100, text: "Great — once we confirm thermal headroom under load, we can cut the candidate build today.")
+                        LiveTranscriptSegment(key: "seg-1", trackId: "mic", startMs: 4_000, endMs: 9_200, text: "Let's walk through the Q4 rollout timeline before we lock the release branch.", speaker: youSpeaker),
+                        LiveTranscriptSegment(key: "seg-2", trackId: "remote-1", startMs: 11_500, endMs: 17_800, text: "Sounds good. Audio capture and export checks are green, and the remaining item is live preview.", speaker: remoteSpeaker),
+                        LiveTranscriptSegment(key: "seg-3", trackId: "mic", startMs: 19_400, endMs: 25_100, text: "Great — once we confirm thermal headroom under load, we can cut the candidate build today.", speaker: youSpeaker)
                     ])
                 }
                 #endif

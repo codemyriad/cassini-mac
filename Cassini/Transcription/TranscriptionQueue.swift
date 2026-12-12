@@ -1,14 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import CassiniLibrary
+import CassiniModels
+import CassiniParakeet
 import CassiniTranscription
 import CassiniSearch
 import CassiniWhistle
 import Observation
 
+private struct WarmWorkerModels: Sendable {
+    let asr: SpeechModelController.JobModel?
+    let diarization: NemotronDiarizationModelLease?
+    let voice: SavedVoiceModelLease?
+}
+
 private final class OffMainModelBox: @unchecked Sendable {
-    var value: SpeechModelController.JobModel?
-    init(_ value: SpeechModelController.JobModel?) { self.value = value }
+    var value: WarmWorkerModels?
+    init(_ value: WarmWorkerModels?) { self.value = value }
 }
 
 /// One bounded worker, FIFO by arrival. A capture and playback may continue while
@@ -16,7 +24,7 @@ private final class OffMainModelBox: @unchecked Sendable {
 @MainActor @Observable final class TranscriptionQueue {
     static let shared = TranscriptionQueue()
     static let transcriptionModePreference = "CassiniTranscriptionMode"
-    private typealias WarmWorkerLease = WarmWorkerCoordinator<WarmSpeechWorker, SpeechModelController.JobModel?>.Lease
+    private typealias WarmWorkerLease = WarmWorkerCoordinator<WarmSpeechWorker, WarmWorkerModels?>.Lease
     init() {
         warmCoordinator.onFollowingChanged = { [weak self] folder in
             self?.following = folder
@@ -60,7 +68,7 @@ private final class OffMainModelBox: @unchecked Sendable {
     @ObservationIgnored private var closing = false
     @ObservationIgnored private var paused = false
     @ObservationIgnored private var trashing = Set<String>()
-    @ObservationIgnored private let warmCoordinator = WarmWorkerCoordinator<WarmSpeechWorker, SpeechModelController.JobModel?>()
+    @ObservationIgnored private let warmCoordinator = WarmWorkerCoordinator<WarmSpeechWorker, WarmWorkerModels?>()
     @ObservationIgnored private var activeRecordingFolder: URL?
     @ObservationIgnored private let resourceProbe = LiveSystemResourceProbe()
     @ObservationIgnored private let followerControls = FollowerControlCoordinator()
@@ -105,6 +113,7 @@ private final class OffMainModelBox: @unchecked Sendable {
     }
     private func sendFollowerControl(
         _ action: String,
+        sheddingLevel: LiveSheddingLevel? = nil,
         to lease: WarmWorkerLease,
         generation: UInt64,
         folderPath: String,
@@ -116,12 +125,12 @@ private final class OffMainModelBox: @unchecked Sendable {
             pausedByGuard: pausedByGuard
         ) { [weak self] in
             guard lease.worker.isAlive else { return }
-            struct ControlRequest: Encodable { let id: String; let action: String }
-            guard let payload = try? JSONEncoder().encode(ControlRequest(id: UUID().uuidString, action: action)) else { return }
+            struct ControlRequest: Encodable { let id: String; let action: String; let sheddingLevel: Int? }
+            guard let payload = try? JSONEncoder().encode(ControlRequest(id: UUID().uuidString, action: action, sheddingLevel: sheddingLevel?.rawValue)) else { return }
             _ = try? await lease.worker.send(payload, timeout: 10)
             if let self, !Task.isCancelled,
                self.followerControls.isCurrentMonitor(generation: generation, folderPath: folderPath) {
-                self.livePausedByResources = (action == "followPause")
+                self.livePausedByResources = pausedByGuard
             }
         }
         if enqueued, pausedByGuard {
@@ -162,6 +171,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         let probe = resourceProbe
         resourceMonitorTask = Task { @MainActor [weak self] in
             var gate = LiveTranscriptionGate()
+            var lastSentLevel: LiveSheddingLevel?
             while !Task.isCancelled {
                 guard let self,
                       self.followerControls.isCurrentMonitor(generation: generation, folderPath: path),
@@ -178,27 +188,39 @@ private final class OffMainModelBox: @unchecked Sendable {
                 guard !Task.isCancelled,
                       self.followerControls.isCurrentMonitor(generation: generation, folderPath: path) else { break }
 
-                let decision = gate.evaluate(sample)
-                switch decision {
-                case .allow:
+                let level = gate.evaluateLevel(sample)
+                if level.allowsASR {
                     self.livePausedByResources = false
                     if let lease = self.warmCoordinator.activeLease,
                        lease.followingFolder.path == path,
                        lease.worker.isAlive {
                         if self.followerControls.isPausedByGuard {
                             self.sendFollowerControl(
-                                "followResume",
+                                "followLevel",
+                                sheddingLevel: level,
                                 to: lease,
                                 generation: generation,
                                 folderPath: path,
                                 pausedByGuard: false
                             )
+                            lastSentLevel = level
+                        } else if lastSentLevel != level {
+                            self.sendFollowerControl(
+                                "followLevel",
+                                sheddingLevel: level,
+                                to: lease,
+                                generation: generation,
+                                folderPath: path,
+                                pausedByGuard: false
+                            )
+                            lastSentLevel = level
                         }
                     } else if !self.warmCoordinator.hasActiveOrStartingWorker {
                         self.followerControls.resetPausedByGuard()
-                        self.ensureFollowing(folder: folder)
+                        lastSentLevel = level
+                        self.ensureFollowing(folder: folder, initialSheddingLevel: level)
                     }
-                case .pause:
+                } else {
                     self.livePausedByResources = true
                     if let lease = self.warmCoordinator.activeLease,
                        lease.followingFolder.path == path,
@@ -206,11 +228,13 @@ private final class OffMainModelBox: @unchecked Sendable {
                        !self.followerControls.isPausedByGuard {
                         self.sendFollowerControl(
                             "followPause",
+                            sheddingLevel: .paused,
                             to: lease,
                             generation: generation,
                             folderPath: path,
                             pausedByGuard: true
                         )
+                        lastSentLevel = .paused
                     }
                 }
                 try? await Task.sleep(for: .seconds(2))
@@ -220,7 +244,7 @@ private final class OffMainModelBox: @unchecked Sendable {
             }
         }
     }
-    private func ensureFollowing(folder: URL) {
+    private func ensureFollowing(folder: URL, initialSheddingLevel: LiveSheddingLevel = .full) {
         let path = folder.path
         let canContinue: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
@@ -230,12 +254,19 @@ private final class OffMainModelBox: @unchecked Sendable {
         }
         warmCoordinator.ensureFollowing(folder: folder, canContinue: canContinue) { [weak self] _ in
             guard self != nil else { return nil }
-            var model: SpeechModelController.JobModel?
-            func takeModel() -> SpeechModelController.JobModel? {
-                defer { model = nil }
-                return model
+            var asrModel: SpeechModelController.JobModel?
+            var diarizationLease: NemotronDiarizationModelLease?
+            var voiceLease: SavedVoiceModelLease?
+            func takeModels() -> WarmWorkerModels? {
+                defer {
+                    asrModel = nil
+                    diarizationLease = nil
+                    voiceLease = nil
+                }
+                if asrModel == nil && diarizationLease == nil && voiceLease == nil { return nil }
+                return WarmWorkerModels(asr: asrModel, diarization: diarizationLease, voice: voiceLease)
             }
-            func releaseModelOffMain(_ released: consuming SpeechModelController.JobModel?) async {
+            func releaseModelsOffMain(_ released: consuming WarmWorkerModels?) async {
                 let box = OffMainModelBox(consume released)
                 guard box.value != nil else { return }
                 await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -246,16 +277,41 @@ private final class OffMainModelBox: @unchecked Sendable {
                 }
             }
             do {
-                model = try await SpeechModelController.shared.modelForNewJob()
+                asrModel = try await SpeechModelController.shared.modelForNewJob()
+                diarizationLease = await DiarizationModelController.shared.leaseForJob()
+                voiceLease = await SavedVoicesController.shared.leaseForJob()
                 guard !Task.isCancelled, canContinue() else {
-                    await releaseModelOffMain(takeModel())
+                    await releaseModelsOffMain(takeModels())
                     return nil
                 }
-                let engine = model?.engineName ?? "whistle"
-                let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + (model?.workerExecutableName ?? "cassini-whistle-worker"))
-                let arguments: [String] = model.map { ["--model", $0.lease.directory.path] } ?? []
-                struct FollowRequest: Encodable { let id: String; let action: String; let meeting: String }
-                let requestData = try JSONEncoder().encode(FollowRequest(id: UUID().uuidString, action: "follow", meeting: path))
+                let engine = asrModel?.engineName ?? "whistle"
+                let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + (asrModel?.workerExecutableName ?? "cassini-whistle-worker"))
+                let arguments: [String] = asrModel.map { ["--model", $0.lease.directory.path] } ?? []
+                let voicesDir = SpeechModelController.appData.appendingPathComponent("voices", isDirectory: true)
+                struct FollowRequest: Encodable {
+                    let id: String
+                    let action: String
+                    let meeting: String
+                    let you: String
+                    let others: String
+                    let uiLanguage: String
+                    let sheddingLevel: Int
+                    let diarizationModel: String?
+                    let voiceModel: String?
+                    let voicesDirectory: String?
+                }
+                let requestData = try JSONEncoder().encode(FollowRequest(
+                    id: UUID().uuidString,
+                    action: "follow",
+                    meeting: path,
+                    you: UXText.text("live.speaker.you"),
+                    others: UXText.text("live.speaker.others"),
+                    uiLanguage: UXText.language.rawValue,
+                    sheddingLevel: initialSheddingLevel.rawValue,
+                    diarizationModel: diarizationLease?.directory.path,
+                    voiceModel: voiceLease?.directory.path,
+                    voicesDirectory: diarizationLease != nil ? voicesDir.path : nil
+                ))
                 let canonicalPath = LiveTranscriptFeed.canonicalPath(folder)
                 let onEvent: @Sendable (Data) -> Void = { line in
                     LiveTranscriptFeed.shared.ingest(eventData: line, for: canonicalPath)
@@ -264,53 +320,62 @@ private final class OffMainModelBox: @unchecked Sendable {
                     try WarmSpeechWorker(executable: executable, arguments: arguments, environment: WhistleEnvironment.worker(), onEvent: onEvent)
                 }.value
                 if Task.isCancelled || !canContinue() {
-                    await worker.terminateImmediatelyAsync(releasing: takeModel())
+                    await worker.terminateImmediatelyAsync(releasing: takeModels())
                     return nil
                 }
                 let reply: WarmSpeechWorker.Reply
                 do {
                     reply = try await worker.send(requestData, timeout: 60)
                 } catch {
-                    await worker.terminateImmediatelyAsync(releasing: takeModel())
+                    await worker.terminateImmediatelyAsync(releasing: takeModels())
                     return nil
                 }
                 struct FollowResponse: Decodable { let error: String?; let code: String? }
                 let decoded = try? JSONDecoder().decode(FollowResponse.self, from: reply.line)
-                if let activeModel = model, reply.exited, decoded?.code == "invalid-model" {
-                    await worker.terminateImmediatelyAsync(releasing: takeModel())
+                if let activeModel = asrModel, reply.exited, decoded?.code == "invalid-model" {
+                    let keptDiarization = diarizationLease
+                    let keptVoice = voiceLease
+                    diarizationLease = nil
+                    voiceLease = nil
+                    await worker.terminateImmediatelyAsync(releasing: takeModels())
                     await SpeechModelController.shared.invalidModel(engine: activeModel.engine, generation: activeModel.generation)
-                    guard !Task.isCancelled, canContinue() else { return nil }
+                    diarizationLease = keptDiarization
+                    voiceLease = keptVoice
+                    guard !Task.isCancelled, canContinue() else {
+                        await releaseModelsOffMain(takeModels())
+                        return nil
+                    }
                     let whistleExe = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/cassini-whistle-worker")
                     let whistleWorker = try await Task.detached(priority: .utility) {
                         try WarmSpeechWorker(executable: whistleExe, arguments: [], environment: WhistleEnvironment.worker(), onEvent: onEvent)
                     }.value
                     if Task.isCancelled || !canContinue() {
-                        await whistleWorker.terminateImmediatelyAsync()
+                        await whistleWorker.terminateImmediatelyAsync(releasing: takeModels())
                         return nil
                     }
                     let whistleReply: WarmSpeechWorker.Reply
                     do {
                         whistleReply = try await whistleWorker.send(requestData, timeout: 60)
                     } catch {
-                        await whistleWorker.terminateImmediatelyAsync()
+                        await whistleWorker.terminateImmediatelyAsync(releasing: takeModels())
                         return nil
                     }
                     let whistleDecoded = try? JSONDecoder().decode(FollowResponse.self, from: whistleReply.line)
                     guard !whistleReply.exited, whistleDecoded?.error == nil,
                           !Task.isCancelled, canContinue() else {
-                        await whistleWorker.terminateImmediatelyAsync()
+                        await whistleWorker.terminateImmediatelyAsync(releasing: takeModels())
                         return nil
                     }
-                    return WarmWorkerLease(worker: whistleWorker, engine: "whistle", token: nil, followingFolder: folder)
+                    return WarmWorkerLease(worker: whistleWorker, engine: "whistle", token: takeModels(), followingFolder: folder)
                 }
                 guard !reply.exited, decoded?.error == nil,
                       !Task.isCancelled, canContinue() else {
-                    await worker.terminateImmediatelyAsync(releasing: takeModel())
+                    await worker.terminateImmediatelyAsync(releasing: takeModels())
                     return nil
                 }
-                return WarmWorkerLease(worker: worker, engine: engine, token: takeModel(), followingFolder: folder)
+                return WarmWorkerLease(worker: worker, engine: engine, token: takeModels(), followingFolder: folder)
             } catch {
-                await releaseModelOffMain(takeModel())
+                await releaseModelsOffMain(takeModels())
                 return nil
             }
         }
@@ -602,8 +667,31 @@ private final class OffMainModelBox: @unchecked Sendable {
                 case .eligible:
                     let asrLease = await SemanticIndexCoordinator.shared.acquireASRExclusion()
                     defer { Task { await asrLease.release() } }
-                    struct Request: Encodable { let id: String; let action: String; let meeting: String; let me: String; let others: String; let uiLanguage: String }
-                    let input = try JSONEncoder().encode(Request(id: UUID().uuidString, action: "transcribeMeeting", meeting: meeting.folder.path, me: UXText.text("common.me"), others: UXText.text("common.theOthers"), uiLanguage: UXText.language.rawValue)) + Data([10])
+                    struct Request: Encodable {
+                        let id: String
+                        let action: String
+                        let meeting: String
+                        let me: String
+                        let others: String
+                        let uiLanguage: String
+                        let diarizationModel: String?
+                        let voiceModel: String?
+                        let voicesDirectory: String?
+                    }
+                    let voicesDir = SpeechModelController.appData.appendingPathComponent("voices", isDirectory: true)
+                    func encodeTranscribeRequest(diarization: NemotronDiarizationModelLease?, voice: SavedVoiceModelLease?) throws -> Data {
+                        try JSONEncoder().encode(Request(
+                            id: UUID().uuidString,
+                            action: "transcribeMeeting",
+                            meeting: meeting.folder.path,
+                            me: UXText.text("common.me"),
+                            others: UXText.text("common.theOthers"),
+                            uiLanguage: UXText.language.rawValue,
+                            diarizationModel: diarization?.directory.path,
+                            voiceModel: voice?.directory.path,
+                            voicesDirectory: diarization != nil ? voicesDir.path : nil
+                        )) + Data([10])
+                    }
                     let desiredEngine: String
                     if SpeechModelController.shared.usesCohereNano && SpeechModelController.shared.cohereDownloaded {
                         desiredEngine = "cohere-nano"
@@ -638,19 +726,20 @@ private final class OffMainModelBox: @unchecked Sendable {
                         defer {
                             warmCoordinator.releaseHandedOff(warm, graceful: true)
                         }
+                        let warmInput = try encodeTranscribeRequest(diarization: warm.token?.diarization, voice: warm.token?.voice)
                         activeModel = warm.engine
                         #if DEBUG
                         if SettingsFixture.id != nil, let acceptance = fixtureAcceptance {
                             await acceptance(meeting.folder, activeModel ?? "")
                         }
                         #endif
-                        let reply = try await warm.worker.send(input, timeout: 24 * 60 * 60)
+                        let reply = try await warm.worker.send(warmInput, timeout: 24 * 60 * 60)
                         let response = try? JSONDecoder().decode(Response.self, from: reply.line)
-                        if let model = warm.token, reply.exited, response?.code == "invalid-model" {
+                        if let model = warm.token?.asr, reply.exited, response?.code == "invalid-model" {
                             await SpeechModelController.shared.invalidModel(engine: model.engine, generation: model.generation)
                             try Task.checkCancellation(); activeModel = "whistle"
                             let whistleWorker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/cassini-whistle-worker")
-                            let fallbackResult = try await WhistleSubprocess.run(executable: whistleWorker, arguments: [], environment: WhistleEnvironment.worker(), input: input, timeout: 24 * 60 * 60)
+                            let fallbackResult = try await WhistleSubprocess.run(executable: whistleWorker, arguments: [], environment: WhistleEnvironment.worker(), input: warmInput, timeout: 24 * 60 * 60)
                             guard fallbackResult.status == 0, fallbackResult.inputError == nil else { throw TranscriptionFailure.runtime("worker exited") }
                             let fallbackResponse = try JSONDecoder().decode(Response.self, from: fallbackResult.stdout)
                             if let error = fallbackResponse.error {
@@ -689,7 +778,10 @@ private final class OffMainModelBox: @unchecked Sendable {
                         SpeechModelController.shared.transcriptionFinished(engine: activeModel ?? "", succeeded: completedSuccessfully)
                     } else {
                         let model = try await SpeechModelController.shared.modelForNewJob()
-                        defer { withExtendedLifetime(model) {} }
+                        let diarizationLease = await DiarizationModelController.shared.leaseForJob()
+                        let voiceLease = await SavedVoicesController.shared.leaseForJob()
+                        defer { withExtendedLifetime((model, diarizationLease, voiceLease)) {} }
+                        let input = try encodeTranscribeRequest(diarization: diarizationLease, voice: voiceLease)
                         var worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + (model?.workerExecutableName ?? "cassini-whistle-worker"))
                         var arguments: [String] = model.map { ["--model",$0.lease.directory.path] } ?? []
                         activeModel = model?.engineName ?? "whistle"

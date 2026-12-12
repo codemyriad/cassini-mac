@@ -29,8 +29,9 @@ struct LiveTranscriptionTests {
 
     @Test func gateAppliesCPUBusyAndResumeHysteresis() {
         var gate = LiveTranscriptionGate()
-        let roomy = SystemResourceSample(thermal: .nominal, processorCount: 8, freeCPUs: 4.5, availableMemoryBytes: 4 * Self.gib)
-        let busy = SystemResourceSample(thermal: .nominal, processorCount: 8, freeCPUs: 1.2, availableMemoryBytes: 4 * Self.gib)
+        // Start at ASR-only headroom so CPU busy hysteresis pauses live ASR after 2 busy samples.
+        let roomy = SystemResourceSample(thermal: .nominal, processorCount: 8, freeCPUs: 3.1, availableMemoryBytes: 1800 * Self.mib)
+        let busy = SystemResourceSample(thermal: .nominal, processorCount: 8, freeCPUs: 1.2, availableMemoryBytes: 1800 * Self.mib)
 
         #expect(gate.evaluate(roomy) == .allow)
 

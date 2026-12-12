@@ -2,6 +2,7 @@
 import CassiniWhistle
 import CassiniTranscription
 import CassiniLibrary
+import CassiniParakeet
 import Foundation
 import Darwin
 
@@ -13,8 +14,13 @@ struct Request: Decodable {
     let wav: String?
     let meeting: String?
     let me: String?
+    let you: String?
     let others: String?
     let uiLanguage: String?
+    let sheddingLevel: Int?
+    let diarizationModel: String?
+    let voiceModel: String?
+    let voicesDirectory: String?
 }
 struct Response: Encodable {
     let id: String?
@@ -98,6 +104,7 @@ do {
     #endif
     var vadAssets: VADAssets?
     let follower = SessionFollowerController()
+    var loadedDiarization: WorkerDiarizationSupport.Loaded?
     defer { follower.stop(savePrefixes: false) }
     let lines = WhistleLineReader(fd: STDIN_FILENO)
     while let line = try lines.next() {
@@ -120,24 +127,56 @@ do {
             } else if action == "followResume" {
                 follower.resume()
                 response = Response(id: id)
+            } else if action == "followLevel" {
+                if let raw = request.sheddingLevel, let level = LiveSheddingLevel(rawValue: raw) {
+                    follower.setSheddingLevel(level)
+                }
+                response = Response(id: id)
             } else if action == "follow" {
                 guard let meeting = request.meeting, request.wav == nil else { throw TranscriptionFailure.invalidMeeting }
                 let vad = try vadAssets ?? VADAssets.verified(for: assets)
                 vadAssets = vad
                 let vadBox = VADAssetsBox(vad)
+                let uiLanguage = request.uiLanguage.flatMap(CassiniLanguage.init(rawValue:)) ?? .system
+                let youLabel = request.you ?? LibraryLocalization.shared.text("live.speaker.you", language: uiLanguage)
+                let othersLabel = request.others ?? LibraryLocalization.shared.text("live.speaker.others", language: uiLanguage)
+                loadedDiarization = WorkerDiarizationSupport.load(
+                    diarizationModelPath: request.diarizationModel,
+                    voiceModelPath: request.voiceModel,
+                    voicesDirectoryPath: request.voicesDirectory
+                )
+                let diarizationCoordinator = loadedDiarization?.makeCoordinator(uiLanguage: uiLanguage)
                 try follower.start(
                     directory: URL(fileURLWithPath: meeting),
                     modelIdentity: WhistleAssets.modelIdentity,
+                    youLabel: youLabel,
+                    othersLabel: othersLabel,
+                    diarizationCoordinator: diarizationCoordinator,
                     makeDetector: { try SpeechDetector(assets: vadBox.assets) },
                     recognize: { try engineBox.engine.transcribe(samples: $0) },
                     onSegment: { segment in
                         try? stdoutEmitter.writeLine(LiveSegmentEvent(segment: segment))
+                    },
+                    onSpeakerUpdate: { speaker in
+                        try? stdoutEmitter.writeLine(LiveSpeakerUpdateEvent(speaker: speaker))
+                    },
+                    onSegmentSpeakerReassignment: { assignments in
+                        try? stdoutEmitter.writeLine(LiveSegmentSpeakerReassignmentEvent(assignments: assignments))
                     }
                 )
+                if let raw = request.sheddingLevel, let level = LiveSheddingLevel(rawValue: raw) {
+                    follower.setSheddingLevel(level)
+                }
                 response = Response(id: id)
             } else if (action == nil || action == "transcribeMeeting"), let meeting = request.meeting, request.wav == nil {
                 let meetingURL = URL(fileURLWithPath: meeting)
                 let prefixes = follower.takePrefixes(for: meetingURL)
+                let liveSnapshots = follower.takeDiarizationSnapshots(for: meetingURL)
+                let activeDiarization = loadedDiarization ?? WorkerDiarizationSupport.load(
+                    diarizationModelPath: request.diarizationModel,
+                    voiceModelPath: request.voiceModel,
+                    voicesDirectoryPath: request.voicesDirectory
+                )
                 let vad = try vadAssets ?? VADAssets.verified(for: assets)
                 vadAssets = vad
                 let detector = try SpeechDetector(assets: vad)
@@ -148,8 +187,10 @@ do {
                     me: request.me ?? "Me",
                     others: request.others ?? "The others",
                     uiLanguage: request.uiLanguage.flatMap(CassiniLanguage.init(rawValue:)) ?? .system,
-                    precomputedPrefixes: prefixes
+                    precomputedPrefixes: prefixes,
+                    diarization: activeDiarization?.makeFinalContext(liveSnapshots: liveSnapshots)
                 )
+                loadedDiarization = nil
                 response = Response(id: id)
             } else if action == nil, let wav = request.wav, request.meeting == nil {
                 follower.stop(savePrefixes: false)
