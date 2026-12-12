@@ -17,7 +17,8 @@ final class CaptureNotifications: NSObject, UNUserNotificationCenterDelegate, @u
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.setNotificationCategories([UNNotificationCategory(identifier:"cassini-capture",actions:[
-            UNNotificationAction(identifier:"stop",title:UXText.text("common.stop"),options:[])
+            UNNotificationAction(identifier:"stop",title:UXText.text("common.stop"),options:[]),
+            UNNotificationAction(identifier:"discard",title:UXText.text("common.moveToTrash"),options:[.destructive])
         ],intentIdentifiers:[])])
         CaptureCollection.shared.onAutomaticStart = { id in Self.shared.started(id) }
         CaptureCollection.shared.onFallback = { id in Self.shared.fallback(id) }
@@ -88,6 +89,7 @@ final class CaptureNotifications: NSObject, UNUserNotificationCenterDelegate, @u
     }
     @MainActor static func handle(action: String, id: UUID?) {
         if action == "stop", let id { CaptureCollection.shared.stop(id) }
+        else if action == "discard", let id { CaptureCollection.shared.discard(id) }
         else { RecordCoordinator.shared.openCurrent() }
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {

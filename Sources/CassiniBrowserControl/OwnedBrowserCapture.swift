@@ -34,6 +34,8 @@ public struct OwnedCaptureSnapshot: Sendable {
     /// Audio and the final session are saved; only the portable capture record is pending
     /// (cached, so a broker scan never waits on this capture's I/O queue).
     public var recordPending = false
+    /// `calls-v2` false-start guard: true once others-audio carried >= 1 s of 20 ms frames >= -50 dBFS RMS.
+    public var hasRemoteSpeech = false
     public var needsSystem: Bool { phase == .recording && others && !browserAlive && (!managedBrowser || fallbackRequested) && !manifest.tracks.contains { $0.kind == "system" && $0.ended != true } }
 }
 
@@ -65,6 +67,7 @@ public final class OwnedBrowserCapture: @unchecked Sendable {
         var lastPacketAt: Double?
         var current = true
         var meter = ACLevelWindow()
+        var speechDetector: RemoteSpeechDetector
         /// A new span of this source. D61: every span repeats the declaration's clock facts,
         /// whichever path starts it (a resumed chunk, Others turned back on, a restore).
         func start(_ span: String, boundaryMs: Double? = nil) -> RecordingSource {
@@ -91,6 +94,7 @@ public final class OwnedBrowserCapture: @unchecked Sendable {
     private let recording: RecordingSession
     private var browserSources: [Data:BrowserSource] = [:]
     private var browserPeaks: [Data:(Float,TimeInterval)] = [:]
+    private var remoteSpeechMs = 0
     private var nativeSpans: [String:NativeSpan] = [:]
     private var reservedNative: Set<CaptureSide> = []
     private var pendingNative: Int { nativeSpans.values.filter { !$0.registered }.count + reservedNative.count }
@@ -162,10 +166,12 @@ public final class OwnedBrowserCapture: @unchecked Sendable {
         let mePeak = me && browserAlive ? mePeaks.filter { uptime - $0.1 <= 1 }.map(\.0).max() ?? 0 : 0
         var value = OwnedCaptureSnapshot(manifest:recording.manifest,directory:recording.directory,phase:phase,me:me,others:others,browserAlive:browserAlive,transportAlive:transportAlive,restoreReady:readyForBrowser,browserReturnPCMAt:freshestReturn,managedBrowser:managedBrowser,fallbackRequested:fallbackRequested,fallbackReason:fallbackReason,browserLostUptime:browserLostUptime,browserMeLevel:mePeak,meLevelTimestamp:mePeaks.map(\.1).max() ?? 0,browserLevel:peak,levelTimestamp:otherPeaks.map(\.1).max() ?? 0)
         value.recordPending = audioClosed && phase == .saving
-        snapshotLock.lock(); cached = value; snapshotLock.unlock()
+        value.hasRemoteSpeech = remoteSpeechMs >= RemoteSpeechDetector.requiredSpeechMs
+        let published = value
+        snapshotLock.lock(); cached = published; snapshotLock.unlock()
         guard force || now - lastPublished >= 250_000_000 else { return }
         lastPublished = now
-        notifications.async { [changed] in changed(value) }
+        notifications.async { [changed] in changed(published) }
     }
     public func browserTrack(id: String, label: String, kind: String, sampleRate: Int, channels: Int, sourceTrackId: String? = nil, labelSource: String? = nil, clock: ClockFacts? = nil) throws {
         try sync {
@@ -216,9 +222,9 @@ public final class OwnedBrowserCapture: @unchecked Sendable {
                 var start = RecordingSource(id:span,label:label,kind:kind,sampleRate:sampleRate,channels:channels,sourceTrackId:key,labelSource:provenance,endsImmediately:!live)
                 start.clock = clock
                 try commitBound([(span,key,live)],starting:[start])
-                browserSources[Data(id.utf8)] = .init(id:id,label:label,kind:kind,labelSource:provenance,clock:clock,key:key,rate:sampleRate,channels:channels,span:live ? span : nil,current:browserAlive)
+                browserSources[Data(id.utf8)] = .init(id:id,label:label,kind:kind,labelSource:provenance,clock:clock,key:key,rate:sampleRate,channels:channels,span:live ? span : nil,current:browserAlive,speechDetector:RemoteSpeechDetector(sampleRate:sampleRate,channels:channels))
             } else {
-                browserSources[Data(id.utf8)] = .init(id:id,label:label,kind:kind,labelSource:provenance,clock:clock,key:key,rate:sampleRate,channels:channels,span:nil,current:false)
+                browserSources[Data(id.utf8)] = .init(id:id,label:label,kind:kind,labelSource:provenance,clock:clock,key:key,rate:sampleRate,channels:channels,span:nil,current:false,speechDetector:RemoteSpeechDetector(sampleRate:sampleRate,channels:channels))
             }
             publish()
         }
@@ -294,7 +300,17 @@ public final class OwnedBrowserCapture: @unchecked Sendable {
                             }
                         }
                         if let completed { browserPeaks[Data(id.utf8)] = (completed,ProcessInfo.processInfo.systemUptime) }
-                    } else { browserPeaks[Data(id.utf8)] = (peak,ProcessInfo.processInfo.systemUptime) }
+                    } else {
+                        browserPeaks[Data(id.utf8)] = (peak,ProcessInfo.processInfo.systemUptime)
+                        let wasSpeech = remoteSpeechMs >= RemoteSpeechDetector.requiredSpeechMs
+                        let addedSpeech = source.speechDetector.feed(pcm16LE: admitted)
+                        if addedSpeech > 0 {
+                            remoteSpeechMs += addedSpeech
+                            if !wasSpeech && remoteSpeechMs >= RemoteSpeechDetector.requiredSpeechMs {
+                                firstSamples = true
+                            }
+                        }
+                    }
                 }
             }
             source.clockStart = start; source.frames += Int64(pcm.count/(source.channels*2)); source.nextSequence += 1

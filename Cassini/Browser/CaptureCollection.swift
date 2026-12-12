@@ -80,8 +80,7 @@ private struct BrowserSourceObservation: Equatable {
     @ObservationIgnored var lastNavigationAt: TimeInterval?
     var savingSinceMs: Int64?
     var inputsAdmitted = false
-    var signalReservation: UUID? = nil
-    var admissionCancelled = false
+    var remoteSpeechReported = false
     #if DEBUG
     @ObservationIgnored var fixtureMicrophoneUptime: TimeInterval?
     #endif
@@ -121,12 +120,6 @@ private final class CaptureFiles: @unchecked Sendable {
         guard lock.withLock({ !closed && !moving }) else { return false }
         return (try? LibraryRouting.withRecordingAccess(file:locationFile,defaultRoot:defaultRoot) { _,_ in true }) == true
     }
-    func canStartSignal() -> Bool {
-        guard lock.withLock({ !closed && !moving }) else { return false }
-        return (try? LibraryRouting.withRecordingAccess(file:locationFile,defaultRoot:defaultRoot) { destination,_ in
-            RecordingDiskWatch.inspect(destination,rate:0)?.shouldStop == false
-        }) == true
-    }
     func create(title: String, microphone: Bool, browser: Bool = true, captureLocal: Bool = true, changed: @escaping @Sendable (OwnedCaptureSnapshot) -> Void) throws -> OwnedBrowserCapture {
         guard lock.withLock({ !closed && !moving }) else { throw BrowserIPCError.closed }
         return try LibraryRouting.withRecordingAccess(file:locationFile,defaultRoot:defaultRoot) { destination,access in
@@ -153,7 +146,7 @@ private final class CaptureFiles: @unchecked Sendable {
     private(set) var captures: [UUID:LiveCapture] = [:]
     private(set) var activity: [UUID:CaptureActivity] = [:]
     private var requestingRecord = false
-    var starting: Bool { requestingRecord || !pendingSignals.isEmpty || preparingFiles > 0 || activity.values.contains(.preparing) }
+    var starting: Bool { requestingRecord || preparingFiles > 0 || activity.values.contains(.preparing) }
     private(set) var available = false
     private(set) var autoRecord = RecordingPreferences.defaults.bool(forKey:"CassiniAutoRecord")
     private(set) var recordFailed = false
@@ -168,9 +161,8 @@ private final class CaptureFiles: @unchecked Sendable {
     @ObservationIgnored private var manualCompleted: Set<BrowserMeetingKey> = []
     @ObservationIgnored private var manualSucceeded: Set<BrowserMeetingKey> = []
     @ObservationIgnored private var microphones: [BrowserMeetingKey:Bool] = [:]
-    @ObservationIgnored private var pendingSignals: Set<UUID> = []
-    @ObservationIgnored private var signalCaptures: [UUID:UUID] = [:]
-    @ObservationIgnored private var signalStartups: [UUID:BrowserSignalStartup] = [:]
+    @ObservationIgnored private var discardAfterSave: Set<UUID> = []
+    @ObservationIgnored private var userDiscarded: Set<UUID> = []
     @ObservationIgnored private var started = false
     @ObservationIgnored private var shuttingDown = false
     @ObservationIgnored private var pendingAuto: Set<BrowserMeetingKey> = []
@@ -189,12 +181,6 @@ private final class CaptureFiles: @unchecked Sendable {
     /// D52.5: the only lost-call state. This collection feeds each recording's binding; the
     /// broker feeds transport loss and resume; the service reads it before admitting a Start.
     @ObservationIgnored private let ownership = CallOwnershipStore()
-    @ObservationIgnored private let automaticAdmission = BrowserAutomaticAdmissionStore(clock:{
-        #if DEBUG
-        if CaptureFixture.enabled { return CaptureFixtureAdmissionClock.shared.now() }
-        #endif
-        return ProcessInfo.processInfo.systemUptime
-    })
     @ObservationIgnored private lazy var files = CaptureFiles(file:LibraryLaunchContext.locationFile,root:RecordingFixture.root ?? LibraryLocation.standardRoot)
     @ObservationIgnored private lazy var broker = BrowserAudioBroker(make:{ [weak self,files] title,mic,captureLocal in
         try files.create(title:title,microphone:mic,captureLocal:captureLocal) { [weak self] snapshot in DispatchQueue.main.async { self?.changed(snapshot) } }
@@ -203,70 +189,31 @@ private final class CaptureFiles: @unchecked Sendable {
             guard let self, let value = self.captures[owner.snapshot.manifest.id] else { reply(nil); return }
             do { try await value.input.stop(); reply(nil) } catch { reply(error.localizedDescription) }
         }
-    },ownership:ownership,admission:automaticAdmission)
+    },ownership:ownership)
     @ObservationIgnored private lazy var service = BrowserControlService(changed:{ [weak self] peers in
         DispatchQueue.main.async { self?.replacePeers(peers) }
     },completed:{ [weak self] outcome,automatic in
         DispatchQueue.main.async { self?.completed(outcome,automatic:automatic) }
-    },audio:broker,canStart:{ [files] in files.canStart() },ownership:ownership,requireMultiStream:true,requireVerifiedAdmission:true,admission:automaticAdmission,signalAction:{ [weak self] action in
-        Task { @MainActor in await self?.signalAction(action) }
-    },canSignalStart:{ [files] in files.canStartSignal() })
-    private func signalAction(_ action: BrowserSignalAction) async {
+    },audio:broker,canStart:{ [files] in files.canStart() },ownership:ownership,requireMultiStream:true,onCallsV2Action:{ [weak self] key, action in
+        DispatchQueue.main.async { self?.handleCallsV2Action(key, action) }
+    })
+    private func handleCallsV2Action(_ key: BrowserMeetingKey, _ action: CallsV2Policy.Action) {
         switch action {
-        case let .start(token,site,microphone):
-            let startup = BrowserSignalStartup(); signalStartups[token] = startup
-            pendingSignals.insert(token)
-            preparingFiles += 1
-            defer { pendingSignals.remove(token); preparingFiles -= 1 }
-            let files = self.files, title = UXText.text("library.untitled")
-            var made: OwnedBrowserCapture?
-            do {
-                guard !shuttingDown, service.signalMayOpen(token) else { throw CancellationError() }
-                let owner = try await Task.detached { [weak self] in
-                    let owner = try files.create(title:title,microphone:microphone,browser:false) { [weak self] snapshot in DispatchQueue.main.async { self?.changed(snapshot) } }
-                    do { try CaptureRecordWriter.writeMixedRoute(site:site,directory:owner.snapshot.directory,id:owner.snapshot.manifest.id) }
-                    catch { try? FileManager.default.removeItem(at:owner.snapshot.directory); CaptureActivityStore.shared.set(owner.snapshot.manifest.id,nil); throw error }
-                    return owner
-                }.value
-                made = owner
-                guard !shuttingDown, service.signalMayOpen(token) else { throw CancellationError() }
-                let id = owner.snapshot.manifest.id
-                signalCaptures[token] = id
-                let origin = Int(Date().timeIntervalSince1970*1000)
-                try broker.ownNative(owner)
-                await created(owner,info:.init(captureID:"signal-"+id.uuidString,timelineOriginMs:origin,microphone:microphone),signal:token)
-                let cancelled = startup.isCancelled(mayOpen:service.signalMayOpen(token),ending:service.signalEndReason(token) != nil,shuttingDown:shuttingDown)
-                if !cancelled, owner.snapshot.phase == .recording, captures[id]?.savingSinceMs == nil,
-                   captures[id]?.input.hasRunningInputs == true {
-                    service.signalStarted(token)
-                    onAutomaticStart?(id)
-                } else if let value = captures[id], stopping[id] == nil, value.savingSinceMs == nil {
-                    stop(id,reason:cancelled || value.admissionCancelled ? service.signalEndReason(token) ?? .pageGone : .error,userInitiated:false)
-                } else if stopping[id] == nil {
-                    releaseSignal(token,failed:!cancelled)
-                }
-            } catch {
-                if error is CancellationError { startup.cancel() }
-                if let made { try? await made.finish(); settle(made.snapshot) }
-                if made.map({ stopping[$0.snapshot.manifest.id] == nil }) ?? true {
-                    releaseSignal(token,failed:!(error is CancellationError))
+        case .start, .hold, .continueCall:
+            break
+        case let .stop(_, reason, _):
+            let endReason = CaptureEndReason(rawValue: reason.rawValue) ?? .callEnded
+            for (id, value) in captures where value.key == key && stopping[id] == nil && value.savingSinceMs == nil {
+                stop(id, reason: endReason, userInitiated: reason == .user)
+            }
+        case .discard:
+            for (id, value) in captures where value.key == key {
+                discardAfterSave.insert(id)
+                if stopping[id] == nil && value.savingSinceMs == nil {
+                    stop(id, reason: .callEnded, userInitiated: false)
                 }
             }
-        case let .stop(token,reason):
-            signalStartups[token]?.cancel()
-            if let id = signalCaptures[token], captures[id] != nil {
-                captures[id]?.admissionCancelled = true
-                stop(id,reason:reason,userInitiated:false)
-            }
-            // A pending file/permission completion revalidates the reservation itself.
         }
-    }
-    private func releaseSignal(_ token: UUID, failed: Bool = false) {
-        guard let startup = signalStartups[token],
-              let failure = startup.releaseFailure(failed:failed,mayOpen:service.signalMayOpen(token),
-                    ending:service.signalEndReason(token) != nil,shuttingDown:shuttingDown) else { return }
-        signalStartups.removeValue(forKey:token); signalCaptures.removeValue(forKey:token)
-        service.signalReleased(token,failed:failure)
     }
     private init() {
         #if DEBUG
@@ -407,14 +354,23 @@ private final class CaptureFiles: @unchecked Sendable {
         guard !shuttingDown, generation == autoGeneration else { return }
         service.setAutoRecord(true,microphone:true)
     }
+    func discard(_ id: UUID) {
+        guard let value = captures[id] else { return }
+        discardAfterSave.insert(id)
+        userDiscarded.insert(id)
+        if let key = value.key {
+            service.discardMeeting(key, captureID: value.captureID, recordingID: id)
+        } else {
+            CallDiagnosticHistory.shared.purge(recordingID: id)
+        }
+        stop(id, reason: .user, userInitiated: true)
+    }
     func stop(_ id: UUID, reason: CaptureEndReason = .user, userInitiated explicitIntent: Bool? = nil) {
         guard let value = captures[id] else { return }
         #if DEBUG
         if CaptureFixture.enabled { CaptureFixture.stopRequests += 1 }
         #endif
-        automaticAdmission.cancel(value.captureID,reason:reason)
         let userInitiated = explicitIntent ?? (reason == .user || reason == .appQuit)
-        if let token = value.signalReservation { service.stopSignal(token,userInitiated:userInitiated,reason:reason) }
         captures[id]?.stoppingReason = value.stoppingReason ?? reason
         captures[id]?.stoppingUserInitiated = value.stoppingUserInitiated || userInitiated
         value.owner.requestEnd(reason,atMs:Double(value.elapsedMs))
@@ -429,7 +385,7 @@ private final class CaptureFiles: @unchecked Sendable {
         captures[id]?.savingSinceMs = value.elapsedMs
         activity[id] = .saving
         if CaptureActivityStore.shared.snapshot()[id] != .preparing { CaptureActivityStore.shared.set(id,.saving) }
-        if let key = value.key { service.stopMeeting(key,captureID:value.captureID,userInitiated:false,reason:reason) }
+        if let key = value.key { service.stopMeeting(key,captureID:value.captureID,userInitiated:userInitiated,reason:reason,recordingID:id) }
         // The release follows the Stop memory and the Stop on the control queue (see feedOwnership).
         feedOwnership(id)
         let task = Task { [weak self] in
@@ -444,9 +400,6 @@ private final class CaptureFiles: @unchecked Sendable {
             }
             if let self, value.owner.snapshot.phase != .saved {
                 try? await self.broker.finish(value.owner,problem:value.owner.snapshot.browserAlive ? "browser-tail-not-flushed" : nil)
-            }
-            if let token = value.signalReservation {
-                self?.releaseSignal(token)
             }
             self?.stopping.removeValue(forKey:id)
         }
@@ -493,7 +446,7 @@ private final class CaptureFiles: @unchecked Sendable {
         // Reconcile auto-record after a move without changing its preference.
         if !blocked, started { service.setAutoRecord(autoRecord,microphone:true) }
     }
-    private func created(_ owner: OwnedBrowserCapture, info: BrowserAudioStart, signal: UUID? = nil) async {
+    private func created(_ owner: OwnedBrowserCapture, info: BrowserAudioStart) async {
         // Cleanup may suspend while this call ends or shutdown closes admission.
         // Take the snapshot and validate admission only after that suspension.
         let test = TestRecordingController.shared
@@ -502,8 +455,7 @@ private final class CaptureFiles: @unchecked Sendable {
         #if DEBUG
         defer { if CaptureFixture.enabled { CaptureFixture.createdFinished?(id,captures[id]?.sourceProblem ?? false,captures[id]?.inputsAdmitted ?? false) } }
         #endif
-        guard !shuttingDown, snapshot.phase == .recording, info.inputGate?.permits != false else {
-            automaticAdmission.retire(info.captureID)
+        guard !shuttingDown, snapshot.phase == .recording else {
             try? await broker.finish(owner); settle(owner.snapshot); return
         }
         let now = ProcessInfo.processInfo.systemUptime
@@ -526,21 +478,19 @@ private final class CaptureFiles: @unchecked Sendable {
             guard let self, let value = self.captures[id], value.owner.snapshot.manifest.source == "macos",
                   !value.input.hasRunningInputs, value.input.openedSides.isEmpty else { return }
             Task { try? await self.broker.finish(value.owner) }
-        },admission:{ [weak self] in
-            if let gate = info.inputGate { return gate.permits }
-            guard let signal else { return true }
-            return self?.service.signalMayOpen(signal) == true
-        },inputGate:signal.flatMap { service.signalInputGate($0) } ?? info.inputGate)
+        })
         let meetingKey = key(for:info.captureID)
         let spectrogram = RecordingSpectrogram.enabled ? RecordingSpectrogram(originUptime:origin,observers:owner.pcmObservers,me:snapshot.me,others:snapshot.others) : nil
         spectrogram?.update(events:snapshot.manifest.events ?? [])
         captures[id] = .init(owner:owner,input:input,captureID:info.captureID,originUptime:origin,spectrogram:spectrogram,snapshot:snapshot,key:meetingKey,
                              peerKnown:peers.contains { $0.id == meetingKey?.peer })
         captures[id]?.captureMode = info.mode
-        captures[id]?.signalReservation = signal
         // The call this recording belongs to, as the Start named it (the broker recorded it first).
         if let generation = info.callGeneration ?? ownership.snapshot.binding(id)?.callGeneration {
             captures[id]?.callGeneration = generation; captures[id]?.callPolicy.callGeneration = generation
+        }
+        if let meetingKey {
+            service.diagnostics.attach(recordingID: id, peer: meetingKey.peer, tabID: meetingKey.tabID, sinceMonotonicMs: max(0, Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000) - 5_000))
         }
         feedOwnership(id)
         activity[id] = snapshot.manifest.tracks.contains { $0.frames > 0 } ? .recording : .preparing
@@ -552,22 +502,7 @@ private final class CaptureFiles: @unchecked Sendable {
         },update:{ [weak self] ids,budget in self?.applyDiskBudget(ids,budget) })
         LibraryStore.shared.refresh(affected:snapshot.directory)
         do { try await input.start() }
-        catch {
-            if let signal, error is CancellationError {
-                captures[id]?.admissionCancelled = true
-                signalStartups[signal]?.cancel()
-                owner.requestEnd(service.signalEndReason(signal) ?? .pageGone,atMs:Double(captures[id]?.elapsedMs ?? 0))
-            } else if error is CancellationError, info.inputGate != nil {
-                captures[id]?.admissionCancelled = true
-                stop(id,reason:automaticAdmission.endReason(info.captureID) ?? .pageGone,userInitiated:false)
-                return
-            } else { captures[id]?.sourceProblem = true }
-        }
-        guard info.inputGate?.permits != false else {
-            captures[id]?.admissionCancelled = true
-            stop(id,reason:automaticAdmission.endReason(info.captureID) ?? .pageGone,userInitiated:false)
-            return
-        }
+        catch { captures[id]?.sourceProblem = true }
         if snapshot.manifest.source == "macos", !input.hasRunningInputs { try? await broker.finish(owner) }
         let current = owner.snapshot
         if current.phase == .recording, captures[id]?.savingSinceMs == nil,
@@ -582,6 +517,10 @@ private final class CaptureFiles: @unchecked Sendable {
         guard captures[id] != nil else { if snapshot.phase == .saved { settle(snapshot) }; return }
         captures[id]?.snapshot = snapshot
         captures[id]?.refreshMicrophoneSilence()
+        if snapshot.hasRemoteSpeech, captures[id]?.remoteSpeechReported == false, let key = captures[id]?.key {
+            captures[id]?.remoteSpeechReported = true
+            service.reportRemoteSpeech(key)
+        }
         captures[id]?.spectrogram?.update(events:snapshot.manifest.events ?? [])
         if snapshot.phase != .recording, let value = captures[id] { value.spectrogram?.stop(atMs:Double(value.elapsedMs)) }
         if snapshot.phase == .saving { MeetingNavigation.shared.captureBeganSaving(at:snapshot.directory) }
@@ -609,17 +548,31 @@ private final class CaptureFiles: @unchecked Sendable {
     private func settle(_ snapshot: OwnedCaptureSnapshot) {
         let id = snapshot.manifest.id
         guard snapshot.phase == .saved, captures[id] != nil || CaptureActivityStore.shared.snapshot()[id] != nil else { return }
+        if discardAfterSave.remove(id) != nil {
+            let wasUserDiscard = userDiscarded.remove(id) != nil
+            guard settling[id] == nil else { return }
+            let folder = snapshot.directory
+            let roots = LibraryLocationModel.shared.roots + [folder.deletingLastPathComponent()]
+            settling[id] = Task { [weak self] in
+                await Task.detached(priority: .utility) {
+                    _ = try? LibraryTrash.move(folder, roots: roots)
+                }.value
+                guard let self else { return }
+                if wasUserDiscard { CallDiagnosticHistory.shared.purge(recordingID: id) }
+                self.retire(snapshot)
+                self.settling.removeValue(forKey: id)
+            }
+            return
+        }
         let browserMeWasLost = !snapshot.browserAlive || snapshot.manifest.events?.last?.reason == CaptureEndReason.pageGone.rawValue
         let keepBrowserMeProblem = captures[id]?.owner.nativeMe == false && snapshot.me && !snapshot.others && browserMeWasLost && snapshot.manifest.problem != nil
         if !snapshot.manifest.tracks.contains(where:{ $0.frames > 0 }), CaptureActivityStore.shared.snapshot()[id] == .preparing, !keepBrowserMeProblem {
                 guard settling[id] == nil else { return }
-                let signalOwned = captures[id]?.signalReservation != nil
-                let admissionCancelled = captures[id]?.admissionCancelled == true
                 settling[id] = Task { [weak self] in
                     let removed = await Task.detached { Self.discardBlank(snapshot) }.value
                     guard let self else { return }
                     self.retire(snapshot)
-                    if removed && !signalOwned && !admissionCancelled && !self.isRecording && !self.attemptHasAudio {
+                    if removed && !self.isRecording && !self.attemptHasAudio {
                         self.recordFailed = true
                         for refusal in snapshot.manifest.refusals ?? [] { self.attemptRefusals = CaptureRefusal.appending(refusal,to:self.attemptRefusals) }
                     }
@@ -630,12 +583,8 @@ private final class CaptureFiles: @unchecked Sendable {
         retire(snapshot)
     }
     private func retire(_ snapshot: OwnedCaptureSnapshot) {
-            if let value = captures[snapshot.manifest.id] { automaticAdmission.retire(value.captureID) }
             let id = snapshot.manifest.id
             captures[id]?.spectrogram?.stop(atMs:Double(captures[id]?.elapsedMs ?? 0))
-            if let token = captures[id]?.signalReservation, stopping[id] == nil {
-                releaseSignal(token,failed:captures[id]?.admissionCancelled != true)
-            }
             captures.removeValue(forKey:id); announced.remove(id); feedOwnership(id)
             activity.removeValue(forKey:id)
             CaptureActivityStore.shared.set(id,nil)
@@ -770,7 +719,7 @@ private final class CaptureFiles: @unchecked Sendable {
     /// supports resume, ask it once to join this recording. No fresh Start follows.
     private func offerStandIn(_ id: UUID, _ value: LiveCapture) {
         let source = value.owner.snapshot
-        guard value.signalReservation == nil, value.key == nil, !value.standInAttempt.attempted, !value.standInAttempt.pending, value.savingSinceMs == nil, source.phase == .recording,
+        guard value.key == nil, !value.standInAttempt.attempted, !value.standInAttempt.pending, value.savingSinceMs == nil, source.phase == .recording,
               source.manifest.source == "macos", source.others, !source.transportAlive else { return }
         let state = CaptureSourceState(events:source.manifest.events ?? [],atMs:.infinity)
         guard state.source == "system", state.reason == "missing",
@@ -856,7 +805,6 @@ private final class CaptureFiles: @unchecked Sendable {
         }
         for id in Array(captures.keys) {
             guard stopping[id] == nil, let current = captures[id], current.stoppingReason == nil else { continue }
-            if let reason = automaticAdmission.endReason(current.captureID) { stop(id,reason:reason); continue }
             // Every lost-call decision for this poll comes from the shared ownership, fed first
             // with what this collection knows now (a key replacePeers just learned included).
             feedOwnership(id)
@@ -865,6 +813,12 @@ private final class CaptureFiles: @unchecked Sendable {
             guard let value = captures[id] else { continue }
             offerStandIn(id,value)
             refreshLevels(id, value)
+            // Under calls-v2, CallsV2Policy owns all start/stop/reload-hold/discard decisions;
+            // legacy D52 silence/othersGone/browserReturn timers do not apply.
+            if let peer = peers.first(where: { $0.id == value.key?.peer && $0.callsV2Configured }), value.savingSinceMs == nil {
+                _ = peer
+                continue
+            }
             // A native stand-in joins this path once it asked a call to resume it; until the
             // take-over commits it is a plain native recording.
             let standIn = value.snapshot.manifest.source == "macos" && value.key != nil

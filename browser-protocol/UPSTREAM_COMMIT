@@ -1,26 +1,26 @@
-tree 65e434899804bf116dd5674be6864b45c35f2cff
-parent 1265769bdb755cf4dcf51f00df7b3a61d7185818
-parent b23b73673b47d73f5f0d3a21f0ca85b35ba64aac
-author Silvio Tomatis <silviot@gmail.com> 1796058610 +0100
-committer GitHub <noreply@github.com> 1796058610 +0100
+tree 64c685b9a7e8d64e7b0050f38cf73947e1614f90
+parent 5395d3c96ec6b3da66b572954471b3f4a6efec2a
+parent 8d4d0521bb3e3e807204e6aa62c552eeec7487bd
+author Silvio Tomatis <silviot@gmail.com> 1797040899 +0100
+committer GitHub <noreply@github.com> 1797040899 +0100
 gpgsig -----BEGIN PGP SIGNATURE-----
  
- wsFcBAABCAAQBQJrDa3yCRC1aQ7uu5UhlAAAXHcQAKdjRQgLnCPsXxxF7ZZhbW1X
- 5m2JnCjXv7VIQ/4h3MfJpkiQzlSNa1HpOl58+gcZOghDHDpPpTZjzEIOQMtWJ3K1
- YFwFg0G5GT70GoPeIuHy6ACPlN7Lisixq/MNJby6FdfoSei/8AxdcTlgxCJdIKun
- Cq3KorsQt53DXcdQXv6DEg6xbsCZ0Jw7ZH4CBAnAmk1ECagkv6E/SatcdIcEv/gV
- 32uIRpAab/rxhlGt5DM4ZVU8Fo6UD9W+sL+JrQARZq5M6ur1e+rNAf8LnyRRgy7r
- xFrd1ipyFgh0zmeqTSlNuCyfxiDlNQDbwRyyoV1e3itXQsyskoVDx+X95T4B9fhf
- Y0SMZxbULye3kuodHBbDVguFeIGiICUKSL/YD60UcpYY5/FT+RyeV9wxGwfB7hqX
- uRknU2r2dUwVj/HYLkN5TEslPIGD3UWRxHTk0cK6ARy63fsqIe/I0KmVKvG2SUiv
- +lO9A8eY6o3VreKoq/aUNNrV0mUYYGfzArQ3gtcKazWkwnyXF10oSr0Dlk8DyaF9
- 327rvQ+uRLYwUinsR+3YFvseAHsUFM/ilAHIlEVyJ0Z2ElFCPXKQiOe/0OReFkty
- Xw0iUZmuGiMHRGteMIIlXKOm8LJZW9h+/gZGjtXzF2mUS76ksgTuyDBSbCV9rAK+
- HN9GbR2WqyM+KaEocCHw
- =JP73
+ wsFcBAABCAAQBQJrHKsDCRC1aQ7uu5UhlAAA4xQQADn2PLiTdfJmkKeoLDqreBvL
+ UT1K+zR8heqOqDE4oJXVYFEdyGsQzN+e/rWpvBzuqN5YKC3rCzR6g2NXNKpOBLuC
+ nh38M1yyoYVVpYV1Lc3NUkL2CwqVl3eyqvh0909ilAVv1E9wW5T7nOtkdG9tZqNa
+ MzDmfWY+DVW81QXAJ5/R8uUpGo7jzCTu0QM4cJRR2ffIGWTAHbQnnA/qe7VSOZD+
+ FlS6wwfsdNKZ76FNDAFUMwyGvVqxZ1qJhZG8aEmH1h4YpFawYjb8G/thDreczT7k
+ BjJwhsIVceQR4osBqm907mOVka3V+FpyVoHQPu2GjgneoxBQGrGG5AcPjDbq/Nsq
+ hdD+JXlQHk5E8CNgg/gfX5cRpwcqRNcYRwztQcxzyp6pfqKphUuTw8J9oU2wLE8T
+ aqs1/sNPAk+fmD+6vUC+eLpKxd86//STJZf/qSR2SqDQo3sc0109lxckYpNmLjuM
+ lKaDGvi8118EylxgRykBgHtVyEO9eWXqIb0RgccfC1t072qGj9x/99TnKPEd+ri5
+ VaIEIPav0m2rzcTl200cg2j5oYiUgEyeO006ZAe3xwtiqJd0443tFej+RbXeYn4p
+ sVvAR8NJ3j09Ru9Po9h8JQ9pn+LlpmmpYlpQpqRHWDIVSlM8bZ7zm7toxK2BwC2M
+ tOp1b8C+IeBzdzzgzZjt
+ =3Tah
  -----END PGP SIGNATURE-----
  
 
-Merge pull request #116 from codemyriad/participate/d-1217
+Merge pull request #130 from codemyriad/participate/d-1417
 
-Keep extension hooks out of security-challenge frames (0.2.40)
+Start whole-tab recordings as independent service captures (0.2.47)

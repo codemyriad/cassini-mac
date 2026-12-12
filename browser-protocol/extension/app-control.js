@@ -2,11 +2,20 @@
 // Persistent app management, independent of the per-recording PCM connection.
 export class AppControl {
   constructor({ runtime, alarms, snapshot, command, capabilities = [], identity = () => ({}), cancelPending = () => {}, connected = async () => {},
-                later = (fn, ms) => setTimeout(fn, ms), cancel = id => clearTimeout(id), busy = () => false, signalSnapshot = null, signalFinalize = value => value,
-               recordWaiting = () => {}, changed = () => {} }) {
-    Object.assign(this, { runtime, alarms, snapshot, command, capabilities, identity, cancelPending, connected, later, cancel, busy, signalSnapshot, signalFinalize, recordWaiting, changed });
+                later = (fn, ms) => setTimeout(fn, ms), cancel = id => clearTimeout(id), busy = () => false, 
+               recordWaiting = () => {}, changed = () => {}, now = () => Date.now(), budgetStore = null, warn = message => console.warn(message) }) {
+    Object.assign(this, { runtime, alarms, snapshot, command, capabilities, identity, cancelPending, connected, later, cancel, busy, recordWaiting, changed, now, budgetStore, warn });
+    // D-1401 churn budget (conformance/control/reconnect-budget-vectors.json): a host that
+    // keeps going away must not be relaunched in a tight loop, even though each short-lived
+    // connection's pings reset the ordinary retry delay. Persisted across worker restarts.
+    this.budget = AppControl.budgetFresh();
+    // With a store nothing may connect until the persisted budget is loaded: an alarm or
+    // retry arriving during that read would otherwise launch inside an existing hold.
+    this.budgetReady = !budgetStore;
+    this.budgetLoading = null;
     this.port = null;
-    this.resetSignals();
+    this.callsV2 = false;
+    this.wholeTab = false;
     this.ready = false;
     this.connecting = false;
     this.retry = null;
@@ -24,11 +33,66 @@ export class AppControl {
     // Bumped whenever popup asks lose their footing (disconnect, reconnect,
     // revocation, close) so accepted-but-unreflected asks stop claiming progress.
     this.recordEpoch = 0;
-    this.alarm = alarm => { if (alarm.name === 'cassini-app-control') this.connect(); };
+    this.alarm = alarm => { if (alarm.name === 'cassini-app-control') this.resume(); };
+  }
+  static budgetFresh() { return { ends: [], strikes: 0, notBefore: 0 }; }
+  static budgetLoad(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return AppControl.budgetFresh();
+    const { ends, strikes, notBefore } = value;
+    if (!Array.isArray(ends) || !ends.every(Number.isSafeInteger) || !Number.isSafeInteger(strikes) || strikes < 0 || !Number.isSafeInteger(notBefore))
+      return AppControl.budgetFresh();
+    return { ends: ends.slice(-AppControl.CHURN_LIMIT), strikes, notBefore };
+  }
+  // [state, hold in ms from now]; a backwards clock cannot stretch a hold past HOLD_MAX.
+  static budgetCheck(state, now) {
+    if (state.notBefore - now > AppControl.HOLD_MAX) state = { ...state, notBefore: now + AppControl.HOLD_MAX };
+    return [state, Math.max(0, state.notBefore - now)];
+  }
+  static budgetEnded(state, now, lifetime) {
+    const { CHURN_WINDOW, CHURN_LIMIT, HEALTHY_AFTER, HOLD_BASE, HOLD_MAX } = AppControl;
+    if (lifetime >= HEALTHY_AFTER || (state.strikes && now - state.notBefore >= HEALTHY_AFTER)) state = AppControl.budgetFresh();
+    if (lifetime >= HEALTHY_AFTER) return [state, 0];
+    const ends = [...state.ends.filter(end => now - end >= 0 && now - end < CHURN_WINDOW), now];
+    if (!state.strikes && ends.length < CHURN_LIMIT) return [{ ends, strikes: 0, notBefore: 0 }, 0];
+    const strikes = state.strikes + 1, hold = Math.min(HOLD_BASE * 2 ** Math.min(strikes - 1, 16), HOLD_MAX);
+    return [{ ends: ends.slice(-CHURN_LIMIT), strikes, notBefore: now + hold }, hold];
+  }
+  saveBudget() {
+    const budget = this.budget;
+    Promise.resolve().then(() => this.budgetStore?.save({ ...budget, ends: [...budget.ends] })).catch(() => {});
+  }
+  // Resolves once the persisted budget (if any) is in memory; read at most once per worker.
+  loadBudget() {
+    if (this.budgetReady) return Promise.resolve();
+    return this.budgetLoading ??= Promise.resolve().then(() => this.budgetStore.load())
+      .then(value => { this.budget = AppControl.budgetLoad(value); }, () => {})
+      .then(() => { this.budgetReady = true; });
+  }
+  holdRemaining() {
+    const [budget, hold] = AppControl.budgetCheck(this.budget, this.now());
+    // A clamped deadline (backwards clock) is persisted, or the next worker reloads the
+    // original far-future one and holds again from scratch.
+    if (budget !== this.budget) { this.budget = budget; this.saveBudget(); }
+    return hold;
+  }
+  ended(lifetime) {
+    const [budget, hold] = AppControl.budgetEnded(this.budget, this.now(), lifetime);
+    this.budget = budget;
+    this.saveBudget();
+    // One warning per episode, not one per reconnect.
+    if (hold && budget.strikes === 1) this.warn(`Cassini: the app connection keeps closing; reconnecting at most every ${Math.round(hold / 1000)} s until it stays up.`);
+    return hold;
+  }
+  // Connect now unless the churn budget is holding; then wait out the hold.
+  resume() {
+    if (this.stopped || this.port || !this.budgetReady) return;
+    if (this.holdRemaining() > 0) this.reconnect();
+    else this.connect();
   }
   start() {
     this.alarms.onAlarm.addListener(this.alarm);
-    this.connect();
+    if (this.budgetReady) { this.resume(); return; }
+    this.loadBudget().then(() => this.resume());
   }
   close() {
     this.stopped = true;
@@ -37,14 +101,14 @@ export class AppControl {
     this.cancel(this.retry);
     this.alarms.onAlarm.removeListener(this.alarm);
     this.alarms.clear('cassini-app-control').catch(() => {});
-    const port = this.port; this.port = null; this.resetSignals(); this.ready = false; this.connecting = false;
+    const port = this.port; this.port = null; this.callsV2 = false; this.wholeTab = false; this.ready = false; this.connecting = false;
     port?.disconnect();
   }
   reconnect() {
-    if (this.stopped || this.retry !== null) return;
+    if (this.stopped || this.retry !== null || !this.budgetReady) return;
     // Alarms also wake an idle MV3 worker after its short-lived timer disappears.
     this.alarms.create('cassini-app-control', { delayInMinutes: 1, periodInMinutes: 1 }).catch(() => {});
-    this.retry = this.later(() => { this.retry = null; this.connect(); }, this.delay);
+    this.retry = this.later(() => { this.retry = null; this.connect(); }, Math.max(this.delay, this.holdRemaining()));
     this.delay = Math.min(this.delay * 2, 30000);
   }
   send(port, message) {
@@ -55,11 +119,14 @@ export class AppControl {
   disconnected(port) {
     if (port !== this.port) return;
     this.port = null;
-    this.resetSignals();
+    this.callsV2 = false;
+    this.wholeTab = false;
     this.ready = false;
     this.connecting = false;
     this.changed(); // The popup shows app availability.
-    if (Date.now() - this.connectedAt >= 30000) this.delay = 1000;
+    const lifetime = this.now() - this.connectedAt;
+    if (lifetime >= 30000) this.delay = 1000;
+    this.ended(lifetime);
     try { port.disconnect(); } catch {}
     this.requests.clear(); this.completed.clear();
     this.resumeIntents.clear();
@@ -67,18 +134,19 @@ export class AppControl {
     this.reconnect();
   }
   connect() {
-    if (this.stopped || this.port) return;
+    if (this.stopped || this.port || !this.budgetReady) return;
     this.cancel(this.retry); this.retry = null;
     let port;
     try { port = this.runtime.connectNative('io.codemyriad.cassini.control'); }
-    catch { this.reconnect(); return; }
+    catch { this.ended(0); this.reconnect(); return; }
     this.port = port;
-    this.resetSignals();
+    this.callsV2 = false;
+    this.wholeTab = false;
     this.ready = false;
     this.connecting = true;
     this.tabTails.clear();
     this.failRecordRequests();
-    this.connectedAt = Date.now();
+    this.connectedAt = this.now();
     this.requests.clear(); this.completed.clear();
     port.onDisconnect.addListener(() => { void this.runtime.lastError; this.disconnected(port); });
     port.onMessage.addListener(message => this.receive(port, message));
@@ -103,18 +171,17 @@ export class AppControl {
     if (port && this.ready) this.send(port, message);
   }
   publish() {
-    this.publishSignals();
     this.dirty = true;
     if (!this.port || this.connecting || this.publishing) return;
     this.publishing = (async () => {
       while (this.dirty && this.port && !this.connecting) {
         this.dirty = false;
-        const port = this.port, epoch = this.signalEpoch;
+        const port = this.port, callsV2 = this.callsV2;
         try {
-          const messages = await this.snapshot({verified:this.verifiedConfigured});
+          const messages = await this.snapshot({callsV2});
           // A configure/revoke crossing an asynchronous inventory lookup must
           // not publish aliases belonging to the previous negotiated shape.
-          if (epoch !== this.signalEpoch) { this.dirty = true; continue; }
+          if (port !== this.port || callsV2 !== this.callsV2 || this.dirty) { this.dirty = true; continue; }
           for (const message of messages) this.send(port, message);
           if (port === this.port) this.ready = true;
         }
@@ -122,52 +189,9 @@ export class AppControl {
       }
     })().finally(() => { this.publishing = null; if (this.dirty && this.port) this.publish(); });
   }
-  resetSignals() {
-    this.cancel(this.signalTimer);this.signalTimer=null;
-    this.signalConnectionEpoch=(this.signalConnectionEpoch||0)+1;
-    this.signalsConfigured = false;
-    this.verifiedConfigured = false;
-    this.signalEpoch = (this.signalEpoch || 0) + 1;
-    this.signalSequence = 0;
-    this.signalRun = null;
-    this.signalDirty = false;
-    this.lastSignals = null;
-  }
-  publishSignals() {
-    if (!this.port || !this.signalsConfigured) return;
-    this.signalDirty = true;
-    if (this.connecting || this.signalRun) return;
-    const run = this.signalRun = {startedAt:Date.now()};
-    void (async () => {
-      while (this.signalRun === run && this.signalDirty && this.port && this.signalsConfigured && !this.connecting) {
-        this.signalDirty = false;
-        const port = this.port, epoch = this.signalEpoch;
-        try {
-          let snapshot = await this.signalSnapshot({verified:this.verifiedConfigured,epoch:this.signalConnectionEpoch,configurationEpoch:this.signalEpoch});
-          if (this.signalRun !== run || port !== this.port || epoch !== this.signalEpoch || !this.signalsConfigured) break;
-          if (!snapshot) continue;
-          snapshot=this.signalFinalize(snapshot,{verified:this.verifiedConfigured});
-          if (!snapshot) continue;
-          const serialized = JSON.stringify(snapshot);
-          if (serialized === this.lastSignals && !this.verifiedConfigured) continue;
-          this.lastSignals = serialized;
-          this.send(port,{type:'callSignals',sequence:this.signalSequence++,...snapshot});
-        } catch { /* Failed metadata is not an audio failure or a capture command. */ }
-      }
-    })().finally(() => {
-      if (this.signalRun !== run) return;
-      this.signalRun = null;
-      if (this.signalDirty && this.signalsConfigured) this.publishSignals();
-      else if (this.verifiedConfigured && this.port && this.signalTimer==null) this.signalTimer=this.later(()=>{
-        this.signalTimer=null;this.publishSignals();
-      },Math.max(0,500-(Date.now()-run.startedAt)));
-    });
-  }
-  // What the popup can offer: the app must be connected, past its initial
-  // snapshot, and have opted in to popup-record-v1 on this connection.
   recordAvailability() {
     if (!this.port || !this.ready) return 'disconnected';
-    return this.recordConfigured ? 'available' : 'unsupported';
+    return this.callsV2 || this.recordConfigured ? 'available' : 'unsupported';
   }
   failRecordRequests() {
     this.recordConfigured = false;
@@ -252,6 +276,7 @@ export class AppControl {
   }
   handleRecordRequests(port, message) {
     if (typeof message.enabled !== 'boolean' || Object.keys(message).some(key => !['type','enabled'].includes(key))) return;
+    if (this.callsV2) return;
     const enabled = message.enabled && this.capabilities.includes('popup-record-v1');
     if (!enabled) this.failRecordRequests();
     this.recordConfigured = enabled;
@@ -270,18 +295,18 @@ export class AppControl {
   }
   handleConfigure(port, message) {
     const values = message.capabilities;
-    if (!Array.isArray(values) || values.length > 2 || new Set(values).size !== values.length ||
-        values.some(value => !['call-signals-v1','verified-auto-admission-v1'].includes(value)) ||
-        (values.includes('verified-auto-admission-v1') && !values.includes('call-signals-v1')) ||
-        Object.keys(message).some(key => !['type','capabilities'].includes(key))) return;
-    this.cancel(this.signalTimer); this.signalTimer = null;
-    this.signalEpoch++;
-    this.signalRun = null;
-    this.lastSignals = null;
-    this.signalsConfigured = values.includes('call-signals-v1') && this.capabilities.includes('call-signals-v1') && typeof this.signalSnapshot === 'function';
-    this.verifiedConfigured = this.signalsConfigured && values.includes('verified-auto-admission-v1') && this.capabilities.includes('verified-auto-admission-v1');
-    this.signalDirty = false;
-    this.send(port,{type:'configured',capabilities:this.signalsConfigured ? ['call-signals-v1',...(this.verifiedConfigured ? ['verified-auto-admission-v1'] : [])] : []});
+    // whole-tab-service-v1 (D-1417) is additive: it may join any otherwise valid set,
+    // including calls-v2, which is never configured with the D74/D80.3 pair it replaces.
+    if (!Array.isArray(values) || values.length > 3 || new Set(values).size !== values.length ||
+        values.some(value => !["calls-v2","call-signals-v1","verified-auto-admission-v1","whole-tab-service-v1"].includes(value)) ||
+        (values.includes("calls-v2") && values.some(value => value === "call-signals-v1" || value === "verified-auto-admission-v1")) ||
+        (values.includes("verified-auto-admission-v1") && !values.includes("call-signals-v1")) ||
+        Object.keys(message).some(key => !["type","capabilities"].includes(key))) return;
+    if (this.callsV2 && !values.includes("calls-v2")) this.failRecordRequests();
+    this.callsV2 = values.includes("calls-v2") && this.capabilities.includes("calls-v2");
+    this.wholeTab = values.includes("whole-tab-service-v1") && this.capabilities.includes("whole-tab-service-v1");
+    this.send(port, {type:"configured", capabilities:[...(this.callsV2 ? ["calls-v2"] : []), ...(this.wholeTab ? ["whole-tab-service-v1"] : [])]});
+    this.changed();
     this.publish();
   }
   // heartbeat-v1: answer at once, never through the command queues (a Stop
@@ -379,3 +404,5 @@ export class AppControl {
     result.then(value => { if (value) this.send(port, value); });
   }
 }
+// D-1401 budget constants: conformance/control/reconnect-budget-vectors.json.
+Object.assign(AppControl, { CHURN_WINDOW: 60000, CHURN_LIMIT: 3, HEALTHY_AFTER: 60000, HOLD_BASE: 30000, HOLD_MAX: 300000 });
