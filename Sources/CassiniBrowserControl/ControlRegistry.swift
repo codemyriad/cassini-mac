@@ -896,6 +896,22 @@ public struct BrowserControlRegistry: Sendable {
         peers[key.peer] = peer
         return request
     }
+    /// Returns true when the tab's start slot is transiently occupied (unreconciled peer,
+    /// active/retained capture, in-flight command, lost-call hold, or pending-request limit),
+    /// distinguishing transient busy conditions from user-stop suppression.
+    public func isSlotBusy(for key: BrowserMeetingKey) -> Bool {
+        guard let peer = peers[key.peer], !peer.superseded else { return false }
+        guard peer.reconciled else { return true }
+        if peer.pending.count >= 128 { return true }
+        if peer.captures.contains(where: { $0.key == key }) { return true }
+        if peer.pending.values.contains(where: { $0.request.key == key }) { return true }
+        if peer.interrupted.contains(where: { $0.key == key && Self.retained($0, ids: retainedCaptureIDs) }) { return true }
+        if let meeting = peer.meetings.first(where: { $0.key == key }),
+           hasLostRecording(meeting) || holdsStart(meeting, peer: peer) {
+            return true
+        }
+        return false
+    }
     /// `calls-v2`: starts a browser recording driven by `CallsV2Policy` (`callStarted`,
     /// `meetings` snapshot, or popup `recordRequest`), even if `callStarted` arrived
     /// before the `meetings` snapshot that reflects it.

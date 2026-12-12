@@ -3204,4 +3204,311 @@ import CassiniLibrary
         history.flush()
         #expect(try readDiskEntries().isEmpty, "Idle expiry tick must prune and persist cleanup to disk")
     }
+
+    @Test func manualStandInResumeRegistersManualPolicyAndStopsOnHangupWithoutDiscard() async throws {
+        let root = URL(fileURLWithPath: "/private/tmp/c2-standin-\(UUID().uuidString.prefix(8))")
+        let library = root.appendingPathComponent("Library")
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class Clock: @unchecked Sendable { var ms: UInt64 = 10_000 }
+        let clock = Clock()
+        let (frameStream, frameCont) = AsyncStream<Void>.makeStream()
+        var frameIter = frameStream.makeAsyncIterator()
+        let (stopStream, stopCont) = AsyncStream<Void>.makeStream()
+        var stopIter = stopStream.makeAsyncIterator()
+
+        final class State: @unchecked Sendable {
+            let lock = NSLock()
+            var latestPeer: UUID?
+            var actions: [(BrowserMeetingKey, CallsV2Policy.Action, UUID?)] = []
+        }
+        let state = State()
+
+        let broker = BrowserAudioBroker(make: { title, mic, captureLocal in
+            try OwnedBrowserCapture(parent: library, title: title, microphone: mic, browser: true, captureLocal: captureLocal)
+        }, created: { _, _ in }, stopNative: { _, reply in reply(nil) })
+        let service = BrowserControlService(
+            changed: { snaps in
+                state.lock.withLock {
+                    if let last = snaps.last?.id { state.latestPeer = last }
+                }
+            },
+            completed: { _, _ in },
+            audio: broker,
+            clock: { clock.ms },
+            received: { _ in frameCont.yield(()) },
+            requireMultiStream: true,
+            requireCallsV2: true,
+            diagnostics: CallDiagnosticHistory(storageURL: nil, wallClockMs: { 1_700_000_000_000 }, monotonicClockMs: { Int64(clock.ms) }),
+            onCallsV2Action: { key, action, recID in
+                state.lock.withLock { state.actions.append((key, action, recID)) }
+                if case .stop = action { stopCont.yield(()) }
+            }
+        )
+        try service.start(root: root)
+        defer { service.stop() }
+        // Auto-record is OFF: user records manually before joining the call.
+        service.setAutoRecord(false, microphone: true)
+
+        let sharedBrowser = BrowserInstance(pid: 9910, startSeconds: 1_700_000_000)
+        let client = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        defer { client.stop() }
+
+        func send(_ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read() throws -> JSON {
+            let raw = try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)
+            guard let data = raw else { throw BrowserIPCError.closed }
+            return try JSONParser.parse(data)
+        }
+        func waitFrame() async {
+            #expect(await frameIter.next() != nil)
+        }
+
+        // 1. User clicks Record before joining any call -> native stand-in capture.
+        let originMs = 1_793_500_000_000
+        let owner = try OwnedBrowserCapture(parent: library, title: "Manual Stand-In", microphone: true, browser: false)
+        try broker.ownNative(owner, timelineOriginMs: originMs)
+        let writer = owner.nativeWriter(side: .others)
+        try writer.addTrack(id: "output", label: "Others", kind: "system", sampleRate: 8000, channels: 1)
+        try writer.appendNative(id: "output", pcm: Data(repeating: 0, count: 1600), offsetMs: 0)
+        let identity = try #require(broker.standInIdentity(owner))
+        let recID = owner.snapshot.manifest.id
+
+        // 2. Extension connects with calls-v2 + resume-capture-v1.
+        try send([
+            "type": "hello", "version": 1, "extensionInstance": "ext-standin",
+            "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "resume-capture-v1", "calls-v2"]
+        ])
+        #expect(try read()["type"]?.string == "configure")
+        await waitFrame()
+        try send(["type": "configured", "capabilities": ["calls-v2"]])
+        await waitFrame()
+        try send(["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        await waitFrame()
+
+        let peerID = try #require(state.lock.withLock { state.latestPeer })
+        let key = BrowserMeetingKey(peer: peerID, tabID: 18)
+
+        // 3. User joins a call while auto-record is off -> no automatic start.
+        try send(["type": "callStarted", "tabId": 18, "callId": "call-standin-1"])
+        await waitFrame()
+        try send(["type": "meetings", "meetings": [[
+            "tabId": 18, "title": "Stand-In Sync", "url": "https://meet.google.com/stand-in-sync",
+            "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready",
+            "callId": "call-standin-1", "callGeneration": "call-standin-1"
+        ]]])
+        await waitFrame()
+
+        // 4. Stand-in resumes the manual native recording into the browser call.
+        let armedGeneration: String? = await withCheckedContinuation { continuation in
+            service.resumeMeeting(key, captureID: identity.captureID, timelineOriginMs: identity.timelineOriginMs, owner: owner, expectedGeneration: "call-standin-1") { gen, reqID in
+                broker.expectResume(owner, callGeneration: gen, ask: reqID.map { ($0, 0) })
+                continuation.resume(returning: gen)
+            }
+        }
+        #expect(armedGeneration == "call-standin-1")
+        service.associateRecording(recID, key: key, sinceMonotonicMs: 0)
+
+        let resumeCmd = try read()
+        #expect(resumeCmd["type"]?.string == "command")
+        #expect(resumeCmd["action"]?.string == "start")
+        #expect(resumeCmd["tabId"]?.int == 18)
+        #expect(resumeCmd["resumeCapture"]?["captureId"]?.string == identity.captureID)
+        let resumeReqID = try #require(resumeCmd["requestId"]?.string)
+
+        // Extension confirms resume succeeded and opens the resumed audio stream.
+        try send([
+            "type": "result", "requestId": resumeReqID, "ok": true,
+            "status": [
+                "type": "status", "recording": true, "tabId": 18, "path": NSNull(), "message": "Recording",
+                "sessions": [["tabId": 18, "recording": true, "path": NSNull(), "message": "Recording", "captureId": identity.captureID]]
+            ]
+        ])
+        await waitFrame()
+
+        let audioClient = try PipeEndpoint(root: root, role: .audio, browser: "Chrome", browserInstance: sharedBrowser)
+        defer { audioClient.stop() }
+        try audioClient.send(try JSONSerialization.data(withJSONObject: [
+            "type": "resume", "version": 1, "independent": true, "features": ["resume-capture-v1"],
+            "captureId": identity.captureID, "timelineOriginMs": identity.timelineOriginMs, "callGeneration": "call-standin-1"
+        ]))
+        let audioResumed = try JSONParser.parse(try #require(try audioClient.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)))
+        #expect(audioResumed["type"]?.string == "started")
+        #expect(audioResumed["resumed"]?.bool == true)
+
+        // 5. Hangup after 5 s with no remote speech -> must Stop without automatic discard.
+        clock.ms += 5_000
+        try send(["type": "callEnded", "tabId": 18, "callId": "call-standin-1", "reason": "peersClosed"])
+        let stopCmd = try read()
+        #expect(stopCmd["type"]?.string == "command")
+        #expect(stopCmd["action"]?.string == "stop")
+        #expect(stopCmd["tabId"]?.int == 18)
+        await waitFrame()
+        #expect(await stopIter.next() != nil)
+
+        let (stoppedAction, discarded) = state.lock.withLock { () -> ((BrowserMeetingKey, CallsV2Policy.Action, UUID?)?, Bool) in
+            let stop = state.actions.last {
+                if case let .stop(tabId, reason, _) = $0.1 { return tabId == 18 && reason == .callEnded }
+                return false
+            }
+            let discard = state.actions.contains {
+                if case let .discard(tabId, _) = $0.1 { return tabId == 18 }
+                return false
+            }
+            return (stop, discard)
+        }
+        #expect(stoppedAction != nil, "Adopted stand-in recording must stop when callEnded arrives")
+        #expect(stoppedAction?.2 == recID, "Stop callback must carry the adopted recording UUID")
+        #expect(!discarded, "Adopted stand-in is a manual recording and must never be automatically discarded")
+
+        try await broker.finish(owner)
+    }
+
+    @Test func deferredAutoStartReconcilesAfterPendingStopDrainsInExtensionMessageOrder() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/c2-defer-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class Clock: @unchecked Sendable { var ms: UInt64 = 10_000 }
+        let clock = Clock()
+        let received = DispatchSemaphore(value: 0)
+
+        let service = BrowserControlService(
+            changed: { _ in },
+            completed: { _, _ in },
+            clock: { clock.ms },
+            received: { _ in received.signal() },
+            requireCallsV2: true,
+            diagnostics: CallDiagnosticHistory(storageURL: nil, wallClockMs: { 1_700_000_000_000 }, monotonicClockMs: { Int64(clock.ms) })
+        )
+        try service.start(root: root)
+        defer { service.stop() }
+        service.setAutoRecord(true, microphone: true)
+
+        let sharedBrowser = BrowserInstance(pid: 9920, startSeconds: 1_700_000_000)
+        let client = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        defer { client.stop() }
+
+        func send(_ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read(timeoutNs: UInt64 = 3_000_000_000) throws -> JSON {
+            let raw = try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + timeoutNs)
+            guard let data = raw else { throw BrowserIPCError.closed }
+            return try JSONParser.parse(data)
+        }
+        func waitFrame() {
+            #expect(received.wait(timeout: .now() + 3) == .success)
+        }
+
+        // 1. Connect and auto-start call-1 on tab 7.
+        try send([
+            "type": "hello", "version": 1, "extensionInstance": "ext-defer",
+            "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]
+        ])
+        #expect(try read()["type"]?.string == "configure")
+        waitFrame()
+        try send(["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(["type": "meetings", "meetings": [[
+            "tabId": 7, "title": "Call 1", "url": "https://meet.google.com/defer-1",
+            "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready", "callId": "call-1"
+        ]]])
+        waitFrame()
+        try send(["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        let start1 = try read()
+        #expect(start1["action"]?.string == "start")
+        #expect(start1["tabId"]?.int == 7)
+        let start1Req = try #require(start1["requestId"]?.string)
+        waitFrame()
+
+        try send([
+            "type": "result", "requestId": start1Req, "ok": true,
+            "status": [
+                "type": "status", "recording": true, "tabId": 7, "path": NSNull(), "message": "Recording",
+                "sessions": [["tabId": 7, "recording": true, "path": NSNull(), "message": "Recording", "captureId": "cap-defer-1"]]
+            ]
+        ])
+        waitFrame()
+
+        // 2. Call 1 ends -> ControlService sends Stop, which remains pending while call-1 drains.
+        clock.ms += 70_000
+        try send(["type": "callEnded", "tabId": 7, "callId": "call-1", "reason": "peersClosed"])
+        let stop1 = try read()
+        #expect(stop1["action"]?.string == "stop")
+        #expect(stop1["tabId"]?.int == 7)
+        let stop1Req = try #require(stop1["requestId"]?.string)
+        waitFrame()
+
+        // 3. Extension ordering: callStarted(call-2) AND final meetings snapshot arrive
+        // BEFORE the empty status and Stop result.
+        clock.ms += 1_000
+        try send(["type": "callStarted", "tabId": 7, "callId": "call-2"])
+        waitFrame()
+        try send(["type": "meetings", "meetings": [[
+            "tabId": 7, "title": "Call 2", "url": "https://meet.google.com/defer-2",
+            "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready", "callId": "call-2"
+        ]]])
+        waitFrame()
+
+        // 4. Empty status arrives next (Stop request is still pending).
+        try send(["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        // 5. Stop result arrives last -> slot is now free, and deferred start for call-2 MUST fire
+        // without any further callStarted or meetings message.
+        try send([
+            "type": "result", "requestId": stop1Req, "ok": true,
+            "status": ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []]
+        ])
+        let start2 = try read()
+        #expect(start2["type"]?.string == "command")
+        #expect(start2["action"]?.string == "start")
+        #expect(start2["tabId"]?.int == 7)
+        #expect(start2["callGeneration"]?.string == "call-2")
+        let start2Req = try #require(start2["requestId"]?.string)
+        waitFrame()
+
+        // Confirm call-2 recording starts cleanly, then verify a deferred call that ends before
+        // Stop drains is NOT started once the slot opens.
+        try send([
+            "type": "result", "requestId": start2Req, "ok": true,
+            "status": [
+                "type": "status", "recording": true, "tabId": 7, "path": NSNull(), "message": "Recording",
+                "sessions": [["tabId": 7, "recording": true, "path": NSNull(), "message": "Recording", "captureId": "cap-defer-2"]]
+            ]
+        ])
+        waitFrame()
+
+        clock.ms += 70_000
+        try send(["type": "callEnded", "tabId": 7, "callId": "call-2", "reason": "peersClosed"])
+        let stop2 = try read()
+        #expect(stop2["action"]?.string == "stop")
+        let stop2Req = try #require(stop2["requestId"]?.string)
+        waitFrame()
+
+        // Call 3 starts AND ends before stop2 finishes draining.
+        try send(["type": "callStarted", "tabId": 7, "callId": "call-3"])
+        waitFrame()
+        try send(["type": "callEnded", "tabId": 7, "callId": "call-3", "reason": "peersClosed"])
+        waitFrame()
+        try send(["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+        try send([
+            "type": "result", "requestId": stop2Req, "ok": true,
+            "status": ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []]
+        ])
+        waitFrame()
+
+        // Follow with a ping/pong or fresh call-4 to prove no stray start was queued for call-3.
+        try send(["type": "callStarted", "tabId": 7, "callId": "call-4"])
+        let start4 = try read()
+        #expect(start4["action"]?.string == "start")
+        #expect(start4["callGeneration"]?.string == "call-4",
+                "Ended deferred call-3 must not start after slot opens; next command must be call-4")
+        waitFrame()
+    }
 }

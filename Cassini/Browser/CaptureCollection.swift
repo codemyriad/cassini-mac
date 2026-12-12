@@ -880,6 +880,10 @@ private final class CaptureFiles: @unchecked Sendable {
                         self.captures[id]?.callPolicy.suppressLegacyTermination = true
                     }
                 }
+                if let value = self.captures[id], value.associatedDiagnosticKey != call.key {
+                    self.captures[id]?.associatedDiagnosticKey = call.key
+                    self.service.associateRecording(id, key: call.key, sinceMonotonicMs: value.diagnosticsSinceMs)
+                }
                 self.bindStandIn(id,callGeneration:generation)
                 if let value = self.captures[id], let reason = value.stoppingReason {
                     self.service.stopMeeting(call.key,captureID:identity.captureID,userInitiated:value.stoppingUserInitiated,reason:reason)
