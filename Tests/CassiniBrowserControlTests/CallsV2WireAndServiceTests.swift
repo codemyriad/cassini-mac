@@ -658,4 +658,226 @@ import CassiniKit
         let reloaded = CallDiagnosticHistory(storageURL: file, wallClockMs: { 1_700_000_000_000 }, monotonicClockMs: { 1000 })
         #expect(reloaded.snapshot().isEmpty)
     }
+
+    @Test func userStopBeforeHangupRetainsCallAssociationThroughTerminationAndPurge() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/c2-stop-diag-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class Clock: @unchecked Sendable {
+            var wallMs: Int64 = 1_700_000_000_000
+            var monoMs: Int64 = 10_000
+        }
+        let clock = Clock()
+        let diagnostics = CallDiagnosticHistory(storageURL: nil, wallClockMs: { clock.wallMs }, monotonicClockMs: { clock.monoMs })
+        let received = DispatchSemaphore(value: 0)
+        final class PeerBox: @unchecked Sendable {
+            let lock = NSLock()
+            var latestPeer: UUID?
+        }
+        let peerBox = PeerBox()
+        let service = BrowserControlService(
+            changed: { snaps in
+                if let last = snaps.last?.id {
+                    peerBox.lock.withLock { peerBox.latestPeer = last }
+                }
+            },
+            completed: { _, _ in },
+            clock: { UInt64(clock.monoMs) },
+            received: { _ in received.signal() },
+            requireCallsV2: true,
+            diagnostics: diagnostics
+        )
+        try service.start(root: root)
+        defer { service.stop() }
+        service.setAutoRecord(true, microphone: true)
+
+        let client = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        func send(_ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read() throws -> JSON {
+            let raw = try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)
+            guard let data = raw else { throw BrowserIPCError.closed }
+            return try JSONParser.parse(data)
+        }
+        func waitFrame() {
+            #expect(received.wait(timeout: .now() + 3) == .success)
+        }
+
+        try send(["type": "hello", "version": 1, "extensionInstance": "ext-stop-diag", "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read()["type"]?.string == "configure")
+        waitFrame()
+        try send(["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        try send(["type": "callStarted", "tabId": 14, "callId": "call-stop-1"])
+        let startCmd1 = try read()
+        #expect(startCmd1["action"]?.string == "start")
+        let startReqID1 = try #require(startCmd1["requestId"]?.string)
+        waitFrame()
+        try send([
+            "type": "result", "requestId": startReqID1, "ok": true,
+            "status": [
+                "type": "status", "recording": true, "tabId": 14, "path": NSNull(), "message": "Recording",
+                "sessions": [["tabId": 14, "recording": true, "path": NSNull(), "message": "Recording", "captureId": "cap-stop-1"]]
+            ]
+        ])
+        waitFrame()
+
+        let peerID = try #require(peerBox.lock.withLock { peerBox.latestPeer })
+        let key = BrowserMeetingKey(peer: peerID, tabID: 14)
+        let recordingID = UUID()
+        let otherRecordingID = UUID()
+        service.associateRecording(recordingID, key: key, sinceMonotonicMs: 0)
+
+        // User stops recording before hanging up, then capture retires and clears active association.
+        clock.monoMs += 1_000
+        service.stopMeeting(key, captureID: "cap-stop-1", userInitiated: true, reason: .user, recordingID: recordingID)
+        let stopCmd1 = try read()
+        #expect(stopCmd1["action"]?.string == "stop")
+        let stopReqID1 = try #require(stopCmd1["requestId"]?.string)
+        try send([
+            "type": "result", "requestId": stopReqID1, "ok": true,
+            "status": ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []]
+        ])
+        waitFrame()
+        service.clearRecordingAssociation(recordingID, key: key)
+
+        // User hangs up later -> callEnded must still be associated with recordingID.
+        clock.monoMs += 2_000
+        try send(["type": "callEnded", "tabId": 14, "callId": "call-stop-1", "reason": "peersClosed"])
+        waitFrame()
+
+        let entries = diagnostics.snapshot()
+        let events = Set(entries.map(\.event))
+        #expect(events.contains(.callStarted))
+        #expect(events.contains(.recordingStarted))
+        #expect(events.contains(.recordingStopped))
+        #expect(events.contains(.callEnded))
+        #expect(entries.allSatisfy { $0.recordingID == recordingID }, "Post-Stop callEnded must retain recordingID")
+        #expect(diagnostics.formatForCopyDetails(recordingID: otherRecordingID).isEmpty, "Unrelated recording Copy details must not include stopped call entries")
+
+        // Deleting the recording purges every entry, including post-Stop callEnded.
+        diagnostics.purge(recordingID: recordingID)
+        #expect(diagnostics.snapshot().isEmpty)
+        #expect(diagnostics.formatForCopyDetails(recordingID: recordingID).isEmpty)
+
+        // A new call on the same tab starts fresh without inheriting the old recordingID.
+        clock.monoMs += 1_000
+        try send(["type": "callStarted", "tabId": 14, "callId": "call-stop-2"])
+        #expect(try read()["action"]?.string == "start")
+        waitFrame()
+        let nextEntries = diagnostics.snapshot()
+        #expect(!nextEntries.isEmpty)
+        #expect(nextEntries.allSatisfy { $0.recordingID == nil })
+    }
+
+    @Test func userDiscardBeforeHangupPurgesAndSuppressesTrailingDiagnostics() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/c2-disc-diag-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class Clock: @unchecked Sendable {
+            var wallMs: Int64 = 1_700_000_000_000
+            var monoMs: Int64 = 10_000
+        }
+        let clock = Clock()
+        let diagnostics = CallDiagnosticHistory(storageURL: nil, wallClockMs: { clock.wallMs }, monotonicClockMs: { clock.monoMs })
+        let received = DispatchSemaphore(value: 0)
+        final class PeerBox: @unchecked Sendable {
+            let lock = NSLock()
+            var latestPeer: UUID?
+        }
+        let peerBox = PeerBox()
+        let service = BrowserControlService(
+            changed: { snaps in
+                if let last = snaps.last?.id {
+                    peerBox.lock.withLock { peerBox.latestPeer = last }
+                }
+            },
+            completed: { _, _ in },
+            clock: { UInt64(clock.monoMs) },
+            received: { _ in received.signal() },
+            requireCallsV2: true,
+            diagnostics: diagnostics
+        )
+        try service.start(root: root)
+        defer { service.stop() }
+        service.setAutoRecord(true, microphone: true)
+
+        let client = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        func send(_ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read() throws -> JSON {
+            let raw = try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)
+            guard let data = raw else { throw BrowserIPCError.closed }
+            return try JSONParser.parse(data)
+        }
+        func waitFrame() {
+            #expect(received.wait(timeout: .now() + 3) == .success)
+        }
+
+        try send(["type": "hello", "version": 1, "extensionInstance": "ext-disc-diag", "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read()["type"]?.string == "configure")
+        waitFrame()
+        try send(["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        try send(["type": "callStarted", "tabId": 15, "callId": "call-disc-1"])
+        let startCmd1 = try read()
+        #expect(startCmd1["action"]?.string == "start")
+        let startReqID1 = try #require(startCmd1["requestId"]?.string)
+        waitFrame()
+        try send([
+            "type": "result", "requestId": startReqID1, "ok": true,
+            "status": [
+                "type": "status", "recording": true, "tabId": 15, "path": NSNull(), "message": "Recording",
+                "sessions": [["tabId": 15, "recording": true, "path": NSNull(), "message": "Recording", "captureId": "cap-disc-1"]]
+            ]
+        ])
+        waitFrame()
+
+        let peerID = try #require(peerBox.lock.withLock { peerBox.latestPeer })
+        let key = BrowserMeetingKey(peer: peerID, tabID: 15)
+        let recordingID = UUID()
+        let otherRecordingID = UUID()
+        service.associateRecording(recordingID, key: key, sinceMonotonicMs: 0)
+
+        // User discards recording before hanging up (mirrors CaptureCollection.discard calling discardMeeting then stopMeeting).
+        clock.monoMs += 1_000
+        service.discardMeeting(key, captureID: "cap-disc-1", recordingID: recordingID)
+        let stopCmd1 = try read()
+        #expect(stopCmd1["action"]?.string == "stop")
+        let stopReqID1 = try #require(stopCmd1["requestId"]?.string)
+        service.stopMeeting(key, captureID: "cap-disc-1", userInitiated: true, reason: .user, recordingID: recordingID)
+        try send([
+            "type": "result", "requestId": stopReqID1, "ok": true,
+            "status": ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []]
+        ])
+        waitFrame()
+        service.clearRecordingAssociation(recordingID, key: key)
+
+        // User hangs up later -> trailing callEnded must be suppressed completely.
+        clock.monoMs += 2_000
+        try send(["type": "callEnded", "tabId": 15, "callId": "call-disc-1", "reason": "peersClosed"])
+        waitFrame()
+
+        #expect(diagnostics.snapshot().isEmpty, "Discarded call must purge prior entries and suppress follow-up stop/callEnded")
+        #expect(diagnostics.formatForCopyDetails(recordingID: otherRecordingID).isEmpty)
+
+        // A new call on the same tab is not suppressed by the earlier call's discard.
+        clock.monoMs += 1_000
+        try send(["type": "callStarted", "tabId": 15, "callId": "call-disc-2"])
+        #expect(try read()["action"]?.string == "start")
+        waitFrame()
+        let nextEvents = Set(diagnostics.snapshot().map(\.event))
+        #expect(nextEvents.contains(.callStarted))
+        #expect(nextEvents.contains(.recordingStarted))
+    }
 }
