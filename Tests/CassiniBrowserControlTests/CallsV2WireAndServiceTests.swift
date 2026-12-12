@@ -2989,6 +2989,164 @@ import CassiniLibrary
         service.clearRecordingAssociation(recID, key: key)
     }
 
+    @Test func popupStopAdvancingExpiredReloadHoldRetainsRecording() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/c2-popup-hold-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class Clock: @unchecked Sendable { var ms: UInt64 = 10_000 }
+        let clock = Clock()
+        let received = DispatchSemaphore(value: 0)
+        let userStopDelivered = DispatchSemaphore(value: 0)
+
+        final class State: @unchecked Sendable {
+            let lock = NSLock()
+            var latestPeers: [BrowserControlPeerSnapshot] = []
+            var actions: [(BrowserMeetingKey, CallsV2Policy.Action, UUID?)] = []
+            var discardState = CallsV2DiscardState()
+            var alreadyStopping = false
+            var stoppingUserInitiated = false
+            var trackedRecID: UUID?
+            var trackedKey: BrowserMeetingKey?
+        }
+        let state = State()
+
+        let service = BrowserControlService(
+            changed: { snaps in
+                state.lock.withLock { state.latestPeers = snaps }
+            },
+            completed: { _, _ in },
+            clock: { clock.ms },
+            received: { _ in received.signal() },
+            requireCallsV2: true,
+            diagnostics: CallDiagnosticHistory(storageURL: nil, wallClockMs: { 1_700_000_000_000 }, monotonicClockMs: { Int64(clock.ms) }),
+            onCallsV2Action: { key, action, recID in
+                let signalUserStop = state.lock.withLock { () -> Bool in
+                    state.actions.append((key, action, recID))
+                    guard let trackedID = state.trackedRecID else { return false }
+                    let matched = CallsV2CaptureMatcher.matchesAction(
+                        captureID: trackedID,
+                        captureKey: state.trackedKey,
+                        capturePeerScope: state.latestPeers.first(where: { $0.id == state.trackedKey?.peer })?.peerScope,
+                        actionKey: key,
+                        actionRecordingID: recID,
+                        peers: state.latestPeers
+                    )
+                    guard matched else { return false }
+                    switch action {
+                    case let .stop(_, reason, _):
+                        if CallsV2CaptureMatcher.shouldDeliverStop(reason: reason, alreadyStopping: state.alreadyStopping) {
+                            state.alreadyStopping = true
+                            if reason == .user {
+                                state.stoppingUserInitiated = true
+                                state.discardState.markUserStop()
+                                return true
+                            }
+                        }
+                    case .discard:
+                        state.discardState.markAutomaticDiscard(hasRemoteSpeech: false)
+                        state.alreadyStopping = true
+                    default:
+                        break
+                    }
+                    return false
+                }
+                if signalUserStop { userStopDelivered.signal() }
+            }
+        )
+        try service.start(root: root)
+        defer { service.stop() }
+        service.setAutoRecord(true, microphone: true)
+
+        let client = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        func send(_ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read() throws -> JSON {
+            let raw = try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)
+            guard let data = raw else { throw BrowserIPCError.closed }
+            return try JSONParser.parse(data)
+        }
+        func waitFrame() {
+            #expect(received.wait(timeout: .now() + 3) == .success)
+        }
+
+        try send(["type": "hello", "version": 1, "extensionInstance": "inst-popup-hold",
+                  "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read()["type"]?.string == "configure")
+        waitFrame()
+        try send(["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        try send(["type": "callStarted", "tabId": 10, "callId": "call-hold-exp"])
+        let startCmd = try read()
+        #expect(startCmd["action"]?.string == "start")
+        let startReqID = try #require(startCmd["requestId"]?.string)
+        waitFrame()
+        try send([
+            "type": "result", "requestId": startReqID, "ok": true,
+            "status": ["type": "status", "recording": true, "tabId": 10, "path": NSNull(), "message": "Recording",
+                       "sessions": [["tabId": 10, "recording": true, "path": NSNull(), "message": "Recording", "captureId": "cap-hold-exp"]]]
+        ])
+        waitFrame()
+
+        let peerID = try #require(state.lock.withLock { state.latestPeers.first?.id })
+        let key = BrowserMeetingKey(peer: peerID, tabID: 10)
+        let recID = UUID()
+        state.lock.withLock {
+            state.trackedRecID = recID
+            state.trackedKey = key
+        }
+        service.associateRecording(recID, key: key, sinceMonotonicMs: 0)
+
+        // Reload arrives at t=15_000 -> hold deadline is 45_000 (duration 35 s < 60 s false-start threshold, no remote speech).
+        clock.ms = 15_000
+        try send(["type": "callEnded", "tabId": 10, "callId": "call-hold-exp", "reason": "reloaded"])
+        waitFrame()
+
+        // Advance past the reload-hold deadline WITHOUT running heartbeat/timer ticks, then click popup Stop.
+        // userStop() expires the hold first (.stop(reason: .pageGone) + .discard), so ControlService must still
+        // emit the explicit .stop(reason: .user) callback so CaptureCollection retains the recording.
+        clock.ms = 50_000
+        try send(["type": "recordRequest", "requestId": "popup-stop-hold", "tabId": 10, "action": "stop", "captureId": "cap-hold-exp"])
+        let popupReply = try read()
+        #expect(popupReply["type"]?.string == "recordRequestResult")
+        #expect(popupReply["requestId"]?.string == "popup-stop-hold")
+        #expect(popupReply["ok"]?.bool == true)
+        let stopCmd = try read()
+        #expect(stopCmd["action"]?.string == "stop")
+        #expect(stopCmd["tabId"]?.int == 10)
+        waitFrame()
+        #expect(userStopDelivered.wait(timeout: .now() + 3) == .success,
+                "Popup Stop that expires a reload hold must still emit explicit .user stop intent")
+
+        let (hadPageGone, hadDiscard, userStopAction, shouldTrash) = state.lock.withLock {
+            () -> (Bool, Bool, (BrowserMeetingKey, CallsV2Policy.Action, UUID?)?, Bool) in
+            let pageGone = state.actions.contains {
+                if case let .stop(tabId, reason, _) = $0.1 { return tabId == 10 && reason == .pageGone && $0.2 == recID }
+                return false
+            }
+            let discard = state.actions.contains {
+                if case let .discard(tabId, _) = $0.1 { return tabId == 10 && $0.2 == recID }
+                return false
+            }
+            let userStop = state.actions.last {
+                if case let .stop(tabId, reason, _) = $0.1 { return tabId == 10 && reason == .user }
+                return false
+            }
+            let trash = state.discardState.shouldTrashOnSave(finalHasRemoteSpeech: false, stoppingUserInitiated: state.stoppingUserInitiated)
+            return (pageGone, discard, userStop, trash)
+        }
+        #expect(hadPageGone, "Expired reload hold should have emitted .stop(reason: .pageGone) during userStop advance")
+        #expect(hadDiscard, "Short expired hold without remote speech should have emitted automatic .discard")
+        #expect(userStopAction?.2 == recID, "Explicit .user stop callback must follow and carry the recording UUID")
+        #expect(!shouldTrash, "Recording must be retained when the user clicks popup Stop on an expired reload hold")
+
+        service.clearRecordingAssociation(recID, key: key)
+    }
+
     @Test func expiredDiagnosticsPersistCleanupOnLoadAndWhileIdle() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cassini-diag-exp-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

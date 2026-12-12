@@ -861,12 +861,12 @@ public final class BrowserControlService: @unchecked Sendable {
             let recID = recordingID(for: request.key.peer, tabID: request.key.tabID, callID: callID)
                 ?? drainingRecordingIDs[tabKey]
             let suppressed = isDiscarded(scope: s, tabID: request.key.tabID, callID: callID, recordingID: recID)
-            var emittedStopForOrigin = false
+            var emittedUserStopForOrigin = false
             if callsPolicies[s] != nil {
                 rememberCallsV2Stop(peerID: request.key.peer, scope: s, tabID: request.key.tabID, callID: callID)
                 let actions = callsPolicies[s]!.userStop(tabId: request.key.tabID, atMs: now)
-                emittedStopForOrigin = actions.contains {
-                    if case let .stop(tabId, _, _) = $0 { return tabId == request.key.tabID }
+                emittedUserStopForOrigin = actions.contains {
+                    if case let .stop(tabId, reason, _) = $0 { return tabId == request.key.tabID && reason == .user }
                     return false
                 }
                 applyCallsV2Actions(
@@ -878,7 +878,7 @@ public final class BrowserControlService: @unchecked Sendable {
                     suppressDiagnosticsForOrigin: suppressed
                 )
             }
-            if !emittedStopForOrigin {
+            if !emittedUserStopForOrigin {
                 if !suppressed {
                     diagnostics.record(peer: request.key.peer, tabID: request.key.tabID, event: .recordingStopped, reason: "popupUser", recordingID: recID)
                 }
