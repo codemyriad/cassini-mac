@@ -133,13 +133,14 @@ try {
   // non-silent, so Chromium never moves it onto the slow timer that broke this test on hosted Macs.
   // The clock and load evidence below stays, so a regression shows its rate.
   const callArgs = ['--autoplay-policy=no-user-gesture-required', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns'];
+  const meetingArgs = [...callArgs, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'];
   try { await writeFile(path.join(out, 'audio-devices.json'), execFileSync('system_profiler', ['SPAudioDataType', '-json'], { encoding: 'utf8' })); } catch {}
   // The app first, so its control pipe root is served when the extension's control host connects.
   const started = new Promise((resolve, reject) => { ready = { resolve, reject }; });
   launchApp(env);
   const { libraryRoot } = await bounded(started, 60000, 'the app becoming ready');
   context = await chromium.launchPersistentContext(profile, { channel: 'chromium', headless: true, env,
-    args: [`--disable-extensions-except=${root}/BrowserExtension`, `--load-extension=${root}/BrowserExtension`, ...callArgs] });
+    args: [`--disable-extensions-except=${root}/BrowserExtension`, `--load-extension=${root}/BrowserExtension`, ...meetingArgs] });
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   assert.equal(new URL(worker.url()).host, EXTENSION);
   // D66 mac-P0-1: the extension's native traffic (worker-stamped, error codes, what it sends,
@@ -151,6 +152,25 @@ try {
   await remote.goto(`${url}/remote`);
   const meeting = await context.newPage();
   await meeting.goto(`${url}/meeting`);
+  // Hook revision 4 (0.2.43) requires getUserMedia microphone provenance for Me sources.
+  // Keep hash-pinned browser-protocol/scenarios/product-topologies.mjs untouched by wiring a
+  // zero-gain fake microphone into the meeting page's synthetic localTone destination.
+  await meeting.evaluate(async () => {
+    const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const originalCreateDestination = AudioContext.prototype.createMediaStreamDestination;
+    window.cassiniSyntheticMic = { mic, nodes: [] };
+    AudioContext.prototype.createMediaStreamDestination = function (...args) {
+      AudioContext.prototype.createMediaStreamDestination = originalCreateDestination;
+      const destination = Reflect.apply(originalCreateDestination, this, args);
+      const source = this.createMediaStreamSource(mic);
+      const silence = this.createGain();
+      silence.gain.value = 0;
+      source.connect(silence);
+      silence.connect(destination);
+      window.cassiniSyntheticMic.nodes.push(source, silence);
+      return destination;
+    };
+  });
   const browserPid = browserProcess();
   // Evidence: each page's audio render clock against wall time, sampled every 2 s (a sampler,
   // never a wait). A rate under 1 is a stalling output device.

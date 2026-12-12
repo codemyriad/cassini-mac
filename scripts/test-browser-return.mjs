@@ -26,12 +26,18 @@ const controlRoot = path.join(os.userInfo().homedir, 'Library/Containers/io.code
 const pageBody = returning => `<!doctype html><title>D33 real call</title><body>Generated WebRTC call<script>
 window.generatedCallConnected = (async () => {
  ${returning ? "await fetch('/go');" : ''}
- const context = new AudioContext(); const oscillator = context.createOscillator();
+ const mic = await navigator.mediaDevices.getUserMedia({audio:true});
+ const context = new AudioContext();
+ const micSource = context.createMediaStreamSource(mic);
+ const micSilence = context.createGain(); micSilence.gain.value = 0;
+ micSource.connect(micSilence);
+ const oscillator = context.createOscillator();
  oscillator.frequency.value = ${returning ? 660 : 880};
- const output = context.createMediaStreamDestination(); oscillator.connect(output); oscillator.start(); await context.resume();
+ const output = context.createMediaStreamDestination();
+ micSilence.connect(output); oscillator.connect(output); oscillator.start(); await context.resume();
  const sender = new RTCPeerConnection(), receiver = new RTCPeerConnection();
  const audioStart = {time:context.currentTime,wall:performance.now()};
- window.generatedCall = {context,oscillator,output,sender,receiver,audioStart};
+ window.generatedCall = {mic,micSource,micSilence,context,oscillator,output,sender,receiver,audioStart};
  sender.addTrack(output.stream.getAudioTracks()[0]);
  receiver.ontrack = async event => { const audio = document.createElement('audio'); audio.muted = true; audio.srcObject = new MediaStream([event.track]); document.body.append(audio); await audio.play(); };
  const gathered = async pc => { if (pc.iceGatheringState !== 'complete') await new Promise(resolve => pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') resolve(); })); };
@@ -120,7 +126,7 @@ try {
  execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister',['-f',chromiumApp]);
  context = await chromium.launchPersistentContext(profile,{
   channel:'chromium',headless:true,env,
-  args:[`--disable-extensions-except=${root}/BrowserExtension`,`--load-extension=${root}/BrowserExtension`,'--autoplay-policy=no-user-gesture-required','--allow-loopback-in-peer-connection','--disable-features=WebRtcHideLocalIpsWithMdns']
+  args:[`--disable-extensions-except=${root}/BrowserExtension`,`--load-extension=${root}/BrowserExtension`,'--autoplay-policy=no-user-gesture-required','--allow-loopback-in-peer-connection','--disable-features=WebRtcHideLocalIpsWithMdns','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']
  });
  const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
  assert.equal(new URL(worker.url()).host,'pcafdaahfhjiolfpfnlhmljfgoabbaij');

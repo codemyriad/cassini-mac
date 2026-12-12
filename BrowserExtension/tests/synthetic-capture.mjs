@@ -48,7 +48,7 @@ const packets = [];
 try {
   const started = await send({ type: 'start', title: 'Cassini synthetic audio integration test' });
   savedPath = started.path;
-  browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
+  browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
   console.log('Chromium', browser.version());
   const page = await browser.newPage();
   await page.addInitScript({ path: path.join(root, 'BrowserExtension/page-hook.js') });
@@ -56,10 +56,16 @@ try {
   await page.exposeFunction('reportProblem', message => problems.push(message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const offer = await page.evaluate(async () => {
+    const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
     const context = new AudioContext();
+    const micSource = context.createMediaStreamSource(mic);
+    const micSilence = context.createGain();
+    micSilence.gain.value = 0;
+    micSource.connect(micSilence);
     const oscillator = context.createOscillator();
     oscillator.frequency.value = 440;
     const output = context.createMediaStreamDestination();
+    micSilence.connect(output);
     oscillator.connect(output); oscillator.start(); await context.resume();
     const a = new RTCPeerConnection();
     a.addTrack(output.stream.getAudioTracks()[0]);
@@ -69,7 +75,7 @@ try {
     }));
     const preview = document.createElement("audio");
     preview.srcObject = output.stream; preview.muted = true; document.body.append(preview); await preview.play();
-    window.testAudio = { context, oscillator, output, a };
+    window.testAudio = { mic, micSource, micSilence, context, oscillator, output, a };
     window.captureStopped = false;
     window.addEventListener('message', async event => {
       if (event.data?.channel !== 'cassini-page') return;
@@ -111,9 +117,10 @@ try {
   host.kill('SIGCONT');
   await recordedSource('local', 0, 5.5);
   await page.evaluate(async () => {
-    const { context, a } = window.testAudio;
+    const { context, micSilence, a } = window.testAudio;
     const oscillator = context.createOscillator(); oscillator.frequency.value = 660;
     const replacement = context.createMediaStreamDestination();
+    micSilence.connect(replacement);
     oscillator.connect(replacement); oscillator.start();
     await a.getSenders()[0].replaceTrack(replacement.stream.getAudioTracks()[0]);
     window.testAudio.replacement = replacement;

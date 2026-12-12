@@ -1,26 +1,26 @@
-tree 65e434899804bf116dd5674be6864b45c35f2cff
-parent 1265769bdb755cf4dcf51f00df7b3a61d7185818
-parent b23b73673b47d73f5f0d3a21f0ca85b35ba64aac
-author Silvio Tomatis <silviot@gmail.com> 1796058610 +0100
-committer GitHub <noreply@github.com> 1796058610 +0100
+tree 6d2c4e2e93d8eb5a2c9bafed42872337aa5289c4
+parent 9b1c8a6e2c5ee3d1db3b2d69719d51f4c12b4841
+parent be1534d0faaa6df1998f3157d6420123986a88be
+author Silvio Tomatis <silviot@gmail.com> 1796838360 +0100
+committer GitHub <noreply@github.com> 1796838360 +0100
 gpgsig -----BEGIN PGP SIGNATURE-----
  
- wsFcBAABCAAQBQJrDa3yCRC1aQ7uu5UhlAAAXHcQAKdjRQgLnCPsXxxF7ZZhbW1X
- 5m2JnCjXv7VIQ/4h3MfJpkiQzlSNa1HpOl58+gcZOghDHDpPpTZjzEIOQMtWJ3K1
- YFwFg0G5GT70GoPeIuHy6ACPlN7Lisixq/MNJby6FdfoSei/8AxdcTlgxCJdIKun
- Cq3KorsQt53DXcdQXv6DEg6xbsCZ0Jw7ZH4CBAnAmk1ECagkv6E/SatcdIcEv/gV
- 32uIRpAab/rxhlGt5DM4ZVU8Fo6UD9W+sL+JrQARZq5M6ur1e+rNAf8LnyRRgy7r
- xFrd1ipyFgh0zmeqTSlNuCyfxiDlNQDbwRyyoV1e3itXQsyskoVDx+X95T4B9fhf
- Y0SMZxbULye3kuodHBbDVguFeIGiICUKSL/YD60UcpYY5/FT+RyeV9wxGwfB7hqX
- uRknU2r2dUwVj/HYLkN5TEslPIGD3UWRxHTk0cK6ARy63fsqIe/I0KmVKvG2SUiv
- +lO9A8eY6o3VreKoq/aUNNrV0mUYYGfzArQ3gtcKazWkwnyXF10oSr0Dlk8DyaF9
- 327rvQ+uRLYwUinsR+3YFvseAHsUFM/ilAHIlEVyJ0Z2ElFCPXKQiOe/0OReFkty
- Xw0iUZmuGiMHRGteMIIlXKOm8LJZW9h+/gZGjtXzF2mUS76ksgTuyDBSbCV9rAK+
- HN9GbR2WqyM+KaEocCHw
- =JP73
+ wsFcBAABCAAQBQJrGZPYCRC1aQ7uu5UhlAAANicQABWyeI7TM/5k64JqkzYENFvZ
+ qnggaoIuak5WEwGWMcHql+G+A2o9fvNbBkohKT5kZ7PepDCYG4pYcWgs4P/awwow
+ fu/oxfIWbia0tAFLe6V67cIUJwdtuWcgOTuQ9RDlXoy16/IaMlgdzucJyEffRlUS
+ b11t2aBJpT6Df7rLOpKwgNALfllKReZPjktFI8n1DybS70EwmqJxZV8jJXCneB0E
+ FqlIL8WF7xZaGvfLJ6AY6CXtqOG+jJodojg9uAZlZtmTrwahvyVQKh3CSjBvESWh
+ Li88bN3OJfCCPQIozaA9UhoydOYZcnRMOBnG+v1f05pdtygLaxyLbXYUlt8tRsqI
+ r+HpgTEg6pkHmJC9zQQB1LuAVGgl6VzHOAaaruFBAMjfc9Ums554lE7F2+Hf0HX4
+ UHEV7EesdQu1lWVKb3IeugsMWU4zz5k+U2OufcSHQCAmklVROhcaE50vISVfhg2W
+ zPSdKxwO9tThgbFFkPM/hXEsTeDejMF2eBhbovNADXIYdIc2DPMR+QMCHMWz5wTf
+ k9sZuSzy+9foPdPy5wWXR39m6SsKjpHnVwe5NocG3u732Kd/BQM5ldDN+WmeOTtk
+ l5M32Ya1UA3fsFsOqRNd54+4oGE3KNEUvEXVhvIAnHkbv/b04ZwsZTacctLjjnv8
+ NLxf7P3+jRbiif73puqL
+ =1J6n
  -----END PGP SIGNATURE-----
  
 
-Merge pull request #116 from codemyriad/participate/d-1217
+Merge pull request #124 from codemyriad/participate/d-1363
 
-Keep extension hooks out of security-challenge frames (0.2.40)
+Recover verified detection during ongoing Nextcloud Talk call (0.2.43, D-1363)
