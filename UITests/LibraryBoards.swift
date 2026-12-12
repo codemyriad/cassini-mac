@@ -1114,7 +1114,9 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(window.descendants(matching:.any).matching(identifier:"settings-semantic-row").firstMatch.waitForExistence(timeout:5))
         XCTAssertTrue(window.buttons["settings-download-semantic"].exists)
         XCTAssertFalse(window.buttons["settings-remove-semantic"].exists)
-        XCTAssertTrue(text("Parakeet Ultra",in:window)); XCTAssertFalse(text("Tell speakers apart",in:window))
+        XCTAssertTrue(text("Parakeet Ultra",in:window)); XCTAssertTrue(text("Tell speakers apart",in:window))
+        XCTAssertTrue(window.buttons["settings-download-diarization-model"].exists)
+        XCTAssertFalse(window.buttons["settings-remove-diarization-model"].exists)
         let parakeet = window.radioButtons["settings-parakeet-radio"]
         XCTAssertTrue(parakeet.waitForExistence(timeout:5),app.debugDescription)
         XCTAssertFalse(parakeet.isEnabled)
