@@ -228,8 +228,11 @@ private final class CaptureFiles: @unchecked Sendable {
             if continued { poll() }
         case let .stop(_, reason, _):
             let endReason = CaptureEndReason(rawValue: reason.rawValue) ?? .callEnded
-            for (id, value) in captures where matches(id, value) && stopping[id] == nil && value.savingSinceMs == nil {
-                stop(id, reason: endReason, userInitiated: reason == .user)
+            for (id, value) in captures where matches(id, value) {
+                let alreadyStopping = stopping[id] != nil || value.savingSinceMs != nil
+                if CallsV2CaptureMatcher.shouldDeliverStop(reason: reason, alreadyStopping: alreadyStopping) {
+                    stop(id, reason: endReason, userInitiated: reason == .user)
+                }
             }
         case .discard:
             for (id, value) in captures where matches(id, value) {

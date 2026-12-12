@@ -106,6 +106,10 @@ public enum CallsV2CaptureMatcher {
         }
         return false
     }
+
+    public static func shouldDeliverStop(reason: CallsV2Policy.StopReason, alreadyStopping: Bool) -> Bool {
+        reason == .user || !alreadyStopping
+    }
 }
 
 public struct BrowserControlPeerSnapshot: Sendable {

@@ -43,13 +43,10 @@ public final class BrowserControlService: @unchecked Sendable {
     private var peerScopes: [UUID:PolicyScope] = [:]
     private var latestPeerForScope: [PolicyScope:UUID] = [:]
     private var observedTabsByScope: [PolicyScope:Set<Int>] = [:]
-    private var scopeEventOrder: UInt64 = 0
-    private var disconnectedAtOrder: [PolicyScope:UInt64] = [:]
-    private var reconciledAtOrder: [PolicyScope:UInt64] = [:]
-    private var receivedMeetingsPeers: Set<UUID> = []
     private var pendingMeetingsReconcile: [UUID:[CallsV2Policy.MeetingRow]] = [:]
     private var needsCallsV2AutoReconcile = false
     private var activeRecordingIDs: [TabScopeKey:UUID] = [:]
+    private var drainingRecordingIDs: [TabScopeKey:UUID] = [:]
     private var activeCallIDs: [TabScopeKey:String] = [:]
     private var callDiagnosticStates: [CallScopeKey:CallDiagnosticState] = [:]
     private var discardedRecordingIDs: Set<UUID> = []
@@ -131,6 +128,11 @@ public final class BrowserControlService: @unchecked Sendable {
             let migrated = TabScopeKey(scope: newScope, tabID: tabKey.tabID)
             if activeRecordingIDs[migrated] == nil { activeRecordingIDs[migrated] = recID }
         }
+        for (tabKey, recID) in Array(drainingRecordingIDs) where tabKey.scope == oldScope {
+            drainingRecordingIDs.removeValue(forKey: tabKey)
+            let migrated = TabScopeKey(scope: newScope, tabID: tabKey.tabID)
+            if drainingRecordingIDs[migrated] == nil { drainingRecordingIDs[migrated] = recID }
+        }
         for (tabKey, callID) in Array(activeCallIDs) where tabKey.scope == oldScope {
             activeCallIDs.removeValue(forKey: tabKey)
             let migrated = TabScopeKey(scope: newScope, tabID: tabKey.tabID)
@@ -144,13 +146,12 @@ public final class BrowserControlService: @unchecked Sendable {
         if let oldTabs = observedTabsByScope.removeValue(forKey: oldScope) {
             observedTabsByScope[newScope, default: []].formUnion(oldTabs)
         }
-        disconnectedAtOrder.removeValue(forKey: oldScope)
-        reconciledAtOrder.removeValue(forKey: oldScope)
     }
 
     private func hasActiveReferences(scope s: PolicyScope) -> Bool {
         if let policy = callsPolicies[s], !policy.recordings.isEmpty { return true }
         if activeRecordingIDs.keys.contains(where: { $0.scope == s }) { return true }
+        if drainingRecordingIDs.keys.contains(where: { $0.scope == s }) { return true }
         if activeCallIDs.keys.contains(where: { $0.scope == s }) { return true }
         if callDiagnosticStates.keys.contains(where: { $0.scope == s }) { return true }
         return false
@@ -165,7 +166,7 @@ public final class BrowserControlService: @unchecked Sendable {
         let scopesToCheck: Set<PolicyScope> = if let targetScope {
             [targetScope]
         } else {
-            Set(peerScopes.values).union(disconnectedAtOrder.keys).union(reconciledAtOrder.keys)
+            Set(peerScopes.values)
         }
         for s in scopesToCheck {
             guard !hasActiveReferences(scope: s) else { continue }
@@ -174,10 +175,6 @@ public final class BrowserControlService: @unchecked Sendable {
             }
             if let latest = latestPeerForScope[s], connections[latest] == nil {
                 latestPeerForScope.removeValue(forKey: s)
-            }
-            if !hasConnectedPeer(for: s) {
-                disconnectedAtOrder.removeValue(forKey: s)
-                reconciledAtOrder.removeValue(forKey: s)
             }
         }
     }
@@ -367,7 +364,9 @@ public final class BrowserControlService: @unchecked Sendable {
             }
             let s = scope(for: key.peer)
             observedTabsByScope[s, default: []].insert(key.tabID)
-            activeRecordingIDs[TabScopeKey(scope: s, tabID: key.tabID)] = recordingID
+            let tabKey = TabScopeKey(scope: s, tabID: key.tabID)
+            drainingRecordingIDs.removeValue(forKey: tabKey)
+            activeRecordingIDs[tabKey] = recordingID
             let since = sinceMonotonicMs ?? max(0, diagnostics.currentMonotonicMs() - 5_000)
             diagnostics.attach(recordingID: recordingID, peer: key.peer, tabID: key.tabID, sinceMonotonicMs: since)
         }
@@ -377,6 +376,9 @@ public final class BrowserControlService: @unchecked Sendable {
         queue.async { [self] in
             let s = scope(for: key.peer)
             let tabKey = TabScopeKey(scope: s, tabID: key.tabID)
+            if drainingRecordingIDs[tabKey] == recordingID {
+                drainingRecordingIDs.removeValue(forKey: tabKey)
+            }
             if activeRecordingIDs[tabKey] == recordingID {
                 activeRecordingIDs.removeValue(forKey: tabKey)
                 if let callID = callsPolicies[s]?.recordings[key.tabID]?.callId ?? activeCallIDs[tabKey],
@@ -400,6 +402,9 @@ public final class BrowserControlService: @unchecked Sendable {
                     callDiagnosticStates[CallScopeKey(scope: tabKey.scope, tabID: tabKey.tabID, callID: callID)] = .discarded(recordingID)
                 }
             }
+            for (tabKey, drainingID) in Array(drainingRecordingIDs) where drainingID == recordingID {
+                drainingRecordingIDs.removeValue(forKey: tabKey)
+            }
             for (callKey, state) in Array(callDiagnosticStates) where state == .retained(recordingID) {
                 callDiagnosticStates[callKey] = .discarded(recordingID)
             }
@@ -421,18 +426,21 @@ public final class BrowserControlService: @unchecked Sendable {
     public func recordAll(microphone: Bool, choices: [BrowserMeetingKey:Bool] = [:], issued: @escaping @Sendable ([BrowserControlRequest]) -> Void = { _ in }) {
         queue.async { [self] in
             guard canStart() else { issued([]); return }
-            refreshLostCalls()
             let now = Int64(clock())
+            advancePolicies(atMs: now)
+            refreshLostCalls()
             let requests = registry.startAll(microphone:microphone,choices:choices)
             for req in requests {
                 let s = scope(for: req.key.peer)
                 observedTabsByScope[s, default: []].insert(req.key.tabID)
+                drainingRecordingIDs.removeValue(forKey: TabScopeKey(scope: s, tabID: req.key.tabID))
                 if callsPolicies[s] != nil {
                     let callID = registry.snapshots.first(where:{ $0.id == req.key.peer })?.meetings.first(where:{ $0.key == req.key })?.callID ?? activeCallIDs[TabScopeKey(scope: s, tabID: req.key.tabID)]
                     if let callID {
                         callDiagnosticStates.removeValue(forKey: CallScopeKey(scope: s, tabID: req.key.tabID, callID: callID))
                     }
-                    _ = callsPolicies[s]?.userRecord(tabId: req.key.tabID, callId: callID, atMs: now)
+                    let actions = callsPolicies[s]!.userRecord(tabId: req.key.tabID, callId: callID, atMs: now)
+                    applyCallsV2Actions(actions.filter { if case .start = $0 { return false }; return true }, peer: req.key.peer)
                     diagnostics.record(peer: req.key.peer, tabID: req.key.tabID, event: .recordingStarted, reason: "manual")
                 }
             }
@@ -456,16 +464,23 @@ public final class BrowserControlService: @unchecked Sendable {
         queue.async { [self] in
             do {
                 guard canStart() else { throw BrowserIPCError.unavailable }
+                let now = Int64(clock())
+                let s = scope(for: key.peer)
+                if callsPolicies[s] != nil {
+                    let expired = callsPolicies[s]!.advance(atMs: now)
+                    applyCallsV2Actions(expired, peer: key.peer)
+                }
                 refreshLostCalls()
                 let request = try registry.start(key,microphone:microphone)
-                let s = scope(for: key.peer)
                 observedTabsByScope[s, default: []].insert(key.tabID)
+                drainingRecordingIDs.removeValue(forKey: TabScopeKey(scope: s, tabID: key.tabID))
                 if callsPolicies[s] != nil {
                     let callID = registry.snapshots.first(where:{ $0.id == key.peer })?.meetings.first(where:{ $0.key == key })?.callID ?? activeCallIDs[TabScopeKey(scope: s, tabID: key.tabID)]
                     if let callID {
                         callDiagnosticStates.removeValue(forKey: CallScopeKey(scope: s, tabID: key.tabID, callID: callID))
                     }
-                    _ = callsPolicies[s]?.userRecord(tabId: key.tabID, callId: callID, atMs: Int64(clock()))
+                    let actions = callsPolicies[s]!.userRecord(tabId: key.tabID, callId: callID, atMs: now)
+                    applyCallsV2Actions(actions.filter { if case .start = $0 { return false }; return true }, peer: key.peer)
                     diagnostics.record(peer: key.peer, tabID: key.tabID, event: .recordingStarted, reason: "manual")
                 }
                 send([request]); publish()
@@ -522,6 +537,7 @@ public final class BrowserControlService: @unchecked Sendable {
             let tabKey = TabScopeKey(scope: s, tabID: current.tabID)
             let callID = callsPolicies[s]?.recordings[current.tabID]?.callId ?? activeCallIDs[tabKey]
             let recID = self.recordingID(for: current.peer, tabID: current.tabID, callID: callID, explicit: recordingID)
+                ?? drainingRecordingIDs[tabKey]
             if let recID {
                 discardedRecordingIDs.insert(recID)
             }
@@ -529,11 +545,19 @@ public final class BrowserControlService: @unchecked Sendable {
                 callDiagnosticStates[CallScopeKey(scope: s, tabID: current.tabID, callID: callID)] = .discarded(recID)
             }
             activeRecordingIDs.removeValue(forKey: tabKey)
+            drainingRecordingIDs.removeValue(forKey: tabKey)
             if let recID { diagnostics.purge(recordingID: recID) }
             if callsPolicies[s] != nil {
                 rememberCallsV2Stop(peerID: current.peer, scope: s, tabID: current.tabID, callID: callID)
                 let actions = callsPolicies[s]!.userDiscard(tabId: current.tabID, atMs: Int64(clock()))
-                applyCallsV2Actions(actions, peer: current.peer, sendStop: false, recordingIDOverride: recID, suppressDiagnostics: true)
+                applyCallsV2Actions(
+                    actions,
+                    peer: current.peer,
+                    originTabID: current.tabID,
+                    sendStopForOrigin: false,
+                    recordingIDOverride: recID,
+                    suppressDiagnosticsForOrigin: true
+                )
             }
             if let request = try? registry.stop(current,captureID:captureID,userInitiated:true,reason:.user) { send([request]) }
             publish()
@@ -551,21 +575,34 @@ public final class BrowserControlService: @unchecked Sendable {
             let tabKey = TabScopeKey(scope: s, tabID: current.tabID)
             let callID = callsPolicies[s]?.recordings[current.tabID]?.callId ?? activeCallIDs[tabKey]
             let recID = self.recordingID(for: current.peer, tabID: current.tabID, callID: callID, explicit: recordingID)
+                ?? drainingRecordingIDs[tabKey]
             let suppressed = isDiscarded(scope: s, tabID: current.tabID, callID: callID, recordingID: recID)
             if callsPolicies[s] != nil {
                 var emittedStop = false
                 if isUser {
                     rememberCallsV2Stop(peerID: current.peer, scope: s, tabID: current.tabID, callID: callID)
                     let actions = callsPolicies[s]!.userStop(tabId: current.tabID, atMs: Int64(clock()))
-                    emittedStop = actions.contains { if case .stop = $0 { return true }; return false }
-                    applyCallsV2Actions(actions, peer: current.peer, sendStop: false, recordingIDOverride: recID, suppressDiagnostics: suppressed)
+                    emittedStop = actions.contains {
+                        if case let .stop(tabId, _, _) = $0 { return tabId == current.tabID }
+                        return false
+                    }
+                    applyCallsV2Actions(
+                        actions,
+                        peer: current.peer,
+                        originTabID: current.tabID,
+                        sendStopForOrigin: false,
+                        recordingIDOverride: recID,
+                        suppressDiagnosticsForOrigin: suppressed
+                    )
                 } else {
                     callsPolicies[s]?.clearRecording(tabId: current.tabID)
                 }
                 if !suppressed && !emittedStop {
                     diagnostics.record(peer: current.peer, tabID: current.tabID, event: .recordingStopped, reason: reason.rawValue, recordingID: recID)
                 }
-                activeRecordingIDs.removeValue(forKey: tabKey)
+                if let prevRecID = activeRecordingIDs.removeValue(forKey: tabKey), !discardedRecordingIDs.contains(prevRecID) {
+                    drainingRecordingIDs[tabKey] = prevRecID
+                }
                 if !suppressed, let callID, let recID {
                     callDiagnosticStates[CallScopeKey(scope: s, tabID: current.tabID, callID: callID)] = .retained(recID)
                 }
@@ -638,7 +675,6 @@ public final class BrowserControlService: @unchecked Sendable {
                 if offered.contains("calls-v2") {
                     try connection.send(JSON.object([("type",.string("configure")),("capabilities",.array([.string("calls-v2")]))]).encoded(maximumBytes:1024))
                     let s = scope(for: connection.peer.id)
-                    disconnectedAtOrder.removeValue(forKey: s)
                     if callsPolicies[s] == nil {
                         callsPolicies[s] = CallsV2Policy(autoRecord: autoRecord)
                     } else {
@@ -707,11 +743,27 @@ public final class BrowserControlService: @unchecked Sendable {
                 inheritCallsV2Suppression(peerID: key.peer, scope: s, tabID: key.tabID, callID: callID)
                 let wasSuppressed = callsPolicies[s]!.isSuppressed(tabId: key.tabID, callId: callID)
                 let actions = callsPolicies[s]!.callStarted(tabId: key.tabID, callId: callID, atMs: now)
-                if actions.isEmpty && !suppressed {
+                let hasActionForOrigin = actions.contains { action in
+                    switch action {
+                    case let .start(tabId, _, _, _),
+                         let .stop(tabId, _, _),
+                         let .discard(tabId, _),
+                         let .hold(tabId, _),
+                         let .continueCall(tabId, _, _):
+                        return tabId == key.tabID
+                    }
+                }
+                if !hasActionForOrigin && !suppressed {
                     let reason = !autoRecord ? "autoRecordOff" : (wasSuppressed ? "userStopped" : "alreadyRecording")
                     diagnostics.record(peer: key.peer, tabID: key.tabID, event: .suppressed, reason: reason, recordingID: recID)
                 }
-                applyCallsV2Actions(actions, peer: key.peer, recordingIDOverride: recID, suppressDiagnostics: suppressed)
+                applyCallsV2Actions(
+                    actions,
+                    peer: key.peer,
+                    originTabID: key.tabID,
+                    recordingIDOverride: recID,
+                    suppressDiagnosticsForOrigin: suppressed
+                )
             case let .callEnded(key, callID, reason):
                 let s = scope(for: key.peer)
                 adoptReplacedScopes(for: key.peer, scope: s, tabs: [key.tabID], callIDs: [callID])
@@ -723,7 +775,13 @@ public final class BrowserControlService: @unchecked Sendable {
                 }
                 if callsPolicies[s] != nil {
                     let actions = callsPolicies[s]!.callEnded(tabId: key.tabID, callId: callID, reason: reason, atMs: now)
-                    applyCallsV2Actions(actions, peer: key.peer, recordingIDOverride: recID, suppressDiagnostics: suppressed)
+                    applyCallsV2Actions(
+                        actions,
+                        peer: key.peer,
+                        originTabID: key.tabID,
+                        recordingIDOverride: recID,
+                        suppressDiagnosticsForOrigin: suppressed
+                    )
                 }
                 if reason != .reloaded {
                     forgetCallsV2Stop(peerID: key.peer, scope: s, tabID: key.tabID, callID: callID)
@@ -735,7 +793,6 @@ public final class BrowserControlService: @unchecked Sendable {
                 }
             case let .meetingsUpdated(peer, rows):
                 let s = scope(for: peer)
-                receivedMeetingsPeers.insert(peer)
                 adoptReplacedScopes(for: peer, scope: s, tabs: Set(rows.map(\.tabId)), callIDs: Set(rows.compactMap(\.callId)))
                 updateActiveCalls(scope: s, meetings: rows)
                 guard callsPolicies[s] != nil else { continue }
@@ -774,14 +831,22 @@ public final class BrowserControlService: @unchecked Sendable {
         case let .start(callID):
             guard canStart() else { reply(ok: false, error: "Recording cannot start right now."); return }
             do {
-                refreshLostCalls()
-                let cmd = try registry.startCallsV2(request.key, callID: callID, microphone: microphone, automatic: false)
                 let s = scope(for: request.key.peer)
                 adoptReplacedScopes(for: request.key.peer, scope: s, tabs: [request.key.tabID], callIDs: callID.map { [$0] } ?? [])
+                if callsPolicies[s] != nil {
+                    let expired = callsPolicies[s]!.advance(atMs: now)
+                    applyCallsV2Actions(expired, peer: request.key.peer)
+                }
+                refreshLostCalls()
+                let cmd = try registry.startCallsV2(request.key, callID: callID, microphone: microphone, automatic: false)
+                drainingRecordingIDs.removeValue(forKey: TabScopeKey(scope: s, tabID: request.key.tabID))
                 if let resolvedCallID = callID ?? activeCallIDs[TabScopeKey(scope: s, tabID: request.key.tabID)] {
                     callDiagnosticStates.removeValue(forKey: CallScopeKey(scope: s, tabID: request.key.tabID, callID: resolvedCallID))
                 }
-                _ = callsPolicies[s]?.userRecord(tabId: request.key.tabID, callId: callID, atMs: now)
+                if callsPolicies[s] != nil {
+                    let actions = callsPolicies[s]!.userRecord(tabId: request.key.tabID, callId: callID, atMs: now)
+                    applyCallsV2Actions(actions.filter { if case .start = $0 { return false }; return true }, peer: request.key.peer)
+                }
                 diagnostics.record(peer: request.key.peer, tabID: request.key.tabID, event: .recordingStarted, reason: "popupManual")
                 reply(ok: true)
                 send([cmd])
@@ -794,18 +859,34 @@ public final class BrowserControlService: @unchecked Sendable {
             let tabKey = TabScopeKey(scope: s, tabID: request.key.tabID)
             let callID = callsPolicies[s]?.recordings[request.key.tabID]?.callId ?? activeCallIDs[tabKey]
             let recID = recordingID(for: request.key.peer, tabID: request.key.tabID, callID: callID)
+                ?? drainingRecordingIDs[tabKey]
             let suppressed = isDiscarded(scope: s, tabID: request.key.tabID, callID: callID, recordingID: recID)
-            var emittedStop = false
+            var emittedStopForOrigin = false
             if callsPolicies[s] != nil {
                 rememberCallsV2Stop(peerID: request.key.peer, scope: s, tabID: request.key.tabID, callID: callID)
                 let actions = callsPolicies[s]!.userStop(tabId: request.key.tabID, atMs: now)
-                emittedStop = actions.contains { if case .stop = $0 { return true }; return false }
-                applyCallsV2Actions(actions, peer: request.key.peer, sendStop: false, recordingIDOverride: recID, suppressDiagnostics: suppressed)
+                emittedStopForOrigin = actions.contains {
+                    if case let .stop(tabId, _, _) = $0 { return tabId == request.key.tabID }
+                    return false
+                }
+                applyCallsV2Actions(
+                    actions,
+                    peer: request.key.peer,
+                    originTabID: request.key.tabID,
+                    sendStopForOrigin: false,
+                    recordingIDOverride: recID,
+                    suppressDiagnosticsForOrigin: suppressed
+                )
             }
-            if !suppressed && !emittedStop {
-                diagnostics.record(peer: request.key.peer, tabID: request.key.tabID, event: .recordingStopped, reason: "popupUser", recordingID: recID)
+            if !emittedStopForOrigin {
+                if !suppressed {
+                    diagnostics.record(peer: request.key.peer, tabID: request.key.tabID, event: .recordingStopped, reason: "popupUser", recordingID: recID)
+                }
+                onCallsV2Action(request.key, .stop(tabId: request.key.tabID, reason: .user, atMs: now), recID)
             }
-            activeRecordingIDs.removeValue(forKey: tabKey)
+            if let prevRecID = activeRecordingIDs.removeValue(forKey: tabKey), !discardedRecordingIDs.contains(prevRecID) {
+                drainingRecordingIDs[tabKey] = prevRecID
+            }
             if !suppressed, let callID, let recID {
                 callDiagnosticStates[CallScopeKey(scope: s, tabID: request.key.tabID, callID: callID)] = .retained(recID)
             }
@@ -816,7 +897,14 @@ public final class BrowserControlService: @unchecked Sendable {
         }
     }
 
-    private func applyCallsV2Actions(_ actions: [CallsV2Policy.Action], peer peerID: UUID, sendStop: Bool = true, recordingIDOverride: UUID? = nil, suppressDiagnostics: Bool = false) {
+    private func applyCallsV2Actions(
+        _ actions: [CallsV2Policy.Action],
+        peer peerID: UUID,
+        originTabID: Int? = nil,
+        sendStopForOrigin: Bool = true,
+        recordingIDOverride: UUID? = nil,
+        suppressDiagnosticsForOrigin: Bool = false
+    ) {
         guard !actions.isEmpty else { return }
         let s = scope(for: peerID)
         var terminatedTabs: Set<Int> = []
@@ -824,34 +912,39 @@ public final class BrowserControlService: @unchecked Sendable {
             switch action {
             case let .start(tabId, callId, isAutomatic, _):
                 let meetingKey = BrowserMeetingKey(peer: peerID, tabID: tabId)
+                let suppressDiag = originTabID == tabId ? suppressDiagnosticsForOrigin : false
                 guard canStart() else {
                     callsPolicies[s]?.clearRecording(tabId: tabId)
                     if isAutomatic { needsCallsV2AutoReconcile = true }
-                    if !suppressDiagnostics {
+                    if !suppressDiag {
                         diagnostics.record(peer: peerID, tabID: tabId, event: .suppressed, reason: "cannotStart")
                     }
                     continue
                 }
                 refreshLostCalls()
                 if let request = try? registry.startCallsV2(meetingKey, callID: callId, microphone: microphone, automatic: isAutomatic) {
-                    if !suppressDiagnostics {
+                    drainingRecordingIDs.removeValue(forKey: TabScopeKey(scope: s, tabID: tabId))
+                    if !suppressDiag {
                         diagnostics.record(peer: peerID, tabID: tabId, event: .recordingStarted, reason: isAutomatic ? "auto" : "manual")
                     }
                     send([request], automatic: isAutomatic)
                     onCallsV2Action(meetingKey, action, nil)
                 } else {
                     callsPolicies[s]?.clearRecording(tabId: tabId)
-                    if !suppressDiagnostics {
+                    if !suppressDiag {
                         diagnostics.record(peer: peerID, tabID: tabId, event: .suppressed, reason: "startUnavailable")
                     }
                 }
             case let .stop(tabId, reason, _):
                 let meetingKey = BrowserMeetingKey(peer: peerID, tabID: tabId)
-                let recID = recordingID(for: peerID, tabID: tabId, explicit: recordingIDOverride)
-                if !suppressDiagnostics && !isDiscarded(scope: s, tabID: tabId, callID: nil, recordingID: recID) {
+                let isOrigin = originTabID == tabId
+                let recID = recordingID(for: peerID, tabID: tabId, explicit: isOrigin ? recordingIDOverride : nil)
+                let suppressDiag = isOrigin ? suppressDiagnosticsForOrigin : false
+                let shouldSendStop = isOrigin ? sendStopForOrigin : true
+                if !suppressDiag && !isDiscarded(scope: s, tabID: tabId, callID: nil, recordingID: recID) {
                     diagnostics.record(peer: peerID, tabID: tabId, event: .recordingStopped, reason: reason.rawValue, recordingID: recID)
                 }
-                if sendStop {
+                if shouldSendStop {
                     let endReason = CaptureEndReason(rawValue: reason.rawValue) ?? .callEnded
                     if let request = try? registry.stop(meetingKey, userInitiated: reason == .user, reason: endReason) {
                         send([request])
@@ -861,33 +954,43 @@ public final class BrowserControlService: @unchecked Sendable {
                 terminatedTabs.insert(tabId)
             case let .discard(tabId, _):
                 let meetingKey = BrowserMeetingKey(peer: peerID, tabID: tabId)
-                let recID = recordingID(for: peerID, tabID: tabId, explicit: recordingIDOverride)
-                if !suppressDiagnostics && !isDiscarded(scope: s, tabID: tabId, callID: nil, recordingID: recID) {
+                let isOrigin = originTabID == tabId
+                let recID = recordingID(for: peerID, tabID: tabId, explicit: isOrigin ? recordingIDOverride : nil)
+                let suppressDiag = isOrigin ? suppressDiagnosticsForOrigin : false
+                if !suppressDiag && !isDiscarded(scope: s, tabID: tabId, callID: nil, recordingID: recID) {
                     diagnostics.record(peer: peerID, tabID: tabId, event: .discarded, reason: "falseStart", recordingID: recID)
                 }
                 onCallsV2Action(meetingKey, action, recID)
                 terminatedTabs.insert(tabId)
             case let .hold(tabId, _):
                 let meetingKey = BrowserMeetingKey(peer: peerID, tabID: tabId)
-                let recID = recordingID(for: peerID, tabID: tabId, explicit: recordingIDOverride)
-                if !suppressDiagnostics && !isDiscarded(scope: s, tabID: tabId, callID: nil, recordingID: recID) {
+                let isOrigin = originTabID == tabId
+                let recID = recordingID(for: peerID, tabID: tabId, explicit: isOrigin ? recordingIDOverride : nil)
+                let suppressDiag = isOrigin ? suppressDiagnosticsForOrigin : false
+                if !suppressDiag && !isDiscarded(scope: s, tabID: tabId, callID: nil, recordingID: recID) {
                     diagnostics.record(peer: peerID, tabID: tabId, event: .reloadHeld, reason: "reloaded", recordingID: recID)
                 }
                 onCallsV2Action(meetingKey, action, recID)
             case let .continueCall(tabId, callId, _):
                 let meetingKey = BrowserMeetingKey(peer: peerID, tabID: tabId)
-                let recID = recordingID(for: peerID, tabID: tabId, explicit: recordingIDOverride)
+                let isOrigin = originTabID == tabId
+                let recID = recordingID(for: peerID, tabID: tabId, explicit: isOrigin ? recordingIDOverride : nil)
+                let suppressDiag = isOrigin ? suppressDiagnosticsForOrigin : false
                 if let recID {
                     ownership?.update { $0.continueCall(recID, key: meetingKey, callGeneration: callId) }
                 }
-                if !suppressDiagnostics && !isDiscarded(scope: s, tabID: tabId, callID: nil, recordingID: recID) {
+                if !suppressDiag && !isDiscarded(scope: s, tabID: tabId, callID: nil, recordingID: recID) {
                     diagnostics.record(peer: peerID, tabID: tabId, event: .reloadContinued, reason: "callStarted", recordingID: recID)
                 }
                 onCallsV2Action(meetingKey, action, recID)
             }
         }
         for tabId in terminatedTabs where callsPolicies[s]?.recordings[tabId] == nil {
-            activeRecordingIDs.removeValue(forKey: TabScopeKey(scope: s, tabID: tabId))
+            let tabKey = TabScopeKey(scope: s, tabID: tabId)
+            if let prevRecID = activeRecordingIDs.removeValue(forKey: tabKey),
+               !discardedRecordingIDs.contains(prevRecID) {
+                drainingRecordingIDs[tabKey] = prevRecID
+            }
         }
     }
 
@@ -910,71 +1013,7 @@ public final class BrowserControlService: @unchecked Sendable {
         publish()
     }
 
-    /// Reconciles disconnected scopes with retained recordings against replacement peers that
-    /// report empty `meetings` and `sessions` after an extension reload/update (when no meeting
-    /// tabs survived to provide tab overlap), while preserving isolation for pre-existing or
-    /// ambiguous concurrent profiles in the same browser process.
-    private func adoptEmptyReplacementScopes() {
-        let reconciledPeers = registry.snapshots.filter { $0.reconciled && $0.callsV2Configured }
-        for peer in reconciledPeers {
-            let s = scope(for: peer.id)
-            if reconciledAtOrder[s] == nil {
-                scopeEventOrder &+= 1
-                reconciledAtOrder[s] = scopeEventOrder
-            }
-        }
-
-        var disconnectedByInstance: [BrowserInstance?: [PolicyScope]] = [:]
-        for (otherScope, policy) in callsPolicies where !policy.recordings.isEmpty && !hasConnectedPeer(for: otherScope) {
-            guard disconnectedAtOrder[otherScope] != nil else { continue }
-            disconnectedByInstance[otherScope.browserInstance, default: []].append(otherScope)
-        }
-        guard !disconnectedByInstance.isEmpty else { return }
-
-        var emptyPeersByInstance: [BrowserInstance?: [(peer: BrowserControlPeerSnapshot, scope: PolicyScope, reconciledOrder: UInt64)]] = [:]
-        for peer in reconciledPeers {
-            guard receivedMeetingsPeers.contains(peer.id),
-                  peer.meetings.isEmpty,
-                  peer.captures.isEmpty,
-                  peer.interrupted.isEmpty else { continue }
-            let s = scope(for: peer.id)
-            guard !hasActiveReferences(scope: s),
-                  (observedTabsByScope[s]?.isEmpty ?? true),
-                  let recOrder = reconciledAtOrder[s] else { continue }
-            let instance = browserInstance(for: peer.id, scope: s)
-            emptyPeersByInstance[instance, default: []].append((peer, s, recOrder))
-        }
-
-        for (instance, disconnectedScopes) in disconnectedByInstance {
-            let sortedDisconnected = disconnectedScopes.sorted {
-                (disconnectedAtOrder[$0] ?? 0) < (disconnectedAtOrder[$1] ?? 0)
-            }
-            guard let candidates = emptyPeersByInstance[instance], !candidates.isEmpty else { continue }
-            let earliestDisconnect = sortedDisconnected.compactMap { disconnectedAtOrder[$0] }.min() ?? 0
-            var eligiblePeers = candidates
-                .filter { $0.reconciledOrder > earliestDisconnect }
-                .sorted { $0.reconciledOrder < $1.reconciledOrder }
-            guard eligiblePeers.count >= sortedDisconnected.count else { continue }
-
-            var matchedAny = false
-            for oldScope in sortedDisconnected {
-                let discOrder = disconnectedAtOrder[oldScope] ?? 0
-                guard let matchIndex = eligiblePeers.firstIndex(where: { $0.reconciledOrder > discOrder }) else { continue }
-                let target = eligiblePeers.remove(at: matchIndex)
-                migrateScope(from: oldScope, to: target.scope)
-                if pendingMeetingsReconcile[target.peer.id] == nil {
-                    pendingMeetingsReconcile[target.peer.id] = []
-                }
-                matchedAny = true
-            }
-            if matchedAny {
-                pruneDisconnectedPeerScopes()
-            }
-        }
-    }
-
     private func reconcileCallsV2() {
-        adoptEmptyReplacementScopes()
         let now = Int64(clock())
         let shouldAutoReconcile = autoRecord && canStart() && needsCallsV2AutoReconcile
         if shouldAutoReconcile { needsCallsV2AutoReconcile = false }
@@ -1020,7 +1059,6 @@ public final class BrowserControlService: @unchecked Sendable {
     private func disconnect(_ id: UUID, failure: String = "disconnected") {
         guard connections.removeValue(forKey:id) != nil else { return }
         heartbeats.removeValue(forKey:id)
-        receivedMeetingsPeers.remove(id)
         pendingMeetingsReconcile.removeValue(forKey:id)
         if let s = peerScopes[id], callsPolicies[s] != nil {
             let targetPeer = peerID(for: s) ?? id
@@ -1031,10 +1069,11 @@ public final class BrowserControlService: @unchecked Sendable {
                 callsPolicies.removeValue(forKey: s)
                 latestPeerForScope.removeValue(forKey: s)
                 observedTabsByScope.removeValue(forKey: s)
-                disconnectedAtOrder.removeValue(forKey: s)
-                reconciledAtOrder.removeValue(forKey: s)
                 for tabKey in Array(activeRecordingIDs.keys) where tabKey.scope == s {
                     activeRecordingIDs.removeValue(forKey: tabKey)
+                }
+                for tabKey in Array(drainingRecordingIDs.keys) where tabKey.scope == s {
+                    drainingRecordingIDs.removeValue(forKey: tabKey)
                 }
                 for tabKey in Array(activeCallIDs.keys) where tabKey.scope == s {
                     activeCallIDs.removeValue(forKey: tabKey)
@@ -1043,10 +1082,6 @@ public final class BrowserControlService: @unchecked Sendable {
                     callDiagnosticStates.removeValue(forKey: callKey)
                 }
             } else {
-                if !hasConnectedPeer(for: s) && hasActiveReferences(scope: s) {
-                    scopeEventOrder &+= 1
-                    disconnectedAtOrder[s] = scopeEventOrder
-                }
                 pruneDisconnectedPeerScopes(for: s)
             }
         } else {
@@ -1068,8 +1103,8 @@ public final class BrowserControlService: @unchecked Sendable {
     /// The latest inbound frame time across control connections (tests wait on it).
     func lastHeartbeatInbound() -> UInt64? { sync { heartbeats.values.map(\.lastInboundAt).max() } }
 
-    private func advancePolicies() {
-        let now = Int64(clock())
+    private func advancePolicies(atMs nowOverride: Int64? = nil) {
+        let now = nowOverride ?? Int64(clock())
         for s in Array(callsPolicies.keys) {
             guard callsPolicies[s] != nil, let pID = peerID(for: s) else { continue }
             let actions = callsPolicies[s]!.advance(atMs: now)
