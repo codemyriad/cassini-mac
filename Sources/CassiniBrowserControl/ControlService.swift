@@ -43,6 +43,10 @@ public final class BrowserControlService: @unchecked Sendable {
     private var peerScopes: [UUID:PolicyScope] = [:]
     private var latestPeerForScope: [PolicyScope:UUID] = [:]
     private var observedTabsByScope: [PolicyScope:Set<Int>] = [:]
+    private var scopeEventOrder: UInt64 = 0
+    private var disconnectedAtOrder: [PolicyScope:UInt64] = [:]
+    private var reconciledAtOrder: [PolicyScope:UInt64] = [:]
+    private var receivedMeetingsPeers: Set<UUID> = []
     private var pendingMeetingsReconcile: [UUID:[CallsV2Policy.MeetingRow]] = [:]
     private var needsCallsV2AutoReconcile = false
     private var activeRecordingIDs: [TabScopeKey:UUID] = [:]
@@ -140,6 +144,8 @@ public final class BrowserControlService: @unchecked Sendable {
         if let oldTabs = observedTabsByScope.removeValue(forKey: oldScope) {
             observedTabsByScope[newScope, default: []].formUnion(oldTabs)
         }
+        disconnectedAtOrder.removeValue(forKey: oldScope)
+        reconciledAtOrder.removeValue(forKey: oldScope)
     }
 
     private func hasActiveReferences(scope s: PolicyScope) -> Bool {
@@ -159,7 +165,7 @@ public final class BrowserControlService: @unchecked Sendable {
         let scopesToCheck: Set<PolicyScope> = if let targetScope {
             [targetScope]
         } else {
-            Set(peerScopes.values)
+            Set(peerScopes.values).union(disconnectedAtOrder.keys).union(reconciledAtOrder.keys)
         }
         for s in scopesToCheck {
             guard !hasActiveReferences(scope: s) else { continue }
@@ -168,6 +174,10 @@ public final class BrowserControlService: @unchecked Sendable {
             }
             if let latest = latestPeerForScope[s], connections[latest] == nil {
                 latestPeerForScope.removeValue(forKey: s)
+            }
+            if !hasConnectedPeer(for: s) {
+                disconnectedAtOrder.removeValue(forKey: s)
+                reconciledAtOrder.removeValue(forKey: s)
             }
         }
     }
@@ -628,6 +638,7 @@ public final class BrowserControlService: @unchecked Sendable {
                 if offered.contains("calls-v2") {
                     try connection.send(JSON.object([("type",.string("configure")),("capabilities",.array([.string("calls-v2")]))]).encoded(maximumBytes:1024))
                     let s = scope(for: connection.peer.id)
+                    disconnectedAtOrder.removeValue(forKey: s)
                     if callsPolicies[s] == nil {
                         callsPolicies[s] = CallsV2Policy(autoRecord: autoRecord)
                     } else {
@@ -724,6 +735,7 @@ public final class BrowserControlService: @unchecked Sendable {
                 }
             case let .meetingsUpdated(peer, rows):
                 let s = scope(for: peer)
+                receivedMeetingsPeers.insert(peer)
                 adoptReplacedScopes(for: peer, scope: s, tabs: Set(rows.map(\.tabId)), callIDs: Set(rows.compactMap(\.callId)))
                 updateActiveCalls(scope: s, meetings: rows)
                 guard callsPolicies[s] != nil else { continue }
@@ -898,7 +910,71 @@ public final class BrowserControlService: @unchecked Sendable {
         publish()
     }
 
+    /// Reconciles disconnected scopes with retained recordings against replacement peers that
+    /// report empty `meetings` and `sessions` after an extension reload/update (when no meeting
+    /// tabs survived to provide tab overlap), while preserving isolation for pre-existing or
+    /// ambiguous concurrent profiles in the same browser process.
+    private func adoptEmptyReplacementScopes() {
+        let reconciledPeers = registry.snapshots.filter { $0.reconciled && $0.callsV2Configured }
+        for peer in reconciledPeers {
+            let s = scope(for: peer.id)
+            if reconciledAtOrder[s] == nil {
+                scopeEventOrder &+= 1
+                reconciledAtOrder[s] = scopeEventOrder
+            }
+        }
+
+        var disconnectedByInstance: [BrowserInstance?: [PolicyScope]] = [:]
+        for (otherScope, policy) in callsPolicies where !policy.recordings.isEmpty && !hasConnectedPeer(for: otherScope) {
+            guard disconnectedAtOrder[otherScope] != nil else { continue }
+            disconnectedByInstance[otherScope.browserInstance, default: []].append(otherScope)
+        }
+        guard !disconnectedByInstance.isEmpty else { return }
+
+        var emptyPeersByInstance: [BrowserInstance?: [(peer: BrowserControlPeerSnapshot, scope: PolicyScope, reconciledOrder: UInt64)]] = [:]
+        for peer in reconciledPeers {
+            guard receivedMeetingsPeers.contains(peer.id),
+                  peer.meetings.isEmpty,
+                  peer.captures.isEmpty,
+                  peer.interrupted.isEmpty else { continue }
+            let s = scope(for: peer.id)
+            guard !hasActiveReferences(scope: s),
+                  (observedTabsByScope[s]?.isEmpty ?? true),
+                  let recOrder = reconciledAtOrder[s] else { continue }
+            let instance = browserInstance(for: peer.id, scope: s)
+            emptyPeersByInstance[instance, default: []].append((peer, s, recOrder))
+        }
+
+        for (instance, disconnectedScopes) in disconnectedByInstance {
+            let sortedDisconnected = disconnectedScopes.sorted {
+                (disconnectedAtOrder[$0] ?? 0) < (disconnectedAtOrder[$1] ?? 0)
+            }
+            guard let candidates = emptyPeersByInstance[instance], !candidates.isEmpty else { continue }
+            let earliestDisconnect = sortedDisconnected.compactMap { disconnectedAtOrder[$0] }.min() ?? 0
+            var eligiblePeers = candidates
+                .filter { $0.reconciledOrder > earliestDisconnect }
+                .sorted { $0.reconciledOrder < $1.reconciledOrder }
+            guard eligiblePeers.count >= sortedDisconnected.count else { continue }
+
+            var matchedAny = false
+            for oldScope in sortedDisconnected {
+                let discOrder = disconnectedAtOrder[oldScope] ?? 0
+                guard let matchIndex = eligiblePeers.firstIndex(where: { $0.reconciledOrder > discOrder }) else { continue }
+                let target = eligiblePeers.remove(at: matchIndex)
+                migrateScope(from: oldScope, to: target.scope)
+                if pendingMeetingsReconcile[target.peer.id] == nil {
+                    pendingMeetingsReconcile[target.peer.id] = []
+                }
+                matchedAny = true
+            }
+            if matchedAny {
+                pruneDisconnectedPeerScopes()
+            }
+        }
+    }
+
     private func reconcileCallsV2() {
+        adoptEmptyReplacementScopes()
         let now = Int64(clock())
         let shouldAutoReconcile = autoRecord && canStart() && needsCallsV2AutoReconcile
         if shouldAutoReconcile { needsCallsV2AutoReconcile = false }
@@ -944,6 +1020,7 @@ public final class BrowserControlService: @unchecked Sendable {
     private func disconnect(_ id: UUID, failure: String = "disconnected") {
         guard connections.removeValue(forKey:id) != nil else { return }
         heartbeats.removeValue(forKey:id)
+        receivedMeetingsPeers.remove(id)
         pendingMeetingsReconcile.removeValue(forKey:id)
         if let s = peerScopes[id], callsPolicies[s] != nil {
             let targetPeer = peerID(for: s) ?? id
@@ -954,6 +1031,8 @@ public final class BrowserControlService: @unchecked Sendable {
                 callsPolicies.removeValue(forKey: s)
                 latestPeerForScope.removeValue(forKey: s)
                 observedTabsByScope.removeValue(forKey: s)
+                disconnectedAtOrder.removeValue(forKey: s)
+                reconciledAtOrder.removeValue(forKey: s)
                 for tabKey in Array(activeRecordingIDs.keys) where tabKey.scope == s {
                     activeRecordingIDs.removeValue(forKey: tabKey)
                 }
@@ -964,6 +1043,10 @@ public final class BrowserControlService: @unchecked Sendable {
                     callDiagnosticStates.removeValue(forKey: callKey)
                 }
             } else {
+                if !hasConnectedPeer(for: s) && hasActiveReferences(scope: s) {
+                    scopeEventOrder &+= 1
+                    disconnectedAtOrder[s] = scopeEventOrder
+                }
                 pruneDisconnectedPeerScopes(for: s)
             }
         } else {

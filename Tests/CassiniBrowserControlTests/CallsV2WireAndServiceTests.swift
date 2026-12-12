@@ -2407,6 +2407,275 @@ import CassiniLibrary
         _ = profileB
     }
 
+    @Test func extensionReplacementWithEmptySnapshotStopsRetainedRecordingWhilePreservingProfileIsolation() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/c2-extempty-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class Clock: @unchecked Sendable { var ms: UInt64 = 10_000 }
+        let clock = Clock()
+        let received = DispatchSemaphore(value: 0)
+        let watchedDisconnected = DispatchSemaphore(value: 0)
+
+        final class State: @unchecked Sendable {
+            let lock = NSLock()
+            var peersByInstance: [String: UUID] = [:]
+            var latestSnapshots: [BrowserControlPeerSnapshot] = []
+            var watchedPeers: Set<UUID> = []
+            var actions: [(BrowserMeetingKey, CallsV2Policy.Action, UUID?)] = []
+        }
+        let state = State()
+
+        let service = BrowserControlService(
+            changed: { snaps in
+                let lostAllWatched = state.lock.withLock { () -> Bool in
+                    state.latestSnapshots = snaps
+                    for snap in snaps {
+                        if let inst = snap.diagnostics.extensionInstance {
+                            state.peersByInstance[inst] = snap.id
+                        }
+                    }
+                    if !state.watchedPeers.isEmpty && state.watchedPeers.allSatisfy({ id in !snaps.contains(where: { $0.id == id }) }) {
+                        state.watchedPeers.removeAll()
+                        return true
+                    }
+                    return false
+                }
+                if lostAllWatched { watchedDisconnected.signal() }
+            },
+            completed: { _, _ in },
+            clock: { clock.ms },
+            received: { _ in received.signal() },
+            requireCallsV2: true,
+            diagnostics: CallDiagnosticHistory(storageURL: nil, wallClockMs: { 1_700_000_000_000 }, monotonicClockMs: { Int64(clock.ms) }),
+            onCallsV2Action: { key, action, recID in
+                state.lock.withLock { state.actions.append((key, action, recID)) }
+            }
+        )
+        try service.start(root: root)
+        defer { service.stop() }
+        service.setAutoRecord(true, microphone: true)
+
+        let sharedBrowser = BrowserInstance(pid: 8825, startSeconds: 1_700_000_000)
+        let capabilities = ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]
+        func send(_ client: PipeEndpoint, _ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read(_ client: PipeEndpoint) throws -> JSON {
+            let raw = try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)
+            guard let data = raw else { throw BrowserIPCError.closed }
+            return try JSONParser.parse(data)
+        }
+        func waitFrame() {
+            #expect(received.wait(timeout: .now() + 3) == .success)
+        }
+
+        // Pre-existing idle Profile Idle (empty meetings) in the same browser process.
+        let profileIdle = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(profileIdle, ["type": "hello", "version": 1, "extensionInstance": "profile-idle", "capabilities": capabilities])
+        #expect(try read(profileIdle)["type"]?.string == "configure")
+        waitFrame()
+        try send(profileIdle, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(profileIdle, ["type": "meetings", "meetings": []])
+        waitFrame()
+        try send(profileIdle, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        // Pre-existing Profile B recording tab 20 in the same browser process.
+        var profileB1: PipeEndpoint? = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(profileB1!, ["type": "hello", "version": 1, "extensionInstance": "ext-b-v1", "capabilities": capabilities])
+        #expect(try read(profileB1!)["type"]?.string == "configure")
+        waitFrame()
+        try send(profileB1!, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(profileB1!, ["type": "meetings", "meetings": [[
+            "tabId": 20, "title": "Profile B Call", "url": "https://meet.google.com/prof-b-empty-test",
+            "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready", "callId": "call-b-empty-1"
+        ]]])
+        waitFrame()
+        try send(profileB1!, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        let startB = try read(profileB1!)
+        #expect(startB["action"]?.string == "start")
+        let reqB = try #require(startB["requestId"]?.string)
+        waitFrame()
+        try send(profileB1!, [
+            "type": "result", "requestId": reqB, "ok": true,
+            "status": ["type": "status", "recording": true, "tabId": 20, "path": NSNull(), "message": "Recording",
+                       "sessions": [["tabId": 20, "recording": true, "path": NSNull(), "message": "Recording", "captureId": "cap-b-empty-1"]]]
+        ])
+        waitFrame()
+        let peerB1 = try #require(state.lock.withLock { state.peersByInstance["ext-b-v1"] })
+        let recB1 = UUID()
+        service.associateRecording(recB1, key: BrowserMeetingKey(peer: peerB1, tabID: 20), sinceMonotonicMs: 0)
+
+        // Part 1: Profile A (ext-a-v1) records its ONLY meeting tab (tab 10).
+        var profileA1: PipeEndpoint? = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(profileA1!, ["type": "hello", "version": 1, "extensionInstance": "ext-a-v1", "capabilities": capabilities])
+        #expect(try read(profileA1!)["type"]?.string == "configure")
+        waitFrame()
+        try send(profileA1!, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(profileA1!, ["type": "meetings", "meetings": [[
+            "tabId": 10, "title": "Profile A Only Call", "url": "https://meet.google.com/prof-a-only",
+            "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready", "callId": "call-a-only-1"
+        ]]])
+        waitFrame()
+        try send(profileA1!, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        let startA1 = try read(profileA1!)
+        #expect(startA1["action"]?.string == "start")
+        let reqA1 = try #require(startA1["requestId"]?.string)
+        waitFrame()
+        try send(profileA1!, [
+            "type": "result", "requestId": reqA1, "ok": true,
+            "status": ["type": "status", "recording": true, "tabId": 10, "path": NSNull(), "message": "Recording",
+                       "sessions": [["tabId": 10, "recording": true, "path": NSNull(), "message": "Recording", "captureId": "cap-a-only-1"]]]
+        ])
+        waitFrame()
+        let peerA1 = try #require(state.lock.withLock { state.peersByInstance["ext-a-v1"] })
+        let recA1 = UUID()
+        service.associateRecording(recA1, key: BrowserMeetingKey(peer: peerA1, tabID: 10), sinceMonotonicMs: 0)
+
+        // Extension reloads on Profile A while its ONLY meeting tab (tab 10) closes.
+        clock.ms += 65_000
+        state.lock.withLock { state.watchedPeers = [peerA1] }
+        profileA1?.stop()
+        profileA1 = nil
+        #expect(watchedDisconnected.wait(timeout: .now() + 3) == .success)
+
+        // Pre-existing idle profile sends an empty meetings snapshot while Profile A is disconnected;
+        // it must NOT prematurely adopt or stop Profile A's recording.
+        let actionsBeforeIdleUpdate = state.lock.withLock { state.actions.count }
+        try send(profileIdle, ["type": "meetings", "meetings": []])
+        waitFrame()
+        let stopsFromIdleProfile = state.lock.withLock {
+            state.actions[actionsBeforeIdleUpdate...].filter {
+                if case .stop = $0.1 { return true }
+                return false
+            }
+        }
+        #expect(stopsFromIdleProfile.isEmpty, "Pre-existing idle profile must not adopt another profile's disconnected recording")
+
+        // Replacement Profile A (ext-a-v2) connects with NO surviving meeting tabs or sessions.
+        let actionsBeforeA2 = state.lock.withLock { state.actions.count }
+        var profileA2: PipeEndpoint? = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(profileA2!, ["type": "hello", "version": 1, "extensionInstance": "ext-a-v2", "capabilities": capabilities])
+        #expect(try read(profileA2!)["type"]?.string == "configure")
+        waitFrame()
+        try send(profileA2!, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(profileA2!, ["type": "meetings", "meetings": []])
+        waitFrame()
+        try send(profileA2!, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        let stopCmdA2 = try read(profileA2!)
+        #expect(stopCmdA2["action"]?.string == "stop")
+        #expect(stopCmdA2["tabId"]?.int == 10)
+        waitFrame()
+        if let stopReqA2 = stopCmdA2["requestId"]?.string {
+            try send(profileA2!, [
+                "type": "result", "requestId": stopReqA2, "ok": true,
+                "status": ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []]
+            ])
+            waitFrame()
+        }
+
+        let actionsAfterA2 = state.lock.withLock { Array(state.actions[actionsBeforeA2...]) }
+        let stopActionA1 = actionsAfterA2.first {
+            if case let .stop(tabId, reason, _) = $0.1 { return tabId == 10 && reason == .pageGone && $0.2 == recA1 }
+            return false
+        }
+        #expect(stopActionA1 != nil, "Empty-snapshot extension replacement must stop the vanished tab's retained recording with pageGone")
+        if let stopActionA1 {
+            let currentPeers = state.lock.withLock { state.latestSnapshots }
+            #expect(CallsV2CaptureMatcher.matchesAction(
+                captureID: recA1,
+                captureKey: BrowserMeetingKey(peer: peerA1, tabID: 10),
+                capturePeerScope: .profile(sharedBrowser, "ext-a-v1"),
+                actionKey: stopActionA1.0,
+                actionRecordingID: stopActionA1.2,
+                peers: currentPeers
+            ), "Stop emitted by empty-snapshot replacement must match the original capture")
+        }
+
+        // Part 2: Simultaneous extension update disconnects BOTH Profile A (new tab 11 -> closes) and
+        // Profile B (tab 20 -> survives). Profile A's empty replacement arrives first and must wait
+        // until Profile B's replacement identifies itself via tab 20 before stopping tab 11.
+        try send(profileA2!, ["type": "meetings", "meetings": [[
+            "tabId": 11, "title": "Profile A Second Call", "url": "https://meet.google.com/prof-a-second",
+            "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready", "callId": "call-a-only-2"
+        ]]])
+        let startA2 = try read(profileA2!)
+        #expect(startA2["action"]?.string == "start")
+        let reqA2 = try #require(startA2["requestId"]?.string)
+        waitFrame()
+        try send(profileA2!, [
+            "type": "result", "requestId": reqA2, "ok": true,
+            "status": ["type": "status", "recording": true, "tabId": 11, "path": NSNull(), "message": "Recording",
+                       "sessions": [["tabId": 11, "recording": true, "path": NSNull(), "message": "Recording", "captureId": "cap-a-only-2"]]]
+        ])
+        waitFrame()
+        let peerA2 = try #require(state.lock.withLock { state.peersByInstance["ext-a-v2"] })
+        let recA2 = UUID()
+        service.associateRecording(recA2, key: BrowserMeetingKey(peer: peerA2, tabID: 11), sinceMonotonicMs: 0)
+
+        clock.ms += 65_000
+        state.lock.withLock { state.watchedPeers = [peerA2, peerB1] }
+        profileA2?.stop()
+        profileA2 = nil
+        profileB1?.stop()
+        profileB1 = nil
+        #expect(watchedDisconnected.wait(timeout: .now() + 3) == .success)
+
+        let actionsBeforeSimultaneous = state.lock.withLock { state.actions.count }
+        let profileA3 = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(profileA3, ["type": "hello", "version": 1, "extensionInstance": "ext-a-v3", "capabilities": capabilities])
+        #expect(try read(profileA3)["type"]?.string == "configure")
+        waitFrame()
+        try send(profileA3, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(profileA3, ["type": "meetings", "meetings": []])
+        waitFrame()
+        try send(profileA3, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        let prematureStops = state.lock.withLock {
+            state.actions[actionsBeforeSimultaneous...].filter {
+                if case .stop = $0.1 { return true }
+                return false
+            }
+        }
+        #expect(prematureStops.isEmpty, "Single empty replacement must not guess while two profiles are disconnected")
+
+        let profileB2 = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(profileB2, ["type": "hello", "version": 1, "extensionInstance": "ext-b-v2", "capabilities": capabilities])
+        #expect(try read(profileB2)["type"]?.string == "configure")
+        waitFrame()
+        try send(profileB2, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(profileB2, ["type": "meetings", "meetings": [[
+            "tabId": 20, "title": "Profile B Call", "url": "https://meet.google.com/prof-b-empty-test",
+            "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready", "callId": "call-b-empty-1"
+        ]]])
+        waitFrame()
+        try send(profileB2, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        let actionsAfterSimultaneous = state.lock.withLock { Array(state.actions[actionsBeforeSimultaneous...]) }
+        #expect(actionsAfterSimultaneous.contains {
+            if case let .stop(tabId, reason, _) = $0.1 { return tabId == 11 && reason == .pageGone && $0.2 == recA2 }
+            return false
+        }, "Once Profile B reconnects with tab 20, Profile A's empty replacement must stop tab 11")
+
+        let profileBStops = state.lock.withLock {
+            state.actions.filter {
+                if case let .stop(tabId, _, _) = $0.1 { return tabId == 20 }
+                return false
+            }
+        }
+        #expect(profileBStops.isEmpty, "Profile B's surviving recording must never be stopped during Profile A's empty-snapshot reloads")
+        _ = (profileIdle, profileA3, profileB2)
+    }
+
     @Test func expiredDiagnosticsPersistCleanupOnLoadAndWhileIdle() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cassini-diag-exp-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
