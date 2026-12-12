@@ -10,9 +10,12 @@ public protocol BrowserAudioHandler: Sendable {
     func disconnected(_ peer: BrowserPeer)
     /// D57: a control status reported this capture's page state and documentGeneration.
     func documentChanged(captureID: String, page: BrowserCallLifecycle.Page?, documentGeneration: String?)
+    /// whole-tab-service-v1: active control peers that have completed `whole-tab-service-v1` negotiation.
+    func wholeTabPeersChanged(_ peers: [BrowserPeer])
 }
 public extension BrowserAudioHandler {
     func documentChanged(captureID: String, page: BrowserCallLifecycle.Page?, documentGeneration: String?) {}
+    func wholeTabPeersChanged(_ peers: [BrowserPeer]) {}
 }
 public struct BrowserAudioStart: Sendable {
     public let captureID: String
@@ -52,6 +55,7 @@ public final class BrowserAudioBroker: BrowserAudioHandler, @unchecked Sendable 
     private let finalization = CaptureFinalization()
     private let creating = DispatchGroup()
     private var admissionClosed = false
+    private var wholeTabControlPeers: [BrowserPeer] = []
     private let make: @Sendable (String,Bool,Bool) throws -> OwnedBrowserCapture
     private let created: @Sendable (OwnedBrowserCapture,BrowserAudioStart) -> Void
     private let stopNative: BrowserNativeStop
@@ -96,6 +100,21 @@ public final class BrowserAudioBroker: BrowserAudioHandler, @unchecked Sendable 
         let now = clock()
         let matching = lock.withLock { peers.values.filter { $0.watches(captureID) } }
         for peer in matching where !peer.document(page:page,generation:documentGeneration,at:now) { peer.closeStale() }
+    }
+    public func wholeTabPeersChanged(_ peers: [BrowserPeer]) {
+        lock.withLock { wholeTabControlPeers = peers }
+    }
+    /// SPEC-CONTROL whole-tab-service-v1: a `mode: "tab"` independent start is admitted only while
+    /// a matching control connection is open and has completed `whole-tab-service-v1` negotiation.
+    fileprivate func canAdmitWholeTab(for audioPeer: BrowserPeer) -> Bool {
+        lock.withLock {
+            wholeTabControlPeers.contains { control in
+                if let instance = audioPeer.browserInstance {
+                    return control.browserInstance == instance
+                }
+                return control.browserInstance == nil && control.browser == audioPeer.browser
+            }
+        }
     }
     public var activeCaptures: [OwnedBrowserCapture] {
         lock.lock(); defer { lock.unlock() }; return Array(captures.values)
@@ -351,6 +370,7 @@ private final class AudioPeer: @unchecked Sendable {
     private var sourceOutcomes = false
     private var captureID: String?
     private var resumed = false
+    private var wholeTab = false
     private var timelineOriginMs: Int?
     /// PCM_STALE_AFTER for this transport (D52.5: every frame on it counts).
     private let liveness = NSLock()
@@ -495,9 +515,23 @@ private final class AudioPeer: @unchecked Sendable {
                 }
                 let mode = try string(json,"mode",optional:true)
                 guard mode == nil || mode!.unicodeScalars.count <= 32 else { throw BrowserProtocolError("source","Invalid recording mode.") }
+                if mode == "tab" {
+                    guard broker.canAdmitWholeTab(for: connection.peer) else {
+                        throw BrowserProtocolError("source","Whole-tab capture requires whole-tab-service-v1.")
+                    }
+                    guard json["requestId"] == nil else {
+                        throw BrowserProtocolError("source","Whole-tab start must not carry a requestId.")
+                    }
+                    guard json["microphone"]?.bool == false else {
+                        throw BrowserProtocolError("source","Whole-tab start requires microphone: false.")
+                    }
+                    guard json["captureLocal"]?.bool == false else {
+                        throw BrowserProtocolError("source","Whole-tab start requires captureLocal: false.")
+                    }
+                }
                 let (capture,_) = try broker.begin(.init(captureID:id,timelineOriginMs:origin,microphone:mic,captureLocal:captureLocal,callGeneration:generation,documentGeneration:json["documentGeneration"]?.string,requestID:json["requestId"],mode:mode),title:try string(json,"title",optional:true) ?? "Browser recording",peer:connection.peer.id,browser:connection.peer.browserInstance)
                 originUptime = ProcessInfo.processInfo.systemUptime - (Date().timeIntervalSince1970*1000 - Double(origin))/1000
-                owner = capture; captureID = id; timelineOriginMs = origin; watch(id)
+                owner = capture; captureID = id; timelineOriginMs = origin; wholeTab = (mode == "tab"); watch(id)
                 var fields: [(String,JSON)] = [("type",.string("started")),("path",.string(capture.snapshot.directory.path))]
                 if features.contains("source-outcomes-v1") {
                     capture.enableSourceOutcomes(); sourceOutcomes = true
@@ -509,7 +543,11 @@ private final class AudioPeer: @unchecked Sendable {
                 switch type {
                 case "track":
                     // D61: clock facts copied as received; documentGeneration only feeds the watchdog.
-                    try owner.browserTrack(id:string(json,"id")!,label:string(json,"label",optional:true) ?? string(json,"kind")!,kind:string(json,"kind")!,sampleRate:integer(json["sampleRate"]),channels:integer(json["channels"]),
+                    let trackKind = try string(json,"kind")!
+                    if wholeTab && trackKind != "tab" {
+                        throw WholeTabTrackRefusal()
+                    }
+                    try owner.browserTrack(id:string(json,"id")!,label:string(json,"label",optional:true) ?? trackKind,kind:trackKind,sampleRate:integer(json["sampleRate"]),channels:integer(json["channels"]),
                                            sourceTrackId:sourceOutcomes || json["sourceTrackId"]?.isNull == false ? string(json,"sourceTrackId",optional:true) : nil,
                                            labelSource:BrowserLabelSource.read(json["labelSource"]),
                                            clock:ClockFacts.parse(json))
@@ -543,11 +581,26 @@ private final class AudioPeer: @unchecked Sendable {
                     // PCM_STALE_AFTER and must not let the watchdog close the pipe under it.
                     accepted(frame)
                     if reason == "lost" {
-                        let cause = json["cause"]?.string.flatMap(BrowserCaptureLossCause.init(rawValue:))
-                        try owner.browserLost(atMs:lossTime,cause:cause)
-                        // The recording runs on in its fallback. Like an EOF, this loss makes it a
-                        // resume target now: the app may ask before the extension closes the pipe.
-                        registerLoss()
+                        if wholeTab, let broker {
+                            // SPEC-CONTROL whole-tab-service-v1: a capture failure ("lost") finalizes
+                            // the recording without starting a computer-sound fallback or resume target.
+                            let stopAt = lossTime
+                            owner.requestEnd(.error,atMs:stopAt)
+                            let done = DispatchSemaphore(value:0), outcome = FinishResult()
+                            Task {
+                                do { try await broker.finish(owner,problem:problem,reason:.error,atMs:stopAt); outcome.store(.success(())) }
+                                catch { outcome.store(.failure(error)) }
+                                done.signal()
+                            }
+                            guard done.wait(timeout:.now() + 60) == .success else { throw BrowserProtocolError("io","Recording is still saving.") }
+                            try outcome.get()
+                        } else {
+                            let cause = json["cause"]?.string.flatMap(BrowserCaptureLossCause.init(rawValue:))
+                            try owner.browserLost(atMs:lossTime,cause:cause)
+                            // The recording runs on in its fallback. Like an EOF, this loss makes it a
+                            // resume target now: the app may ask before the extension closes the pipe.
+                            registerLoss()
+                        }
                     }
                     else if let broker {
                         let stopAt = lossTime, endReason = terminal.flatMap(CaptureEndReason.init(rawValue:)) ?? .user
@@ -578,6 +631,10 @@ private final class AudioPeer: @unchecked Sendable {
                let bytes = try? refusal.encoded(maximumBytes:FrameIO.maximum) {
                 do { try connection.send(bytes); return } catch {}
             }
+            if !acceptedFrame, let refusal = error as? WholeTabTrackRefusal,
+               let bytes = try? JSON.object([("type",.string("error")),("code",.string(refusal.code)),("message",.string(refusal.message))]).encoded(maximumBytes:FrameIO.maximum) {
+                do { try connection.send(bytes); return } catch {}
+            }
             failed = true
             let fields: [(String,JSON)] = [("type",.string("error")),("code",.string((error as? BrowserProtocolError)?.code ?? "io")),("message",.string(error.localizedDescription))]
             if let bytes = try? JSON.object(fields).encoded(maximumBytes:FrameIO.maximum) { try? connection.send(bytes,closeAfter:true) }
@@ -587,7 +644,7 @@ private final class AudioPeer: @unchecked Sendable {
     /// D52: classify a refusal so only that source or command fails; framing,
     /// version and connection failures stay session failures.
     private func scoped(_ error: Error, type: String?, json: JSON) -> JSON? {
-        let code = (error as? BrowserProtocolError)?.code ?? (error as? ScopedRefusal)?.code ?? (error as? KeptSourceRefusal)?.code ?? "io"
+        let code = (error as? BrowserProtocolError)?.code ?? (error as? ScopedRefusal)?.code ?? (error as? KeptSourceRefusal)?.code ?? (error as? WholeTabTrackRefusal)?.code ?? "io"
         func reply(_ scope: String, id: String? = nil, retired: Bool = false) -> JSON {
             var fields: [(String,JSON)] = [("type",.string("error")),("code",.string(code)),("message",.string(error.localizedDescription)),("scope",.string(scope))]
             if let id { fields.append(("id",.string(id))) }
@@ -633,6 +690,12 @@ private final class AudioPeer: @unchecked Sendable {
         defer { broker?.transportClosed() }
         if resumed, let captureID { broker?.releaseResume(captureID:captureID,peer:connection.peer.id) }
         guard !completed, let owner else { return }
+        if wholeTab {
+            // Whole-tab captures never fall back to computer sound or become resume targets.
+            // Marking the transport lost lets BrowserCallPolicy/CaptureCollection finalize as .error.
+            try? owner.browserLost(atMs:lossTime)
+            return
+        }
         // A resumed transport's EOF keeps the native recording and its fallback (D33).
         try? owner.browserLost(atMs:lossTime)
         registerLoss()
@@ -652,6 +715,14 @@ private final class AudioPeer: @unchecked Sendable {
 private struct ScopedRefusal: LocalizedError {
     let code: String, message: String
     init(_ code: String, _ message: String) { self.code = code; self.message = message }
+    var errorDescription: String? { message }
+}
+/// SPEC-CONTROL whole-tab-service-v1: a non-tab track on a whole-tab capture is refused with
+/// `code: "source"` while keeping the audio connection and capture running, even when
+/// `source-outcomes-v1` was not negotiated.
+private struct WholeTabTrackRefusal: LocalizedError {
+    let code = "source"
+    let message = "Whole-tab capture accepts only tab audio."
     var errorDescription: String? { message }
 }
 private final class FinishResult: @unchecked Sendable {

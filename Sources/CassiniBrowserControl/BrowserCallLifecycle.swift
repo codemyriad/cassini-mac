@@ -7,7 +7,7 @@ import CassiniKit
 /// D52 `BrowserCallPolicy`; the D33 lifecycle for older peers is gone.
 public enum BrowserCallLifecycle {
     public enum Page: String, Sendable { case present, navigating, closed }
-    public enum StopReason: String, Sendable { case callEnded, tabClosed, pageGone }
+    public enum StopReason: String, Sendable { case callEnded, tabClosed, pageGone, error }
     public enum Action: Equatable, Sendable { case fallback, restore, stop(StopReason) }
 }
 
@@ -117,7 +117,7 @@ public struct BrowserCallPolicy: Sendable {
     /// cannot block callConnected). The take-over is judged by a fresh policy seeing this
     /// observation. Whole-tab (`mode == "tab"` / `kind == "tab"`) captures bypass call
     /// lifecycle rules (`sourceCount == 0` / `callEnded` / `fallback`) and honour only
-    /// `page == .closed` (-> `.tabClosed`) and `page == .navigating` (-> `.pageGone`).
+    /// `page == .closed` (-> `.tabClosed`) and a closed transport (`!transportAlive` -> `.error`).
     public static func decide(pending: Bool, policy: inout BrowserCallPolicy, now: TimeInterval, _ o: Observation,
                               source: String?, reason: String?, others: Bool, restoreReady: Bool,
                               wholeTab: Bool = false,
@@ -158,9 +158,11 @@ public struct BrowserCallPolicy: Sendable {
     }
     /// Whole-tab (`mode == "tab"` / `kind == "tab"`) captures are not WebRTC calls:
     /// they never trigger `callEnded`, `sourceCount == 0`, `fallback`, `restore`, or
-    /// `askResume`. Only an explicit tab close (`page == .closed` -> `.tabClosed` after
-    /// `tabClosedGrace`) or navigation (`page == .navigating` -> `.pageGone`) stops them
-    /// from the policy loop.
+    /// `askResume`. Same-address reloads (`page == .navigating`) keep recording (the
+    /// extension itself sends terminal `stop` with `reason: "pageGone"` on navigation to
+    /// another address). Only an explicit tab close (`page == .closed` -> `.tabClosed`
+    /// after `tabClosedGrace`, sticky) or a closed audio transport (`!transportAlive` ->
+    /// `.error`, without fallback) stops them from the policy loop.
     private mutating func stepWholeTab(now: TimeInterval, _ o: Observation) -> BrowserCallLifecycle.Action? {
         guard !stopped, now.isFinite, now >= 0, previous.map({ now >= $0 }) ?? true else { return nil }
         previous = now
@@ -172,8 +174,8 @@ public struct BrowserCallPolicy: Sendable {
             guard now - closed >= Self.tabClosedGrace else { return nil }
             stopped = true; return .stop(.tabClosed)
         }
-        if o.page == .navigating {
-            stopped = true; return .stop(.pageGone)
+        if !o.transportAlive {
+            stopped = true; return .stop(.error)
         }
         return nil
     }
