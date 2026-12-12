@@ -710,8 +710,17 @@ public final class BrowserControlService: @unchecked Sendable {
             // heartbeat-v1: every inbound frame (pong included) refreshes liveness.
             if message["type"]?.string == "hello" {
                 let offered = message["capabilities"]?.array?.compactMap(\.string) ?? []
+                var configuredCapabilities: [JSON] = []
                 if offered.contains("calls-v2") {
-                    try connection.send(JSON.object([("type",.string("configure")),("capabilities",.array([.string("calls-v2")]))]).encoded(maximumBytes:1024))
+                    configuredCapabilities.append(.string("calls-v2"))
+                }
+                if offered.contains("whole-tab-service-v1") {
+                    configuredCapabilities.append(.string("whole-tab-service-v1"))
+                }
+                if !configuredCapabilities.isEmpty {
+                    try connection.send(JSON.object([("type",.string("configure")),("capabilities",.array(configuredCapabilities))]).encoded(maximumBytes:1024))
+                }
+                if offered.contains("calls-v2") {
                     let s = scope(for: connection.peer.id)
                     if callsPolicies[s] == nil {
                         callsPolicies[s] = CallsV2Policy(autoRecord: autoRecord)

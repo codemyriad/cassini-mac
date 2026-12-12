@@ -221,21 +221,21 @@ private final class CaptureFiles: @unchecked Sendable {
             break
         case let .continueCall(_, callID, _):
             var continued = false
-            for (id, value) in captures where matches(id, value) && stopping[id] == nil && value.savingSinceMs == nil {
+            for (id, value) in captures where matches(id, value) && !isWholeTab(value) && stopping[id] == nil && value.savingSinceMs == nil {
                 continueCapture(id, key: key, callGeneration: callID)
                 continued = true
             }
             if continued { poll() }
         case let .stop(_, reason, _):
             let endReason = CaptureEndReason(rawValue: reason.rawValue) ?? .callEnded
-            for (id, value) in captures where matches(id, value) {
+            for (id, value) in captures where matches(id, value) && (reason == .user || !isWholeTab(value)) {
                 let alreadyStopping = stopping[id] != nil || value.savingSinceMs != nil
                 if CallsV2CaptureMatcher.shouldDeliverStop(reason: reason, alreadyStopping: alreadyStopping) {
                     stop(id, reason: endReason, userInitiated: reason == .user)
                 }
             }
         case .discard:
-            for (id, value) in captures where matches(id, value) {
+            for (id, value) in captures where matches(id, value) && !isWholeTab(value) {
                 discardStates[id, default: .init()].markAutomaticDiscard(hasRemoteSpeech: value.snapshot.hasRemoteSpeech)
                 if stopping[id] == nil && value.savingSinceMs == nil {
                     stop(id, reason: .callEnded, userInitiated: false)
@@ -572,7 +572,7 @@ private final class CaptureFiles: @unchecked Sendable {
         guard captures[id] != nil else { if snapshot.phase == .saved { settle(snapshot) }; return }
         captures[id]?.snapshot = snapshot
         captures[id]?.refreshMicrophoneSilence()
-        if snapshot.hasRemoteSpeech, captures[id]?.remoteSpeechReported == false, let key = captures[id]?.key {
+        if snapshot.hasRemoteSpeech, let value = captures[id], !isWholeTab(value), !value.remoteSpeechReported, let key = value.key {
             captures[id]?.remoteSpeechReported = true
             service.reportRemoteSpeech(key)
         }
@@ -1051,7 +1051,7 @@ private final class CaptureFiles: @unchecked Sendable {
                     if let key = meeting?.key { askResume(value,key) }
                 }
                 captures[id]?.callPolicy = policy
-                if !usesCallsV2, case .stop(let reason) = action, let end = CaptureEndReason(rawValue:reason.rawValue) {
+                if (wholeTab || !usesCallsV2), case .stop(let reason) = action, let end = CaptureEndReason(rawValue:reason.rawValue) {
                     value.owner.requestEnd(end,atMs:max(0,now-value.originUptime)*1000)
                     stop(id,reason:end); continue
                 }

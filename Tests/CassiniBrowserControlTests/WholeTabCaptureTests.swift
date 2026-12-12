@@ -99,18 +99,20 @@ import CassiniSpectrogram
         try await capture.finish()
     }
 
-    @Test func wholeTabPolicyExemptsCallLifecycleAndHonoursTabCloseAndNavigation() {
-        // Non-WebRTC tab (no meeting row, zero sources, even with heard=true or control/transport gaps)
-        // never triggers fallback, callEnded, pageGone, or resume asks.
+    @Test func wholeTabPolicyExemptsCallLifecycleAndHonoursTabCloseAndTransportLoss() {
+        // Non-WebRTC tab (no meeting row, zero sources, even with heard=true, same-address reload,
+        // or control gaps) never triggers fallback, callEnded, pageGone, or resume asks.
         var policy = BrowserCallPolicy(resumeCapture:true,callGeneration:"call-A",heard:true)
         var resumeAsks = 0
         let observations: [(TimeInterval,BrowserCallPolicy.Observation)] = [
             (0,   .init(page:.present,rowPresent:false,sourceCount:nil,sourceCountKnown:false,heard:false)),
             (2.5, .init(page:.present,rowPresent:true,sourceCount:0,sourceCountKnown:true,heard:true)),
             (10,  .init(page:.present,rowPresent:false,sourceCount:0,sourceCountKnown:true,heard:false)),
+            (20,  .init(page:.navigating,rowPresent:false,sourceCount:0,sourceCountKnown:true,heard:false)),
+            (22,  .init(page:.present,rowPresent:false,sourceCount:0,sourceCountKnown:true,heard:false)),
             (35,  .init(page:.present,rowPresent:true,sourceCount:0,sourceCountKnown:true,heard:true)),
-            (60,  .init(page:nil,rowPresent:false,sourceCount:nil,sourceCountKnown:false,controlAlive:false,pcmLive:false,transportAlive:false)),
-            (180, .init(page:nil,rowPresent:false,sourceCount:nil,sourceCountKnown:false,controlAlive:false,pcmLive:false,transportAlive:false)),
+            (60,  .init(page:nil,rowPresent:false,sourceCount:nil,sourceCountKnown:false,controlAlive:false,pcmLive:false,transportAlive:true)),
+            (180, .init(page:nil,rowPresent:false,sourceCount:nil,sourceCountKnown:false,controlAlive:false,pcmLive:false,transportAlive:true)),
         ]
         for (now, observation) in observations {
             let action = BrowserCallPolicy.decide(pending:false,policy:&policy,now:now,observation,
@@ -119,26 +121,67 @@ import CassiniSpectrogram
         }
         #expect(resumeAsks == 0)
 
-        // Tab close honours tabClosedGrace (2 s) and stops with .tabClosed.
+        // Tab close honours tabClosedGrace (2 s) and stops with .tabClosed, even if a late present arrives.
         let closedAt200 = BrowserCallPolicy.Observation(page:.closed,rowPresent:false,sourceCount:nil,sourceCountKnown:false,pageObservedAt:200)
         #expect(BrowserCallPolicy.decide(pending:false,policy:&policy,now:201,closedAt200,
             source:"browser",reason:"start",others:true,restoreReady:false,wholeTab:true) == nil)
-        #expect(BrowserCallPolicy.decide(pending:false,policy:&policy,now:202,closedAt200,
+        #expect(BrowserCallPolicy.decide(pending:false,policy:&policy,now:202,
+            .init(page:.present,rowPresent:true,sourceCount:2,heard:true),
             source:"browser",reason:"start",others:true,restoreReady:false,wholeTab:true) == .stop(.tabClosed))
         #expect(BrowserCallPolicy.decide(pending:false,policy:&policy,now:205,closedAt200,
             source:"browser",reason:"start",others:true,restoreReady:false,wholeTab:true) == nil,"Terminal stop fires once")
 
-        // Navigation stops a whole-tab capture with .pageGone.
-        var navPolicy = BrowserCallPolicy()
-        #expect(BrowserCallPolicy.decide(pending:false,policy:&navPolicy,now:5,
-            .init(page:.present,rowPresent:false,sourceCount:0,sourceCountKnown:true),
+        // Closed transport stops a whole-tab capture with .error (never fallback or resume).
+        var transportPolicy = BrowserCallPolicy(resumeCapture:true,heard:true)
+        #expect(BrowserCallPolicy.decide(pending:false,policy:&transportPolicy,now:4,
+            .init(page:.present,rowPresent:false,sourceCount:0,sourceCountKnown:true,transportAlive:false),
+            source:"browser",reason:"start",others:true,restoreReady:false,wholeTab:true) == .stop(.error))
+        #expect(BrowserCallPolicy.decide(pending:false,policy:&transportPolicy,now:10,
+            .init(page:.present,rowPresent:true,sourceCount:2,heard:true,transportAlive:false),
             source:"browser",reason:"start",others:true,restoreReady:false,wholeTab:true) == nil)
-        #expect(BrowserCallPolicy.decide(pending:false,policy:&navPolicy,now:6,
-            .init(page:.navigating,rowPresent:false,sourceCount:nil,sourceCountKnown:false),
-            source:"browser",reason:"start",others:true,restoreReady:false,wholeTab:true) == .stop(.pageGone))
-        #expect(BrowserCallPolicy.decide(pending:false,policy:&navPolicy,now:7,
-            .init(page:.navigating,rowPresent:false,sourceCount:nil,sourceCountKnown:false),
-            source:"browser",reason:"start",others:true,restoreReady:false,wholeTab:true) == nil)
+    }
+
+    @Test func conformanceWholeTabLifecycleVectors() throws {
+        let repoRoot = URL(fileURLWithPath:#filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let url = repoRoot.appendingPathComponent("browser-protocol/conformance/control/whole-tab-lifecycle-vectors.json")
+        let root = try JSONParser.parse(try Data(contentsOf:url))
+        let cases = try #require(root["cases"]?.array)
+        #expect(!cases.isEmpty)
+
+        for item in cases {
+            let name = try #require(item["name"]?.string)
+            let steps = try #require(item["steps"]?.array)
+            var policy = BrowserCallPolicy(resumeCapture:true,callGeneration:"call-1")
+            for step in steps {
+                let atMs = try #require(step["atMs"]?.double)
+                let page: BrowserCallLifecycle.Page? = step["pageState"]?.string.flatMap(BrowserCallLifecycle.Page.init(rawValue:))
+                let sourceCount = step["sourceCount"]?.int
+                let rowPresent = step["rowPresent"]?.bool ?? true
+                let sourceCountKnown = step["sourceCountKnown"]?.bool ?? (sourceCount != nil)
+                let heard = step["heard"]?.bool ?? false
+                let controlAlive = step["controlAlive"]?.bool ?? true
+                let transportAlive = step["transportAlive"]?.bool ?? true
+                let observation = BrowserCallPolicy.Observation(
+                    page:page,rowPresent:rowPresent,sourceCount:sourceCount,sourceCountKnown:sourceCountKnown,
+                    heard:heard,controlAlive:controlAlive,pcmLive:transportAlive,transportAlive:transportAlive
+                )
+                let action = BrowserCallPolicy.decide(
+                    pending:false,policy:&policy,now:atMs/1000.0,observation,
+                    source:"browser",reason:"start",others:true,restoreReady:false,wholeTab:true
+                )
+                let actual: [String] = switch action {
+                case nil: []
+                case .fallback?: ["fallback"]
+                case .restore?: ["restore"]
+                case .stop(let reason)?: ["stop:" + reason.rawValue]
+                }
+                let expected = try #require(step["expect"]?.array).compactMap(\.string)
+                #expect(actual == expected,"Vector \(name) at \(atMs) ms: expected \(expected), got \(actual)")
+            }
+        }
     }
 
     @Test func callOwnershipDoesNotEndWholeTabOnCallGenerationChange() {
@@ -259,5 +302,373 @@ import CassiniSpectrogram
         try await capture.finish()
         let savedTrack = try #require(capture.snapshot.manifest.tracks.first { $0.kind == "tab" })
         #expect(savedTrack.frames >= 48_000 * 10)
+    }
+
+    private final class MonotonicMsClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var ms: UInt64 = 1_000
+        func now() -> UInt64 { lock.withLock { ms } }
+        func advance(by delta: UInt64) { lock.withLock { ms += delta } }
+    }
+
+    private final class Box<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: T
+        init(_ value: T) { self.value = value }
+        func get() -> T { lock.withLock { value } }
+        func set(_ newValue: T) { lock.withLock { value = newValue } }
+        func mutate(_ body: (inout T) -> Void) { lock.withLock { body(&value) } }
+    }
+
+    private func sendPipe(_ object: [String: Any], to endpoint: PipeEndpoint) throws {
+        try endpoint.send(try JSONSerialization.data(withJSONObject: object))
+    }
+
+    private func receivePipe(_ endpoint: PipeEndpoint, seconds: Double = 3) throws -> JSON {
+        guard let data = try endpoint.receive(deadline: DispatchTime.now().uptimeNanoseconds + UInt64(seconds * 1_000_000_000)) else {
+            throw BrowserIPCError.closed
+        }
+        return try JSONParser.parse(data)
+    }
+
+    @Test func controlServiceNegotiatesWholeTabServiceV1AlongsideCallsV2AndPersistsPastTenSeconds() async throws {
+        let root = try tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        let recordsDir = root.appendingPathComponent("records", isDirectory: true)
+        try FileManager.default.createDirectory(at: recordsDir, withIntermediateDirectories: true)
+
+        let clock = MonotonicMsClock()
+        let latestPeers = Box<[BrowserControlPeerSnapshot]>([])
+        let actions = Box<[(BrowserMeetingKey, CallsV2Policy.Action)]>([])
+        let createdStream = AsyncStream<(OwnedBrowserCapture, BrowserAudioStart)>.makeStream()
+        var createdIter = createdStream.stream.makeAsyncIterator()
+        let framesStream = AsyncStream<String?>.makeStream()
+        var framesIter = framesStream.stream.makeAsyncIterator()
+
+        func waitForFrame(_ expected: String) async throws {
+            while let kind = await framesIter.next() {
+                if kind == expected { return }
+            }
+            Issue.record("Timed out waiting for control frame \(expected)")
+        }
+
+        let broker = BrowserAudioBroker(
+            make: { title, mic, captureLocal in
+                try OwnedBrowserCapture(parent: recordsDir, title: title, microphone: mic, browser: true, captureLocal: captureLocal, managedBrowser: true)
+            },
+            created: { owner, info in
+                createdStream.continuation.yield((owner, info))
+            },
+            stopNative: { _, reply in reply(nil) }
+        )
+        let service = BrowserControlService(
+            changed: { peers in latestPeers.set(peers) },
+            completed: { _, _ in },
+            audio: broker,
+            clock: { clock.now() },
+            received: { kind in
+                framesStream.continuation.yield(kind)
+            },
+            onCallsV2Action: { key, action, _ in
+                actions.mutate { $0.append((key, action)) }
+            }
+        )
+        try service.start(root: root); defer {
+            service.stop()
+            createdStream.continuation.finish()
+            framesStream.continuation.finish()
+        }
+        service.setAutoRecord(true, microphone: true)
+
+        let control = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        try sendPipe([
+            "type": "hello", "version": 1,
+            "capabilities": ["independent-sessions-v1", "calls-v2", "whole-tab-service-v1", "multi-stream-v1", "page-state-v1", "heartbeat-v1", "sender-me-v1"]
+        ], to: control)
+
+        // 1. Service negotiates both calls-v2 and whole-tab-service-v1.
+        let configure = try receivePipe(control)
+        #expect(configure["type"]?.string == "configure")
+        #expect(configure["capabilities"]?.array == [.string("calls-v2"), .string("whole-tab-service-v1")])
+
+        try sendPipe(["type": "configured", "capabilities": ["calls-v2", "whole-tab-service-v1"]], to: control)
+        try await waitForFrame("configured")
+
+        let peerSnap = try #require(latestPeers.get().first)
+        #expect(peerSnap.supportsCallsV2)
+        #expect(peerSnap.callsV2Configured)
+        #expect(peerSnap.supportsWholeTabService)
+        #expect(peerSnap.wholeTabServiceConfigured)
+
+        // 2. Non-WebRTC page (empty meetings, zero call signals).
+        try sendPipe([
+            "type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []
+        ], to: control)
+        try await waitForFrame("status")
+
+        try sendPipe(["type": "meetings", "meetings": []], to: control)
+        try await waitForFrame("meetings")
+
+        // 3. Popup "Record this tab" starts an independent mode="tab" capture via BrowserAudioHost -> broker.
+        let startPacket: [String: Any] = [
+            "type": "start", "version": 1, "independent": true, "mode": "tab",
+            "microphone": false, "captureLocal": false,
+            "captureId": "tab-popup-7", "timelineOriginMs": 1_700_000_000_000,
+            "title": "YouTube video", "features": ["source-outcomes-v1"]
+        ]
+        #expect(BrowserAudioHost.usesBroker(try JSONSerialization.data(withJSONObject: startPacket)))
+
+        let audio = try PipeEndpoint(root: root, role: .audio, browser: "Chrome")
+        try sendPipe(startPacket, to: audio)
+        let started = try receivePipe(audio)
+        #expect(started["type"]?.string == "started")
+        let (owner, startInfo) = try #require(await createdIter.next())
+        #expect(startInfo.mode == "tab")
+        #expect(startInfo.microphone == false)
+        #expect(startInfo.captureLocal == false)
+
+        // Control status reports the whole-tab session on tab 7.
+        try sendPipe([
+            "type": "status", "recording": true, "tabId": 7, "path": NSNull(), "message": "Recording the whole tab",
+            "sessions": [[
+                "recording": true, "tabId": 7, "captureId": "tab-popup-7", "mode": "tab",
+                "pageState": "present", "tracks": 1, "path": NSNull(), "message": "Recording the whole tab"
+            ]]
+        ], to: control)
+        try await waitForFrame("status")
+
+        // Attach spectrogram observer and stream kind="tab" audio over the real audio pipe.
+        let spectroClock = VirtualClock()
+        let spectrogram = SpectrogramSession(clock: { spectroClock.read() })
+        spectrogram.setVisible(true)
+        owner.pcmObservers.set(spectrogram)
+
+        try sendPipe([
+            "type": "track", "id": "tab-wire-7", "label": "Tab audio", "kind": "tab",
+            "sampleRate": 48_000, "channels": 2, "sourceTrackId": "tab-src-7"
+        ], to: audio)
+        #expect(try receivePipe(audio)["type"]?.string == "ack")
+
+        // Non-tab tracks on a whole-tab capture are refused with code "source", and the capture continues.
+        for badKind in ["remote", "local", "media", "microphone", "system", "application"] {
+            try sendPipe([
+                "type": "track", "id": "bad-\(badKind)", "label": "Bad", "kind": badKind,
+                "sampleRate": 48_000, "channels": 1, "sourceTrackId": "bad-src-\(badKind)"
+            ], to: audio)
+            let refusal = try receivePipe(audio)
+            #expect(refusal["type"]?.string == "error", "Kind \(badKind) must be refused on whole-tab capture")
+            #expect(refusal["code"]?.string == "source")
+            #expect(refusal["scope"]?.string == "source")
+        }
+
+        // Stream 1 second of 440 Hz tone in 100 ms chunks on kind="tab".
+        let chunkPCM = tone(frames: 4800, channels: 2, sampleRate: 48_000).base64EncodedString()
+        for seq in 0..<10 {
+            let offsetMs = Double(seq) * 100.0
+            spectroClock.set(offsetMs + 100.0)
+            try sendPipe([
+                "type": "audio", "id": "tab-wire-7", "sequence": seq, "offsetMs": offsetMs, "pcm": chunkPCM
+            ], to: audio)
+            #expect(try receivePipe(audio)["type"]?.string == "ack")
+        }
+
+        // 4. Advance injected clock past 10_000 ms (12_000 ms total) with zero call signals:
+        // service must NOT emit any stop or discard.
+        for _ in 0..<6 {
+            clock.advance(by: 2_000)
+            service.tickHeartbeats()
+        }
+        #expect(actions.get().isEmpty, "Whole-tab capture must never receive calls-v2 stop/discard across >= 10_000 ms")
+        #expect(owner.snapshot.phase == .recording)
+        #expect(owner.snapshot.browserAlive)
+
+        // Verify live "others" spectrogram received non-zero energy from kind="tab" and zero "me" columns.
+        let spectroFrame = await drain(spectrogram, at: 1_200.0)
+        #expect(!spectroFrame.others.isEmpty, "kind='tab' must feed the 'others' spectrogram lane")
+        #expect(spectroFrame.others.contains { $0.bands.contains { $0 > 0 } })
+        #expect(spectroFrame.me.isEmpty, "Whole-tab with microphone=false must not emit 'me' spectrogram columns")
+        owner.pcmObservers.set(nil)
+
+        // 5. Clean popup Stop (recordRequest action="stop") emits user Stop and retains the recording.
+        try sendPipe([
+            "type": "recordRequest", "requestId": "popup-stop-1", "tabId": 7, "action": "stop", "captureId": "tab-popup-7"
+        ], to: control)
+        var sawResult = false
+        var sawStopCmd = false
+        for _ in 0..<4 {
+            let msg = try receivePipe(control)
+            if msg["type"]?.string == "recordRequestResult" {
+                #expect(msg["requestId"]?.string == "popup-stop-1")
+                #expect(msg["ok"]?.bool == true)
+                sawResult = true
+            } else if msg["type"]?.string == "command" && msg["action"]?.string == "stop" {
+                #expect(msg["tabId"]?.int == 7)
+                #expect(msg["reason"]?.string == "user")
+                sawStopCmd = true
+            }
+            if sawResult && sawStopCmd { break }
+        }
+        #expect(sawResult && sawStopCmd)
+        #expect(actions.get().contains { _, action in
+            if case .stop(tabId: 7, reason: .user, atMs: _) = action { return true }
+            return false
+        })
+
+        // Audio host finishes cleanly with reason="user" and retains the saved tab track.
+        try sendPipe(["type": "stop", "captureId": "tab-popup-7", "reason": "user"], to: audio)
+        let stopped = try receivePipe(audio)
+        #expect(stopped["type"]?.string == "stopped")
+        #expect(owner.snapshot.phase == .saved)
+        let savedTrack = try #require(owner.snapshot.manifest.tracks.first { $0.kind == "tab" })
+        #expect(savedTrack.frames == 48_000)
+        #expect(owner.snapshot.manifest.events?.last(where: { $0.type == "end" })?.reason == "user")
+    }
+
+    @Test func brokerRefusesInvalidWholeTabStartsAndFinalizesLostWithoutFallback() async throws {
+        let root = try tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        let recordsDir = root.appendingPathComponent("records", isDirectory: true)
+        try FileManager.default.createDirectory(at: recordsDir, withIntermediateDirectories: true)
+
+        let createdStream = AsyncStream<OwnedBrowserCapture>.makeStream()
+        var createdIter = createdStream.stream.makeAsyncIterator()
+        let broker = BrowserAudioBroker(
+            make: { title, mic, captureLocal in
+                try OwnedBrowserCapture(parent: recordsDir, title: title, microphone: mic, browser: true, captureLocal: captureLocal, managedBrowser: true)
+            },
+            created: { owner, _ in
+                createdStream.continuation.yield(owner)
+            },
+            stopNative: { _, reply in reply(nil) }
+        )
+        let service = BrowserControlService(changed: { _ in }, completed: { _, _ in }, audio: broker)
+        try service.start(root: root); defer {
+            service.stop()
+            createdStream.continuation.finish()
+        }
+
+        // All invalid mode="tab" starts from whole-tab-lifecycle-vectors.json must be refused before reserving anything.
+        let invalidStarts: [(String, [String: Any])] = [
+            ("microphone-true", ["type": "start", "version": 1, "independent": true, "mode": "tab", "microphone": true, "captureLocal": false, "captureId": "bad-1", "timelineOriginMs": 1_700_000_000_000]),
+            ("microphone-absent", ["type": "start", "version": 1, "independent": true, "mode": "tab", "captureLocal": false, "captureId": "bad-2", "timelineOriginMs": 1_700_000_000_000]),
+            ("captureLocal-true", ["type": "start", "version": 1, "independent": true, "mode": "tab", "microphone": false, "captureLocal": true, "captureId": "bad-3", "timelineOriginMs": 1_700_000_000_000]),
+            ("captureLocal-absent", ["type": "start", "version": 1, "independent": true, "mode": "tab", "microphone": false, "captureId": "bad-4", "timelineOriginMs": 1_700_000_000_000]),
+            ("requestId-present", ["type": "start", "version": 1, "independent": true, "mode": "tab", "microphone": false, "captureLocal": false, "requestId": "ask-1", "captureId": "bad-5", "timelineOriginMs": 1_700_000_000_000]),
+        ]
+        for (label, packet) in invalidStarts {
+            let conn = try PipeEndpoint(root: root, role: .audio, browser: "Chrome")
+            try sendPipe(packet, to: conn)
+            let reply = try receivePipe(conn)
+            #expect(reply["type"]?.string == "error", "Expected error for \(label)")
+            #expect(reply["code"]?.string == "source", "Expected code=source for \(label)")
+        }
+        #expect(broker.activeCaptures.isEmpty)
+        #expect(broker.retainedCaptureIDs.isEmpty)
+
+        // Valid whole-tab start followed by failureReason="lost" finalizes as .error with no stand-in / fallback.
+        let validConn = try PipeEndpoint(root: root, role: .audio, browser: "Chrome")
+        try sendPipe([
+            "type": "start", "version": 1, "independent": true, "mode": "tab",
+            "microphone": false, "captureLocal": false,
+            "captureId": "tab-lost-1", "timelineOriginMs": 1_700_000_000_000,
+            "title": "Lost tab", "features": ["source-outcomes-v1"]
+        ], to: validConn)
+        #expect(try receivePipe(validConn)["type"]?.string == "started")
+        let owner = try #require(await createdIter.next())
+
+        try sendPipe(["type": "stop", "captureId": "tab-lost-1", "failureReason": "lost"], to: validConn)
+        let stopped = try receivePipe(validConn)
+        #expect(stopped["type"]?.string == "stopped")
+        #expect(owner.snapshot.phase == .saved)
+        #expect(owner.snapshot.manifest.events?.last(where: { $0.type == "end" })?.reason == "error")
+        #expect(broker.standInIdentity(owner) == nil, "Whole-tab loss must never register a resume stand-in")
+    }
+
+    @Test func controlServiceNegotiatesWholeTabAloneAndHandlesAppStopRetention() async throws {
+        let root = try tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        let recordsDir = root.appendingPathComponent("records", isDirectory: true)
+        try FileManager.default.createDirectory(at: recordsDir, withIntermediateDirectories: true)
+
+        let latestPeers = Box<[BrowserControlPeerSnapshot]>([])
+        let createdStream = AsyncStream<OwnedBrowserCapture>.makeStream()
+        var createdIter = createdStream.stream.makeAsyncIterator()
+        let framesStream = AsyncStream<String?>.makeStream()
+        var framesIter = framesStream.stream.makeAsyncIterator()
+
+        func waitForFrame(_ expected: String) async throws {
+            while let kind = await framesIter.next() {
+                if kind == expected { return }
+            }
+            Issue.record("Timed out waiting for control frame \(expected)")
+        }
+
+        let broker = BrowserAudioBroker(
+            make: { title, mic, captureLocal in
+                try OwnedBrowserCapture(parent: recordsDir, title: title, microphone: mic, browser: true, captureLocal: captureLocal, managedBrowser: true)
+            },
+            created: { owner, _ in createdStream.continuation.yield(owner) },
+            stopNative: { _, reply in reply(nil) }
+        )
+        let service = BrowserControlService(
+            changed: { peers in latestPeers.set(peers) },
+            completed: { _, _ in },
+            audio: broker,
+            received: { kind in framesStream.continuation.yield(kind) }
+        )
+        try service.start(root: root); defer {
+            service.stop()
+            createdStream.continuation.finish()
+            framesStream.continuation.finish()
+        }
+
+        // Peer offering whole-tab-service-v1 without calls-v2 gets configure: ["whole-tab-service-v1"].
+        let control = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        try sendPipe([
+            "type": "hello", "version": 1,
+            "capabilities": ["independent-sessions-v1", "whole-tab-service-v1", "multi-stream-v1", "page-state-v1"]
+        ], to: control)
+        let configure = try receivePipe(control)
+        #expect(configure["type"]?.string == "configure")
+        #expect(configure["capabilities"]?.array == [.string("whole-tab-service-v1")])
+
+        try sendPipe(["type": "configured", "capabilities": ["whole-tab-service-v1"]], to: control)
+        try await waitForFrame("configured")
+        let peerSnap = try #require(latestPeers.get().first)
+        #expect(!peerSnap.callsV2Configured)
+        #expect(peerSnap.wholeTabServiceConfigured)
+
+        // Start a whole-tab capture and report it in status.
+        let audio = try PipeEndpoint(root: root, role: .audio, browser: "Chrome")
+        try sendPipe([
+            "type": "start", "version": 1, "independent": true, "mode": "tab",
+            "microphone": false, "captureLocal": false,
+            "captureId": "tab-app-stop-9", "timelineOriginMs": 1_700_000_000_000,
+            "title": "App stop tab", "features": ["source-outcomes-v1"]
+        ], to: audio)
+        #expect(try receivePipe(audio)["type"]?.string == "started")
+        let owner = try #require(await createdIter.next())
+
+        try sendPipe([
+            "type": "status", "recording": true, "tabId": 9, "path": NSNull(), "message": "Recording",
+            "sessions": [[
+                "recording": true, "tabId": 9, "captureId": "tab-app-stop-9", "mode": "tab",
+                "pageState": "present", "tracks": 1, "path": NSNull(), "message": "Recording"
+            ]]
+        ], to: control)
+        try await waitForFrame("status")
+
+        // App-side Stop sends control stop command with reason="user" and retains the recording.
+        service.stopMeeting(BrowserMeetingKey(peer: peerSnap.id, tabID: 9), captureID: "tab-app-stop-9", userInitiated: true, reason: .user)
+        let stopCmd = try receivePipe(control)
+        #expect(stopCmd["type"]?.string == "command")
+        #expect(stopCmd["action"]?.string == "stop")
+        #expect(stopCmd["tabId"]?.int == 9)
+        #expect(stopCmd["reason"]?.string == "user")
+
+        try sendPipe(["type": "stop", "captureId": "tab-app-stop-9", "reason": "user"], to: audio)
+        #expect(try receivePipe(audio)["type"]?.string == "stopped")
+        #expect(owner.snapshot.phase == .saved)
+        #expect(owner.snapshot.manifest.events?.last(where: { $0.type == "end" })?.reason == "user")
     }
 }

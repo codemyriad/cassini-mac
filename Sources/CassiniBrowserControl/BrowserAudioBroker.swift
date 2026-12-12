@@ -351,6 +351,7 @@ private final class AudioPeer: @unchecked Sendable {
     private var sourceOutcomes = false
     private var captureID: String?
     private var resumed = false
+    private var wholeTab = false
     private var timelineOriginMs: Int?
     /// PCM_STALE_AFTER for this transport (D52.5: every frame on it counts).
     private let liveness = NSLock()
@@ -495,9 +496,20 @@ private final class AudioPeer: @unchecked Sendable {
                 }
                 let mode = try string(json,"mode",optional:true)
                 guard mode == nil || mode!.unicodeScalars.count <= 32 else { throw BrowserProtocolError("source","Invalid recording mode.") }
+                if mode == "tab" {
+                    guard json["requestId"] == nil else {
+                        throw BrowserProtocolError("source","Whole-tab start must not carry a requestId.")
+                    }
+                    guard json["microphone"]?.bool == false else {
+                        throw BrowserProtocolError("source","Whole-tab start requires microphone: false.")
+                    }
+                    guard json["captureLocal"]?.bool == false else {
+                        throw BrowserProtocolError("source","Whole-tab start requires captureLocal: false.")
+                    }
+                }
                 let (capture,_) = try broker.begin(.init(captureID:id,timelineOriginMs:origin,microphone:mic,captureLocal:captureLocal,callGeneration:generation,documentGeneration:json["documentGeneration"]?.string,requestID:json["requestId"],mode:mode),title:try string(json,"title",optional:true) ?? "Browser recording",peer:connection.peer.id,browser:connection.peer.browserInstance)
                 originUptime = ProcessInfo.processInfo.systemUptime - (Date().timeIntervalSince1970*1000 - Double(origin))/1000
-                owner = capture; captureID = id; timelineOriginMs = origin; watch(id)
+                owner = capture; captureID = id; timelineOriginMs = origin; wholeTab = (mode == "tab"); watch(id)
                 var fields: [(String,JSON)] = [("type",.string("started")),("path",.string(capture.snapshot.directory.path))]
                 if features.contains("source-outcomes-v1") {
                     capture.enableSourceOutcomes(); sourceOutcomes = true
@@ -509,7 +521,11 @@ private final class AudioPeer: @unchecked Sendable {
                 switch type {
                 case "track":
                     // D61: clock facts copied as received; documentGeneration only feeds the watchdog.
-                    try owner.browserTrack(id:string(json,"id")!,label:string(json,"label",optional:true) ?? string(json,"kind")!,kind:string(json,"kind")!,sampleRate:integer(json["sampleRate"]),channels:integer(json["channels"]),
+                    let trackKind = try string(json,"kind")!
+                    if wholeTab && trackKind != "tab" {
+                        throw BrowserProtocolError("source","Whole-tab capture accepts only tab audio.")
+                    }
+                    try owner.browserTrack(id:string(json,"id")!,label:string(json,"label",optional:true) ?? trackKind,kind:trackKind,sampleRate:integer(json["sampleRate"]),channels:integer(json["channels"]),
                                            sourceTrackId:sourceOutcomes || json["sourceTrackId"]?.isNull == false ? string(json,"sourceTrackId",optional:true) : nil,
                                            labelSource:BrowserLabelSource.read(json["labelSource"]),
                                            clock:ClockFacts.parse(json))
@@ -543,11 +559,26 @@ private final class AudioPeer: @unchecked Sendable {
                     // PCM_STALE_AFTER and must not let the watchdog close the pipe under it.
                     accepted(frame)
                     if reason == "lost" {
-                        let cause = json["cause"]?.string.flatMap(BrowserCaptureLossCause.init(rawValue:))
-                        try owner.browserLost(atMs:lossTime,cause:cause)
-                        // The recording runs on in its fallback. Like an EOF, this loss makes it a
-                        // resume target now: the app may ask before the extension closes the pipe.
-                        registerLoss()
+                        if wholeTab, let broker {
+                            // SPEC-CONTROL whole-tab-service-v1: a capture failure ("lost") finalizes
+                            // the recording without starting a computer-sound fallback or resume target.
+                            let stopAt = lossTime
+                            owner.requestEnd(.error,atMs:stopAt)
+                            let done = DispatchSemaphore(value:0), outcome = FinishResult()
+                            Task {
+                                do { try await broker.finish(owner,problem:problem,reason:.error,atMs:stopAt); outcome.store(.success(())) }
+                                catch { outcome.store(.failure(error)) }
+                                done.signal()
+                            }
+                            guard done.wait(timeout:.now() + 60) == .success else { throw BrowserProtocolError("io","Recording is still saving.") }
+                            try outcome.get()
+                        } else {
+                            let cause = json["cause"]?.string.flatMap(BrowserCaptureLossCause.init(rawValue:))
+                            try owner.browserLost(atMs:lossTime,cause:cause)
+                            // The recording runs on in its fallback. Like an EOF, this loss makes it a
+                            // resume target now: the app may ask before the extension closes the pipe.
+                            registerLoss()
+                        }
                     }
                     else if let broker {
                         let stopAt = lossTime, endReason = terminal.flatMap(CaptureEndReason.init(rawValue:)) ?? .user
@@ -633,6 +664,12 @@ private final class AudioPeer: @unchecked Sendable {
         defer { broker?.transportClosed() }
         if resumed, let captureID { broker?.releaseResume(captureID:captureID,peer:connection.peer.id) }
         guard !completed, let owner else { return }
+        if wholeTab {
+            // Whole-tab captures never fall back to computer sound or become resume targets.
+            // Marking the transport lost lets BrowserCallPolicy/CaptureCollection finalize as .error.
+            try? owner.browserLost(atMs:lossTime)
+            return
+        }
         // A resumed transport's EOF keeps the native recording and its fallback (D33).
         try? owner.browserLost(atMs:lossTime)
         registerLoss()
