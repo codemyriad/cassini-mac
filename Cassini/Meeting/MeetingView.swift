@@ -227,13 +227,14 @@ struct MeetingView: View {
     private var transcriptContent: some View {
         LazyVStack(alignment: .leading, spacing: 14) {
             if !isTranscribing && meeting.canWriteDown && meeting.state.transcript == .none {
+                let stoppedPartial = meeting.isStoppedPartialTranscript
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(UXText.mac("imported.notTranscribed"))
+                    Text(stoppedPartial ? UXText.text("transcribing.stopped.line") : UXText.mac("imported.notTranscribed"))
                         .foregroundStyle(CassiniTheme.secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("transcript-not-transcribed")
-                    Button(UXText.text("common.writeDown")) {
+                        .accessibilityIdentifier(stoppedPartial ? "transcript-stopped-partial" : "transcript-not-transcribed")
+                    Button(stoppedPartial ? UXText.text("common.resume") : UXText.text("common.writeDown")) {
                         TranscriptionQueue.shared.writeDown(model)
                     }
                     .buttonStyle(PageSecondaryButtonStyle())
@@ -444,6 +445,15 @@ struct MeetingView: View {
                     clearFindScrollLock()
                     if reduceMotion { proxy.scrollTo(turn,anchor:.center) }
                     else { withAnimation { proxy.scrollTo(turn,anchor:.center) } }
+                }
+            }
+            .onChange(of: isTranscribing) { wasTranscribing, nowTranscribing in
+                guard wasTranscribing, !nowTranscribing else { return }
+                let window = TranscribingFocusSafety.libraryWindow
+                TranscribingFocusSafety.clearFallbackActionFocus(in: window)
+                Task { @MainActor in
+                    await Task.yield()
+                    TranscribingFocusSafety.clearFallbackActionFocus(in: window)
                 }
             }
             Group {

@@ -1,7 +1,109 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
 import CassiniLibrary
 import SwiftUI
 import IOKit.ps
+
+/// Keeps `Space` bound to audio Play/Pause when opening the details popover or hiding
+/// `TranscribingStatusView` on stop/finish (L-45 / D121).
+@MainActor enum TranscribingFocusSafety {
+    static let popoverWindowIdentifier = "cassini-transcribing-details-popover"
+    private static let protectedActionIDs: Set<String> = [
+        "meeting-write-down",
+        "meeting-stop-transcription",
+        "transcribing-details",
+        "transcribing-stop-keep-progress"
+    ]
+
+    static func clearPopoverInitialFocus(in window: NSWindow) {
+        window.setAccessibilityIdentifier(popoverWindowIdentifier)
+        window.initialFirstResponder = nil
+        if window.firstResponder is NSText { return }
+        if window.firstResponder !== window {
+            window.makeFirstResponder(nil)
+        }
+    }
+
+    /// Clears fallback button focus on the library window when `TranscribingStatusView`
+    /// stops or hides, without disturbing active text editing or sidebar navigation.
+    static func clearFallbackActionFocus(in window: NSWindow?) {
+        guard let window else { return }
+        if window.firstResponder is NSText || window.firstResponder is NSTableView {
+            return
+        }
+        if let button = window.firstResponder as? NSButton {
+            let id = button.accessibilityIdentifier()
+            if id.isEmpty || protectedActionIDs.contains(id) {
+                window.makeFirstResponder(nil)
+                return
+            }
+        }
+        if let focused = window.contentView?.accessibilityFocusedUIElement as? NSAccessibilityProtocol,
+           focused.accessibilityRole() == .button {
+            let id = focused.accessibilityIdentifier() ?? ""
+            if id.isEmpty || protectedActionIDs.contains(id) {
+                window.makeFirstResponder(nil)
+            }
+        }
+    }
+
+    static var libraryWindow: NSWindow? {
+        NSApp.windows.first { $0.accessibilityIdentifier() == "cassini-library-window" } ?? NSApp.keyWindow
+    }
+}
+
+/// Prevents the details `NSPopover` from auto-focusing `Stop and keep progress` on open
+/// while keeping `Tab` navigation and VoiceOver intact.
+private struct TranscribingPopoverFocusGuard: NSViewRepresentable {
+    func makeNSView(context: Context) -> GuardView { GuardView() }
+    func updateNSView(_ nsView: GuardView, context: Context) {}
+
+    final class GuardView: NSView {
+        private var keyObserver: NSObjectProtocol?
+        private var didClearOnKey = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            removeObserver()
+            didClearOnKey = false
+            guard let window else { return }
+            MainActor.assumeIsolated {
+                TranscribingFocusSafety.clearPopoverInitialFocus(in: window)
+            }
+            keyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self, weak window] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window, !self.didClearOnKey else { return }
+                    self.didClearOnKey = true
+                    TranscribingFocusSafety.clearPopoverInitialFocus(in: window)
+                    self.removeObserver()
+                }
+            }
+            DispatchQueue.main.async { [weak self, weak window] in
+                MainActor.assumeIsolated {
+                    guard let self, let window, !self.didClearOnKey else { return }
+                    TranscribingFocusSafety.clearPopoverInitialFocus(in: window)
+                }
+            }
+        }
+
+        private func removeObserver() {
+            if let keyObserver {
+                NotificationCenter.default.removeObserver(keyObserver)
+                self.keyObserver = nil
+            }
+        }
+
+        deinit {
+            if let keyObserver {
+                NotificationCenter.default.removeObserver(keyObserver)
+            }
+        }
+    }
+}
 
 /// Status belongs to the meeting pane; the Library keeps its compact row badge.
 struct TranscribingStatusView: View {
@@ -13,10 +115,17 @@ struct TranscribingStatusView: View {
     @State private var batteryPercentAtFinish: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var stageProgress: TranscriptionStageProgress? {
+        queue.progress(for: meeting.folder)
+    }
+
     private var presentation: TranscribingPresentation {
         .init(state:meeting.state, readOnly:meeting.metadataReadOnly,
               wordCount:meeting.transcriptItems.count, durationMs:meeting.durationMs,
               batteryPercentAtFinish:batteryPercentAtFinish,
+              progress:stageProgress,
+              hasPartialProgress:meeting.hasPartialTranscriptProgress,
+              retainedAudioDoneMs:meeting.retainedAudioDoneMs > 0 ? meeting.retainedAudioDoneMs : nil,
               language:UXText.language, locale:UXText.locale)
     }
     private var stopDisabled: Bool {
@@ -24,6 +133,12 @@ struct TranscribingStatusView: View {
     }
     private func stop() {
         showingDetails = false
+        let window = TranscribingFocusSafety.libraryWindow
+        TranscribingFocusSafety.clearFallbackActionFocus(in: window)
+        Task { @MainActor in
+            await Task.yield()
+            TranscribingFocusSafety.clearFallbackActionFocus(in: window)
+        }
         queue.stop(meeting)
     }
     var body: some View {
@@ -49,9 +164,14 @@ struct TranscribingStatusView: View {
                         .disabled(stopDisabled).accessibilityIdentifier("meeting-stop-transcription")
                 }
             }
-            // The workers do not expose a processed-audio fraction. An indeterminate
-            // bar avoids inventing a percentage from ETA or the last spoken word.
-            if reduceMotion {
+            if let fraction = presentation.progressFraction {
+                ProgressView(value: fraction, total: 1.0)
+                    .progressViewStyle(.linear)
+                    .tint(CassiniTheme.accent)
+                    .frame(height: 3)
+                    .accessibilityLabel(presentation.status)
+                    .accessibilityIdentifier("transcribing-progress-bar")
+            } else if reduceMotion {
                 Capsule().fill(CassiniTheme.chipFill).frame(height:3).accessibilityHidden(true)
             } else {
                 ProgressView().progressViewStyle(.linear).tint(CassiniTheme.accent)
@@ -70,18 +190,48 @@ struct TranscribingStatusView: View {
             }
     }
     private var statusText: Text {
-        if let eta = meeting.state.etaMinutes, eta > 0 {
-            return Text(UXText.text("transcribing.heading")).fontWeight(.semibold).foregroundColor(CassiniTheme.ink)
-                + Text(" · " + UXText.text("transcribing.eta.minutes",["n":String(eta)])).foregroundColor(CassiniTheme.ink2)
+        if let etaSubtitle = presentation.etaSubtitle {
+            return Text(presentation.heading).fontWeight(.semibold).foregroundColor(CassiniTheme.ink)
+                + Text(" · " + etaSubtitle).foregroundColor(CassiniTheme.ink2)
         }
         return Text(presentation.status).fontWeight(.semibold).foregroundColor(CassiniTheme.ink)
     }
+    @ViewBuilder
+    private func stepIcon(_ state: TranscribingPresentation.StepState) -> some View {
+        switch state {
+        case .done:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(CassiniTheme.accent)
+                .frame(width: 12, height: 12)
+                .accessibilityHidden(true)
+        case .active:
+            if reduceMotion {
+                Image(systemName: "circle.inset.filled")
+                    .font(.system(size: 11))
+                    .foregroundStyle(CassiniTheme.accent)
+                    .frame(width: 12, height: 12)
+                    .accessibilityHidden(true)
+            } else {
+                StatusSpinner(ink: CassiniTheme.accent, size: 11)
+                    .frame(width: 12, height: 12)
+                    .accessibilityHidden(true)
+            }
+        case .upcoming:
+            Image(systemName: "circle")
+                .font(.system(size: 10))
+                .foregroundStyle(CassiniTheme.ink3)
+                .frame(width: 12, height: 12)
+                .accessibilityHidden(true)
+        }
+    }
     private var details: some View {
         VStack(alignment:.leading, spacing:18) {
-            Text(UXText.text("transcribing.heading")).font(.headline).accessibilityAddTraits(.isHeader)
+            Text(presentation.heading).font(.headline).accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("transcribing-details-heading")
             Grid(alignment:.leading, horizontalSpacing:24, verticalSpacing:14) {
                 GridRow {
-                    metric("transcribing.stat.audioDone",value:presentation.audioDone)
+                    metric(presentation.primaryStatLabelKey, value:presentation.primaryStatValue)
                     metric("transcribing.stat.timeLeft",value:presentation.timeLeft)
                 }
                 GridRow {
@@ -90,13 +240,17 @@ struct TranscribingStatusView: View {
                 }
             }
             Divider()
-            // No stage is checked off without engine evidence. These are the
-            // shared pipeline labels, rather than a simulated sequence of timers.
-            ForEach(TranscribingPresentation.steps,id:\.self) { step in
-                HStack(spacing:8) {
-                    Image(systemName:"circle").font(.system(size:9)).accessibilityHidden(true)
-                    Text(UXText.text(step))
-                }.foregroundStyle(CassiniTheme.ink2)
+            VStack(alignment:.leading, spacing:10) {
+                ForEach(presentation.visibleSteps) { step in
+                    HStack(spacing:8) {
+                        stepIcon(step.state)
+                        Text(UXText.text(step.key))
+                            .fontWeight(step.state == .active ? .semibold : .regular)
+                    }
+                    .foregroundStyle(step.state == .active ? CassiniTheme.ink : CassiniTheme.ink2)
+                    .accessibilityElement(children:.combine)
+                    .accessibilityIdentifier("transcribing-step-\(step.stage.rawValue)")
+                }
             }
             if presentation.canStop {
                 Button(UXText.text("transcribing.stopAndKeepProgress"),action:stop)
@@ -110,6 +264,7 @@ struct TranscribingStatusView: View {
                 .fixedSize(horizontal:false,vertical:true)
         }.padding(20).frame(width:340).font(.system(size:13))
             .foregroundStyle(CassiniTheme.ink).background(CassiniTheme.raised)
+            .background(TranscribingPopoverFocusGuard())
             .accessibilityElement(children:.contain)
             .accessibilityLabel(UXText.text("transcribing.details.a11y"))
             .accessibilityIdentifier("transcribing-details-popover")
