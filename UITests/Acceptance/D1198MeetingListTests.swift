@@ -104,8 +104,8 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             XCTAssertTrue(waitFor({ cards.count >= 2 }, timeout: 20), app.debugDescription)
 
             let unselected = cards.element(boundBy: 1)
-            let beforeShot = attachWindowScreenshot(window, name: "b19-item12-before-\(scheme)")
             let windowFrame = window.frame
+            let beforeShot = attachWindowScreenshot(window, name: "b19-item12-before-\(scheme)")
             let beforeImg = try PixelImage(screenshot: beforeShot, windowFrame: windowFrame)
             let rowRect = beforeImg.windowRect(for: unselected.frame)
             let scanRect = rowRect.insetBy(dx: 4, dy: 0)
@@ -118,15 +118,11 @@ final class D1198MeetingListTests: AcceptanceTestCase {
                 width: (drawnX.map { $0.right - $0.left }) ?? rowRect.width,
                 height: max(1, rowRect.height - 6)
             )
-            // Keep ring sampling within the right-clicked row's vertical bounds so it
-            // never bleeds into the adjacent selected card's accent-blue border.
-            let bandMinY = rowRect.minY
-            let bandMaxY = rowRect.maxY
             let ringBands: [CGRect] = [
-                CGRect(x: cardRect.minX - 6, y: bandMinY, width: 8, height: max(1, bandMaxY - bandMinY)),
-                CGRect(x: cardRect.maxX - 2, y: bandMinY, width: 8, height: max(1, bandMaxY - bandMinY)),
-                CGRect(x: cardRect.minX - 6, y: bandMinY, width: cardRect.width + 12, height: max(1, (cardRect.minY + 3) - bandMinY)),
-                CGRect(x: cardRect.minX - 6, y: cardRect.maxY - 3, width: cardRect.width + 12, height: max(1, bandMaxY - (cardRect.maxY - 3))),
+                CGRect(x: cardRect.minX - 6, y: cardRect.minY - 6, width: 8, height: cardRect.height + 12),
+                CGRect(x: cardRect.maxX - 2, y: cardRect.minY - 6, width: 8, height: cardRect.height + 12),
+                CGRect(x: cardRect.minX - 6, y: cardRect.minY - 6, width: cardRect.width + 12, height: 8),
+                CGRect(x: cardRect.minX - 6, y: cardRect.maxY - 2, width: cardRect.width + 12, height: 8),
             ]
 
             unselected.rightClick()
