@@ -9,7 +9,9 @@ test('healthy source transport and unknown call evidence explain the listen-only
   const result=status([{tabId:7,state:'ready'}],{tabEvidence:{tabId:7,
     callEvidence:{state:'unknown',reason:'unverified'},captureCapability:{kind:'separated',assurance:'observed'}}});
   const view=popupState(result,tab);
-  assert.equal(view.title,'Interactive session is unverified');assert.match(view.description,/microphone is not sending.*listen-only.*record manually/);
+  assert.equal(view.title,'Interactive session is unverified');assert.match(view.description,/muted or listen-only, or nobody else has spoken yet.*record manually/);
+  // Teams sends no remote audio while nobody else speaks: never blame a microphone that may be sending.
+  assert.doesNotMatch(view.description,/microphone is not sending/);
   assert.equal(view.reloadTabId,null);assert.equal(view.connected,true);
   result.tabEvidence.callEvidence={state:'active',reason:'activeCall'};
   assert.equal(popupState(result,tab).title,'Interactive media session detected');
@@ -217,6 +219,15 @@ test('a whole-tab capture started from the popup stops directly, even with no ap
   assert.equal(saving.record.enabled,false,'no second stop while saving');
 });
 
+test('D-1417: a whole-tab capture on a page with no call shows the capture, never "No call in progress"',async()=>{
+  const {popupState}=await state;
+  const result=status([],{recording:true,tabId:7,tracks:1,mode:'tab',captureId:'capture-A',appRecording:'available',
+    tabEvidence:{tabId:7,transport:{page:'ready',documentStart:true},callEvidence:{state:'inactive',reason:'noCall'},captureCapability:{kind:'unknown',assurance:'unknown'}}});
+  const view=popupState(result,tab);
+  assert.equal(view.title,'Browser capture is active');assert.equal(view.tone,'good');
+  assert.equal(view.record.direct,true);assert.equal(view.record.captureId,'capture-A');assert.equal(view.fallback,null);
+});
+
 // PR #108 review: the card follows what the worker really has for the tab.
 const evidenceFor = (extra = {}) => ({tabEvidence: {tabId: 7, transport: {page: 'ready', documentStart: false}, callEvidence: {state: 'unknown', reason: 'unverified'}, captureCapability: {kind: 'separated', assurance: 'observed'}}, ...extra});
 
@@ -279,4 +290,27 @@ test('an ended call says no call is in progress instead of offering to record it
     assert.equal(view.title,'No call in progress',connection);assert.notEqual(view.tone,'good');
     assert.doesNotMatch(view.description,/start recording this tab/i);
   }
+});
+
+test('withheld site access explains the required setting and removes the reload action',async()=>{
+ const {popupState}=await state;
+ const view=popupState(status([{tabId:7,state:'reloadRequired'}],{siteAccess:false}),tab);
+ assert.equal(view.reloadTabId,null);assert.match(view.title,/Allow Cassini/);
+ assert.match(view.description,/site access/);
+});
+
+test('an autoplay retry offers the meeting-page action and the fallback discloses microphone coverage',async()=>{
+ const {popupState}=await state;
+ const recording=status([],{recording:true,tabId:7,failedSources:['source'],audioBlocked:true});
+ assert.match(popupState(recording,tab).description,/Click in the meeting page/);
+ assert.match(popupState(status([]),tab).fallback.hint,/microphone is excluded/);
+});
+
+test('unverified outgoing audio explains the missing microphone provenance locally',async()=>{
+ const {popupState}=await state;
+ const result=status([{tabId:7,state:'ready'}],{tabEvidence:{tabId:7,unverifiedMicSenderObserved:true,
+   callEvidence:{state:'unknown',reason:'unverified'},captureCapability:{kind:'separated',assurance:'observed'}}});
+ const view=popupState(result,tab);
+ assert.equal(view.title,'Interactive session is unverified');
+ assert.match(view.description,/could not verify its microphone source/);
 });

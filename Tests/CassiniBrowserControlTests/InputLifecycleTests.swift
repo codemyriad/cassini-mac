@@ -119,22 +119,6 @@ final class InputLifecycleTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(event.me,false); XCTAssertEqual(event.others,true)
         try await inputs.stop(); try await owner.finish()
     }
-    @MainActor func testSignalStopBetweenEligibilityCheckAndDriverStartIsAtomic() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("D74-open-"+UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at:root) }
-        let owner = try OwnedBrowserCapture(parent:root,title:"Signal open boundary",microphone:false,browser:false)
-        let origin = AVAudioTime.hostTime(forSeconds:ProcessInfo.processInfo.systemUptime)
-        let mic = GeneratedInput("microphone",origin:origin), system = GeneratedInput("system",origin:origin)
-        let gate = BrowserSignalInputGate(); gate.update(true)
-        let inputs = CaptureInputLifecycle(capture:owner,originHostTime:origin,microphone:{ mic },system:{ system },failure:{ _ in },admission:{
-            // Evidence/Stop wins after the last eligibility check but before the
-            // actual driver call. A separate boolean check cannot fence this race.
-            gate.update(false); return true
-        },inputGate:gate)
-        do { try await inputs.start(); XCTFail("Expected canceled admission") } catch { XCTAssertTrue(error is CancellationError) }
-        XCTAssertEqual(system.starts,0); XCTAssertTrue(owner.snapshot.manifest.tracks.isEmpty)
-        try await inputs.stop(); try await owner.finish()
-    }
     @MainActor func testSignalPermissionCompletionRevalidatesEndUnknownAndStopBeforeAnyInput() async throws {
         for transition in ["unknown","inactive","stop"] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("D74-"+UUID().uuidString)

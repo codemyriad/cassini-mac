@@ -66,6 +66,10 @@ public struct BrowserCallPolicy: Sendable {
     /// heard latches only on rows of that generation (any generation while it is nil).
     public var resumeCapture: Bool
     public var callGeneration: String?
+    /// `calls-v2` (D-1444): when true, this capture's lifecycle is owned by `CallsV2Policy`;
+    /// legacy termination rules (`tabClosedGrace`, 120 s `browserReturnGrace`, 30 s `othersGoneGrace`)
+    /// are suppressed throughout control disconnects while fallback/restore/resume remain active.
+    public var suppressLegacyTermination: Bool
     private var heard: Bool, stopped = false
     private var ended: TimeInterval?, closed: TimeInterval?, missing: TimeInterval?
     private var previous: TimeInterval?, observedLoss: TimeInterval?
@@ -73,8 +77,18 @@ public struct BrowserCallPolicy: Sendable {
     private var askedOn: String?
     /// The control connection of a resume ask that `decide` holds until the fallback commits.
     private var heldAsk: String?
-    public init(resumeCapture: Bool = false, callGeneration: String? = nil, heard: Bool = false) {
+    public init(resumeCapture: Bool = false, callGeneration: String? = nil, heard: Bool = false, suppressLegacyTermination: Bool = false) {
         self.resumeCapture = resumeCapture; self.callGeneration = callGeneration; self.heard = heard
+        self.suppressLegacyTermination = suppressLegacyTermination
+    }
+
+    /// `calls-v2`: a reload-held recording continues into a new call on the same tab.
+    /// Adopts the new call generation and clears any prior resume-ask latch so audio
+    /// recovery can resume onto the continued call if the transport is lost.
+    public mutating func continueCall(callGeneration: String) {
+        self.callGeneration = callGeneration
+        askedOn = nil
+        heldAsk = nil
     }
 
     /// D49: a native stand-in that asked a call to resume it stays a plain native recording
@@ -213,10 +227,12 @@ public struct BrowserCallPolicy: Sendable {
         func stamp(_ value: TimeInterval?) -> TimeInterval? {
             guard let value, value.isFinite, value >= 0, value <= now else { return nil }; return value
         }
-        if o.page == .closed, closed == nil { closed = stamp(o.pageObservedAt) ?? now }
-        if let closed {
-            guard now - closed >= Self.tabClosedGrace else { return [] }
-            stopped = true; return [.stop(.tabClosed)]
+        if !suppressLegacyTermination {
+            if o.page == .closed, closed == nil { closed = stamp(o.pageObservedAt) ?? now }
+            if let closed {
+                guard now - closed >= Self.tabClosedGrace else { return [] }
+                stopped = true; return [.stop(.tabClosed)]
+            }
         }
         // Each producer loss is seeded once, so a present page that acknowledged it
         // cannot restart its deadline while the owner retains the stamp.
@@ -225,7 +241,7 @@ public struct BrowserCallPolicy: Sendable {
         if !o.controlAlive && o.pcmLive && o.transportAlive { missing = nil; ended = nil; return [] }
         // This precedes positive-source recovery: a page that returns after the deadline,
         // first seen by a delayed poll, stops as pageGone.
-        if let missing, now - missing >= Self.browserReturnGrace { stopped = true; return [.stop(.pageGone)] }
+        if !suppressLegacyTermination, let missing, now - missing >= Self.browserReturnGrace { stopped = true; return [.stop(.pageGone)] }
         // D52.4 Q3: a closed audio transport falls back at once, whatever the page state
         // or count. The rest of this step sees the fallback as committed.
         var actions: [Action] = [], source = source, reason = reason
@@ -270,7 +286,7 @@ public struct BrowserCallPolicy: Sendable {
             return actions
         }
         guard known else { ended = nil; return actions }
-        if heard {
+        if !suppressLegacyTermination, heard {
             if ended == nil { ended = now }
             if now - ended! >= Self.othersGoneGrace { stopped = true; return actions + [.stop(.callEnded)] }
         }

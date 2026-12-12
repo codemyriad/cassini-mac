@@ -47,7 +47,7 @@ public struct BrowserCompanionDiagnostics: Equatable, Sendable {
 }
 
 public struct BrowserTabHealth: Equatable, Sendable {
-    public enum Readiness: String, Sendable { case checking, ready, reloadRequired }
+    public enum Readiness: String, Sendable { case checking, ready, unavailable, reloadRequired }
     public let key: BrowserMeetingKey
     public let state: Readiness
     public let hookSeen: Bool?
@@ -57,7 +57,7 @@ public struct BrowserTabHealth: Equatable, Sendable {
 }
 
 public struct BrowserCompanionHealth: Equatable, Sendable {
-    public enum State: String, Sendable { case idle, checking, ready, reloadRequired }
+    public enum State: String, Sendable { case idle, checking, ready, unavailable, reloadRequired }
     public enum Connection: String, Sendable { case connected, disconnected }
     public let state: State
     public let nativeControl: Connection?
@@ -81,9 +81,10 @@ public struct BrowserCompanionHealth: Equatable, Sendable {
 }
 
 public extension BrowserControlPeerSnapshot {
-    /// Reload advice is actionable only on this capable peer's non-recording tabs.
+    /// Reload advice is actionable only on non-calls-v2 peers' non-recording tabs.
+    /// Under calls-v2, tabs never require reload.
     var reloadTabs: [BrowserTabHealth] {
-        guard supportsTabReadiness, let browserHealth else { return [] }
+        guard !callsV2Configured, supportsTabReadiness, let browserHealth else { return [] }
         let active = Set(captures.map(\.key))
         return browserHealth.reloadTabs.filter { !active.contains($0.key) }
     }

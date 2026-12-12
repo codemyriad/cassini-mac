@@ -116,12 +116,12 @@ final class CaptureProbeProcess: @unchecked Sendable {
     /// longer than the app's heartbeat allows) and resume-capture-v1 (no stage answers a resume).
     static let capabilities = ["independent-sessions-v1","sender-me-v1","call-evidence-v1","page-state-v1","multi-stream-v1"]
     func ready(active: Bool = true, interrupted: Bool = false) async throws {
-        let capabilities = Self.capabilities + (verified ? ["call-signals-v1","verified-auto-admission-v1"] : [])
+        let capabilities = Self.capabilities + (verified ? ["calls-v2"] : [])
         try await control.send(["type":"hello","version":1,"capabilities":capabilities])
         if verified {
             let configure = try await control.read()
-            try CaptureSelfTest.require(configure["type"]?.string == "configure","Verified profile requires negotiation")
-            try await control.send(["type":"configured","capabilities":["call-signals-v1","verified-auto-admission-v1"]])
+            try CaptureSelfTest.require(configure["type"]?.string == "configure","calls-v2 profile requires negotiation")
+            try await control.send(["type":"configured","capabilities":["calls-v2"]])
         }
         try await control.send(status(interrupted:interrupted))
         try await meetings(active)
@@ -129,15 +129,11 @@ final class CaptureProbeProcess: @unchecked Sendable {
     func meetings(_ active: Bool) async throws {
         var entry: [String:Any] = ["tabId":2,"title":title,"url":meetingURL,"sourceCount":active ? 1 : 0,"sourceCountKnown":countKnown,"heard":active,
                                    "pageState":pageState,"callGeneration":callGeneration]
-        if verified { entry["browserDocumentId"] = browserDocument; entry["documentGeneration"] = sourceDocument }
-        try await control.send(["type":"meetings","meetings":active || audio != nil ? [entry] : []])
         if verified {
-            let row: [String:Any] = ["tabId":2,"url":meetingURL,"documentGeneration":browserDocument,"sourceDocumentGeneration":sourceDocument,
-                "remoteAudio":"separated","callEvidence":["state":active ? "active" : "inactive","reason":active ? "activeCall" : "callEnded",
-                "adapter":["name":"Generated verified session","version":"1"],"callGeneration":callGeneration]]
-            try await control.send(["type":"callSignals","browserInstance":"generated-profile-"+callGeneration,"sequence":signalSequence,"tabs":[row]])
-            signalSequence += 1
+            entry["hook"] = "ready"
+            if active { entry["callId"] = callGeneration }
         }
+        try await control.send(["type":"meetings","meetings":active || audio != nil ? [entry] : []])
     }
     func status(interrupted: Bool = false) -> [String:Any] {
         var packet: [String:Any] = ["type":"status","recording":audio != nil,"tabId":audio == nil ? NSNull() : 2,"path":path as Any? ?? NSNull(),"message":"Fixture status"]

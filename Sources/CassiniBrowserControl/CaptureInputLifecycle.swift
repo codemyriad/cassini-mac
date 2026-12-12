@@ -43,7 +43,6 @@ private final class SourceChangeToken: @unchecked Sendable {
     private let system: @MainActor () -> any CaptureInput
     private let failure: @Sendable (String) -> Void
     private let admission: @MainActor () -> Bool
-    private let inputGate: BrowserSignalInputGate?
     private var inputs: [CaptureSide:Input] = [:]
     private var tail: Task<Void,Never>?
     private var closed = false
@@ -105,8 +104,7 @@ private final class SourceChangeToken: @unchecked Sendable {
                 failure: @escaping @Sendable (String) -> Void,
                 refused: @escaping @MainActor (CaptureSide,CaptureRefusal) -> Void = { _,_ in },
                 openBound: @escaping @Sendable () async -> Void = CaptureInputLifecycle.openBound,
-                admission: @escaping @MainActor () -> Bool = { true }, inputGate: BrowserSignalInputGate? = nil) {
-        self.inputGate = inputGate
+                admission: @escaping @MainActor () -> Bool = { true }) {
         self.admission = admission
         self.capture = capture; origin = originHostTime
         self.microphone = microphone; self.system = system; self.failure = failure
@@ -523,8 +521,7 @@ private final class SourceChangeToken: @unchecked Sendable {
     }
     private static func targetSampleRate(for side: CaptureSide) -> Double? { side == .me ? 48_000 : nil }
     private func startDriver(_ driver: any CaptureInput, sink: RecordingSink, failure: @escaping @Sendable (String) -> Void) throws {
-        if let inputGate { try inputGate.admit { try driver.start(sink:sink,failure:failure) } }
-        else { try driver.start(sink:sink,failure:failure) }
+        try driver.start(sink:sink,failure:failure)
     }
     private func begin(_ side: CaptureSide, driver: any CaptureInput, signal: FirstBufferSignal = FirstBufferSignal(), refusingAt atMs: Double? = nil) throws {
         guard admission(), capture.snapshot.phase == .recording else { throw CancellationError() }

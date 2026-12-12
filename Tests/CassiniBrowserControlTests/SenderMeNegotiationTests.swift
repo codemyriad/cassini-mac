@@ -6,17 +6,6 @@ import CassiniKit
 @testable import CassiniBrowserControl
 
 final class SenderMeNegotiationTests: XCTestCase, @unchecked Sendable {
-    func testVerifiedAdmissionPreservesBothNativeStartOwnershipModes() throws {
-        for captureLocal in [false,true] {
-            let store=BrowserAutomaticAdmissionStore()
-            let request=BrowserControlRequest(id:"manual",key:.init(peer:UUID(),tabID:2),action:.start,data:Data())
-            try store.issue(request,browser:nil,generation:"call-A",document:"hook-A",microphone:true,verifiedConfigured:false,deadline:nil)
-            let original=BrowserAudioStart(captureID:"capture",timelineOriginMs:1000,microphone:true,captureLocal:captureLocal,callGeneration:"call-A",documentGeneration:"hook-A",requestID:.string("manual"))
-            let accepted=try store.authorize(original,browser:nil)
-            XCTAssertEqual(accepted.captureLocal,captureLocal)
-        }
-    }
-
     func testOnlyHelloSenderMeCapabilityEnablesStartAndResumeLocalCapture() throws {
         for capability in [nil,"sender-me-v1-extra","sender-me-v1"] {
             for (resume,requestedLocal) in [(false,false),(true,false),(true,true)] {

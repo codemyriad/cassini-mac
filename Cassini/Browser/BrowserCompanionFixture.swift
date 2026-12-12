@@ -22,10 +22,13 @@ import CassiniBrowserControl
                 preconditionFailure("Synthetic companion health requires the packaged companion manifest")
             }
             let reload = kind.hasPrefix("health-reload")
-            var hello: [String:Any] = ["type":"hello","version":1,"capabilities":["independent-sessions-v1","multi-stream-v1"] + (kind == "health-reload-no-capability" ? [] : ["tab-readiness-v1"]),
+            var hello: [String:Any] = ["type":"hello","version":1,"capabilities":["independent-sessions-v1","multi-stream-v1","calls-v2"] + (kind == "health-reload-no-capability" ? [] : ["tab-readiness-v1"]),
                 "extensionVersion":kind == "health-outdated" ? "0.2.19" : currentVersion,"extensionInstance":"synthetic-English-instance"]
             if kind != "health-legacy" { hello["filesOk"] = kind != "health-files" }
             try registry.receive(JSONSerialization.data(withJSONObject:hello),from:peer)
+            if kind != "health-reload" && kind != "health-reload-no-action" && kind != "health-reload-active" && kind != "health-outdated" {
+                try registry.receive(JSONSerialization.data(withJSONObject:["type":"configured","capabilities":["calls-v2"]]),from:peer)
+            }
             var tab: [String:Any] = ["tabId":2,"state":"reloadRequired","hookSeen":true,"relayAlive":false]
             if kind != "health-reload-no-action" { tab["action"] = "reloadMeetingTab" }
             let health: [String:Any] = ["state":reload ? "reloadRequired" : kind == "health-ready" ? "ready" : "idle","worker":"ready","nativeControl":"connected",
