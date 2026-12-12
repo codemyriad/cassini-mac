@@ -707,6 +707,7 @@ public final class BrowserControlService: @unchecked Sendable {
         do {
             let message = try JSONParser.parse(data)
             try registry.receive(data,from:connection.peer.id)
+            syncWholeTabPeers()
             // heartbeat-v1: every inbound frame (pong included) refreshes liveness.
             if message["type"]?.string == "hello" {
                 let offered = message["capabilities"]?.array?.compactMap(\.string) ?? []
@@ -951,6 +952,20 @@ public final class BrowserControlService: @unchecked Sendable {
         }
     }
 
+    private func isWholeTabCapture(peer peerID: UUID, tabID: Int) -> Bool {
+        guard let peer = registry.snapshots.first(where: { $0.id == peerID }) else { return false }
+        return (peer.captures + peer.interrupted).contains { $0.key.tabID == tabID && $0.mode == "tab" }
+    }
+
+    private func syncWholeTabPeers() {
+        guard let audio else { return }
+        let configured = registry.snapshots.compactMap { snapshot -> BrowserPeer? in
+            guard snapshot.wholeTabServiceConfigured, let conn = connections[snapshot.id] else { return nil }
+            return conn.peer
+        }
+        audio.wholeTabPeersChanged(configured)
+    }
+
     private func applyCallsV2Actions(
         _ actions: [CallsV2Policy.Action],
         peer peerID: UUID,
@@ -1007,6 +1022,9 @@ public final class BrowserControlService: @unchecked Sendable {
                     }
                 }
             case let .stop(tabId, reason, _):
+                if reason != .user && isWholeTabCapture(peer: peerID, tabID: tabId) {
+                    continue
+                }
                 let meetingKey = BrowserMeetingKey(peer: peerID, tabID: tabId)
                 let isOrigin = originTabID == tabId
                 let recID = recordingID(for: peerID, tabID: tabId, explicit: isOrigin ? recordingIDOverride : nil)
@@ -1024,6 +1042,9 @@ public final class BrowserControlService: @unchecked Sendable {
                 onCallsV2Action(meetingKey, action, recID)
                 terminatedTabs.insert(tabId)
             case let .discard(tabId, _):
+                if isWholeTabCapture(peer: peerID, tabID: tabId) {
+                    continue
+                }
                 let meetingKey = BrowserMeetingKey(peer: peerID, tabID: tabId)
                 let isOrigin = originTabID == tabId
                 let recID = recordingID(for: peerID, tabID: tabId, explicit: isOrigin ? recordingIDOverride : nil)
@@ -1034,6 +1055,9 @@ public final class BrowserControlService: @unchecked Sendable {
                 onCallsV2Action(meetingKey, action, recID)
                 terminatedTabs.insert(tabId)
             case let .hold(tabId, _):
+                if isWholeTabCapture(peer: peerID, tabID: tabId) {
+                    continue
+                }
                 let meetingKey = BrowserMeetingKey(peer: peerID, tabID: tabId)
                 let isOrigin = originTabID == tabId
                 let recID = recordingID(for: peerID, tabID: tabId, explicit: isOrigin ? recordingIDOverride : nil)
@@ -1043,6 +1067,9 @@ public final class BrowserControlService: @unchecked Sendable {
                 }
                 onCallsV2Action(meetingKey, action, recID)
             case let .continueCall(tabId, callId, _):
+                if isWholeTabCapture(peer: peerID, tabID: tabId) {
+                    continue
+                }
                 let meetingKey = BrowserMeetingKey(peer: peerID, tabID: tabId)
                 let isOrigin = originTabID == tabId
                 let recID = recordingID(for: peerID, tabID: tabId, explicit: isOrigin ? recordingIDOverride : nil)
@@ -1159,6 +1186,7 @@ public final class BrowserControlService: @unchecked Sendable {
 
     private func disconnect(_ id: UUID, failure: String = "disconnected") {
         guard connections.removeValue(forKey:id) != nil else { return }
+        syncWholeTabPeers()
         heartbeats.removeValue(forKey:id)
         pendingMeetingsReconcile.removeValue(forKey:id)
         if let s = peerScopes[id], callsPolicies[s] != nil {

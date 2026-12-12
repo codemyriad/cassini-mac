@@ -141,7 +141,7 @@ import CassiniSpectrogram
             source:"browser",reason:"start",others:true,restoreReady:false,wholeTab:true) == nil)
     }
 
-    @Test func conformanceWholeTabLifecycleVectors() throws {
+    @Test func conformanceWholeTabLifecycleVectors() async throws {
         let repoRoot = URL(fileURLWithPath:#filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -155,6 +155,7 @@ import CassiniSpectrogram
             let name = try #require(item["name"]?.string)
             let steps = try #require(item["steps"]?.array)
             var policy = BrowserCallPolicy(resumeCapture:true,callGeneration:"call-1")
+            let hasCallsV2Steps = steps.contains { $0["callsV2"] != nil }
             for step in steps {
                 let atMs = try #require(step["atMs"]?.double)
                 let page: BrowserCallLifecycle.Page? = step["pageState"]?.string.flatMap(BrowserCallLifecycle.Page.init(rawValue:))
@@ -180,6 +181,96 @@ import CassiniSpectrogram
                 }
                 let expected = try #require(step["expect"]?.array).compactMap(\.string)
                 #expect(actual == expected,"Vector \(name) at \(atMs) ms: expected \(expected), got \(actual)")
+            }
+
+            if hasCallsV2Steps {
+                let tmp = try tempDir(); defer { try? FileManager.default.removeItem(at: tmp) }
+                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tmp.path)
+                let recordsDir = tmp.appendingPathComponent("records", isDirectory: true)
+                try FileManager.default.createDirectory(at: recordsDir, withIntermediateDirectories: true)
+
+                let clock = MonotonicMsClock()
+                let actions = Box<[(BrowserMeetingKey, CallsV2Policy.Action)]>([])
+                let framesStream = AsyncStream<String?>.makeStream()
+                var framesIter = framesStream.stream.makeAsyncIterator()
+                func waitForFrame(_ expected: String) async throws {
+                    while let kind = await framesIter.next() {
+                        if kind == expected { return }
+                    }
+                    Issue.record("Timed out waiting for control frame \(expected)")
+                }
+
+                let broker = BrowserAudioBroker(
+                    make: { title, mic, captureLocal in
+                        try OwnedBrowserCapture(parent: recordsDir, title: title, microphone: mic, browser: true, captureLocal: captureLocal, managedBrowser: true)
+                    },
+                    created: { _, _ in },
+                    stopNative: { _, reply in reply(nil) }
+                )
+                let service = BrowserControlService(
+                    changed: { _ in },
+                    completed: { _, _ in },
+                    audio: broker,
+                    clock: { clock.now() },
+                    received: { kind in framesStream.continuation.yield(kind) },
+                    onCallsV2Action: { key, action, _ in actions.mutate { $0.append((key, action)) } }
+                )
+                try service.start(root: tmp); defer {
+                    service.stop()
+                    framesStream.continuation.finish()
+                }
+                service.setAutoRecord(true, microphone: true)
+
+                let control = try PipeEndpoint(root: tmp, role: .control, browser: "Chrome")
+                try sendPipe([
+                    "type": "hello", "version": 1,
+                    "capabilities": ["independent-sessions-v1", "calls-v2", "whole-tab-service-v1", "multi-stream-v1", "page-state-v1"]
+                ], to: control)
+                _ = try receivePipe(control) // configure
+                try sendPipe(["type": "configured", "capabilities": ["calls-v2", "whole-tab-service-v1"]], to: control)
+                try await waitForFrame("configured")
+
+                try sendPipe([
+                    "type": "status", "recording": true, "tabId": 7, "path": NSNull(), "message": "Recording",
+                    "sessions": [[
+                        "recording": true, "tabId": 7, "captureId": "vec-tab-7", "mode": "tab",
+                        "pageState": "present", "tracks": 1, "path": NSNull(), "message": "Recording"
+                    ]]
+                ], to: control)
+                try await waitForFrame("status")
+
+                var lastMs: UInt64 = 0
+                for step in steps {
+                    let atMs = UInt64(try #require(step["atMs"]?.double))
+                    if atMs > lastMs {
+                        clock.advance(by: atMs - lastMs)
+                        lastMs = atMs
+                        service.tickHeartbeats()
+                    }
+                    guard let callsV2 = step["callsV2"] else { continue }
+                    if let event = callsV2["event"]?.string {
+                        if event == "callStarted", let callId = callsV2["callId"]?.string {
+                            try sendPipe(["type": "callStarted", "tabId": 7, "callId": callId], to: control)
+                            try await waitForFrame("callStarted")
+                        } else if event == "callEnded", let callId = callsV2["callId"]?.string {
+                            let reason = callsV2["reason"]?.string ?? "peersClosed"
+                            try sendPipe(["type": "callEnded", "tabId": 7, "callId": callId, "reason": reason], to: control)
+                            try await waitForFrame("callEnded")
+                        }
+                    } else if let snapVal = callsV2["snapshotCallId"] {
+                        let meetings: [[String: Any]]
+                        if let callId = snapVal.string {
+                            meetings = [["tabId": 7, "title": "Call", "url": "https://meet.example/abc", "sourceCount": 1, "heard": true, "callId": callId]]
+                        } else {
+                            meetings = [["tabId": 7, "title": "Tab", "url": "https://meet.example/abc", "sourceCount": 0, "heard": false]]
+                        }
+                        try sendPipe(["type": "meetings", "meetings": meetings], to: control)
+                        try await waitForFrame("meetings")
+                    }
+                    let expected = try #require(step["expect"]?.array).compactMap(\.string)
+                    #expect(expected.isEmpty)
+                    #expect(actions.get().isEmpty, "Vector \(name) callsV2 step at \(atMs) ms must emit no calls-v2 actions")
+                }
             }
         }
     }
@@ -532,6 +623,18 @@ import CassiniSpectrogram
 
         let createdStream = AsyncStream<OwnedBrowserCapture>.makeStream()
         var createdIter = createdStream.stream.makeAsyncIterator()
+        let framesStream = AsyncStream<String?>.makeStream()
+        var framesIter = framesStream.stream.makeAsyncIterator()
+        let completedOutcomes = Box<[BrowserControlOutcome]>([])
+        let latestPeers = Box<[BrowserControlPeerSnapshot]>([])
+
+        func waitForFrame(_ expected: String) async throws {
+            while let kind = await framesIter.next() {
+                if kind == expected { return }
+            }
+            Issue.record("Timed out waiting for control frame \(expected)")
+        }
+
         let broker = BrowserAudioBroker(
             make: { title, mic, captureLocal in
                 try OwnedBrowserCapture(parent: recordsDir, title: title, microphone: mic, browser: true, captureLocal: captureLocal, managedBrowser: true)
@@ -541,13 +644,91 @@ import CassiniSpectrogram
             },
             stopNative: { _, reply in reply(nil) }
         )
-        let service = BrowserControlService(changed: { _ in }, completed: { _, _ in }, audio: broker)
+        let service = BrowserControlService(
+            changed: { peers in latestPeers.set(peers) },
+            completed: { outcome, _ in completedOutcomes.mutate { $0.append(outcome) } },
+            audio: broker,
+            received: { kind in framesStream.continuation.yield(kind) }
+        )
         try service.start(root: root); defer {
             service.stop()
             createdStream.continuation.finish()
+            framesStream.continuation.finish()
         }
 
-        // All invalid mode="tab" starts from whole-tab-lifecycle-vectors.json must be refused before reserving anything.
+        let validTabStart: [String: Any] = [
+            "type": "start", "version": 1, "independent": true, "mode": "tab",
+            "microphone": false, "captureLocal": false,
+            "captureId": "tab-unconfigured", "timelineOriginMs": 1_700_000_000_000,
+            "title": "Unconfigured tab"
+        ]
+
+        // 1. not-configured-refused: no control connection at all must refuse mode="tab".
+        do {
+            let conn = try PipeEndpoint(root: root, role: .audio, browser: "Chrome")
+            try sendPipe(validTabStart, to: conn)
+            let reply = try receivePipe(conn)
+            #expect(reply["type"]?.string == "error")
+            #expect(reply["code"]?.string == "source")
+        }
+        #expect(broker.activeCaptures.isEmpty)
+        #expect(broker.retainedCaptureIDs.isEmpty)
+
+        // 2. Control connection offered whole-tab-service-v1 in hello, but has NOT sent configured yet.
+        var control: PipeEndpoint? = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        try sendPipe([
+            "type": "hello", "version": 1,
+            "capabilities": ["independent-sessions-v1", "calls-v2", "whole-tab-service-v1", "multi-stream-v1", "page-state-v1"]
+        ], to: control!)
+        _ = try receivePipe(control!) // configure
+        try await waitForFrame("hello")
+        do {
+            let conn = try PipeEndpoint(root: root, role: .audio, browser: "Chrome")
+            try sendPipe(validTabStart, to: conn)
+            let reply = try receivePipe(conn)
+            #expect(reply["type"]?.string == "error", "Must refuse before configured completes")
+            #expect(reply["code"]?.string == "source")
+        }
+        #expect(broker.activeCaptures.isEmpty)
+
+        // 3. Control connection configured calls-v2 ONLY (omitting whole-tab-service-v1) -> still refused.
+        try sendPipe(["type": "configured", "capabilities": ["calls-v2"]], to: control!)
+        try await waitForFrame("configured")
+        do {
+            let conn = try PipeEndpoint(root: root, role: .audio, browser: "Chrome")
+            try sendPipe(validTabStart, to: conn)
+            let reply = try receivePipe(conn)
+            #expect(reply["type"]?.string == "error", "Must refuse when whole-tab-service-v1 was not configured")
+            #expect(reply["code"]?.string == "source")
+        }
+        #expect(broker.activeCaptures.isEmpty)
+
+        // 4. Reconnect and complete whole-tab-service-v1 negotiation for Chrome.
+        control = nil
+        let configuredControl = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        try sendPipe([
+            "type": "hello", "version": 1,
+            "capabilities": ["independent-sessions-v1", "calls-v2", "whole-tab-service-v1", "multi-stream-v1", "page-state-v1"]
+        ], to: configuredControl)
+        _ = try receivePipe(configuredControl) // configure
+        try sendPipe(["type": "configured", "capabilities": ["calls-v2", "whole-tab-service-v1"]], to: configuredControl)
+        try await waitForFrame("configured")
+        try sendPipe([
+            "type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []
+        ], to: configuredControl)
+        try await waitForFrame("status")
+
+        // 5. Different browser (Microsoft Edge) has not configured whole-tab-service-v1 -> refused.
+        do {
+            let edgeConn = try PipeEndpoint(root: root, role: .audio, browser: "Microsoft Edge")
+            try sendPipe(validTabStart, to: edgeConn)
+            let reply = try receivePipe(edgeConn)
+            #expect(reply["type"]?.string == "error", "Another browser's negotiation must not authorize this peer")
+            #expect(reply["code"]?.string == "source")
+        }
+        #expect(broker.activeCaptures.isEmpty)
+
+        // 6. All invalid mode="tab" starts from whole-tab-lifecycle-vectors.json must be refused before reserving anything.
         let invalidStarts: [(String, [String: Any])] = [
             ("microphone-true", ["type": "start", "version": 1, "independent": true, "mode": "tab", "microphone": true, "captureLocal": false, "captureId": "bad-1", "timelineOriginMs": 1_700_000_000_000]),
             ("microphone-absent", ["type": "start", "version": 1, "independent": true, "mode": "tab", "captureLocal": false, "captureId": "bad-2", "timelineOriginMs": 1_700_000_000_000]),
@@ -565,7 +746,21 @@ import CassiniSpectrogram
         #expect(broker.activeCaptures.isEmpty)
         #expect(broker.retainedCaptureIDs.isEmpty)
 
-        // Valid whole-tab start followed by failureReason="lost" finalizes as .error with no stand-in / fallback.
+        // 7. pending-ask-is-never-claimed + lost finalization:
+        // Issue a pending host Start ask for tab 7, then admit a valid mode="tab" start on Chrome.
+        let peerID = try #require(latestPeers.get().last?.id)
+        try sendPipe([
+            "type": "meetings",
+            "meetings": [["tabId": 7, "title": "Call", "url": "https://meet.example/call", "sourceCount": 1, "heard": true, "callId": "call-ask"]]
+        ], to: configuredControl)
+        try await waitForFrame("meetings")
+
+        service.recordMeeting(BrowserMeetingKey(peer: peerID, tabID: 7), microphone: true)
+        let startCmd = try receivePipe(configuredControl)
+        #expect(startCmd["type"]?.string == "command")
+        #expect(startCmd["action"]?.string == "start")
+        let pendingRequestID = try #require(startCmd["requestId"]?.string)
+
         let validConn = try PipeEndpoint(root: root, role: .audio, browser: "Chrome")
         try sendPipe([
             "type": "start", "version": 1, "independent": true, "mode": "tab",
@@ -575,13 +770,57 @@ import CassiniSpectrogram
         ], to: validConn)
         #expect(try receivePipe(validConn)["type"]?.string == "started")
         let owner = try #require(await createdIter.next())
+        // The pending host ask was neither claimed nor answered by the whole-tab start.
+        #expect(completedOutcomes.get().isEmpty)
 
+        // Answering the pending ask by its own requestId still settles that exact ask.
+        try sendPipe(["type": "result", "requestId": pendingRequestID, "ok": false, "error": "busy"], to: configuredControl)
+        try await waitForFrame("result")
+        #expect(completedOutcomes.get().last?.requestID == pendingRequestID)
+
+        // failureReason="lost" finalizes as .error with no stand-in / fallback.
         try sendPipe(["type": "stop", "captureId": "tab-lost-1", "failureReason": "lost"], to: validConn)
         let stopped = try receivePipe(validConn)
         #expect(stopped["type"]?.string == "stopped")
         #expect(owner.snapshot.phase == .saved)
         #expect(owner.snapshot.manifest.events?.last(where: { $0.type == "end" })?.reason == "error")
         #expect(broker.standInIdentity(owner) == nil, "Whole-tab loss must never register a resume stand-in")
+
+        // 8. BrowserInstance isolation: a configured control peer for instA must not authorize instB.
+        let instA = BrowserInstance(pid: 40001, startSeconds: 1_700_000_100)
+        let instB = BrowserInstance(pid: 40002, startSeconds: 1_700_000_200)
+        let controlA = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: instA)
+        try sendPipe([
+            "type": "hello", "version": 1,
+            "capabilities": ["independent-sessions-v1", "whole-tab-service-v1", "multi-stream-v1", "page-state-v1"]
+        ], to: controlA)
+        _ = try receivePipe(controlA) // configure
+        try sendPipe(["type": "configured", "capabilities": ["whole-tab-service-v1"]], to: controlA)
+        try await waitForFrame("configured")
+
+        do {
+            let audioB = try PipeEndpoint(root: root, role: .audio, browser: "Chrome", browserInstance: instB)
+            try sendPipe([
+                "type": "start", "version": 1, "independent": true, "mode": "tab",
+                "microphone": false, "captureLocal": false,
+                "captureId": "tab-inst-b", "timelineOriginMs": 1_700_000_000_000
+            ], to: audioB)
+            let reply = try receivePipe(audioB)
+            #expect(reply["type"]?.string == "error", "Different BrowserInstance must be refused")
+            #expect(reply["code"]?.string == "source")
+        }
+        do {
+            let audioA = try PipeEndpoint(root: root, role: .audio, browser: "Chrome", browserInstance: instA)
+            try sendPipe([
+                "type": "start", "version": 1, "independent": true, "mode": "tab",
+                "microphone": false, "captureLocal": false,
+                "captureId": "tab-inst-a", "timelineOriginMs": 1_700_000_000_000
+            ], to: audioA)
+            #expect(try receivePipe(audioA)["type"]?.string == "started")
+            _ = try #require(await createdIter.next())
+            try sendPipe(["type": "stop", "captureId": "tab-inst-a", "reason": "user"], to: audioA)
+            #expect(try receivePipe(audioA)["type"]?.string == "stopped")
+        }
     }
 
     @Test func controlServiceNegotiatesWholeTabAloneAndHandlesAppStopRetention() async throws {
@@ -670,5 +909,218 @@ import CassiniSpectrogram
         #expect(try receivePipe(audio)["type"]?.string == "stopped")
         #expect(owner.snapshot.phase == .saved)
         #expect(owner.snapshot.manifest.events?.last(where: { $0.type == "end" })?.reason == "user")
+    }
+
+    @Test func pendingHostStartThenWholeTabStatusThenCallEndedDoesNotStopWholeTab() async throws {
+        let root = try tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        let recordsDir = root.appendingPathComponent("records", isDirectory: true)
+        try FileManager.default.createDirectory(at: recordsDir, withIntermediateDirectories: true)
+
+        let clock = MonotonicMsClock()
+        let latestPeers = Box<[BrowserControlPeerSnapshot]>([])
+        let actions = Box<[(BrowserMeetingKey, CallsV2Policy.Action)]>([])
+        let createdStream = AsyncStream<OwnedBrowserCapture>.makeStream()
+        var createdIter = createdStream.stream.makeAsyncIterator()
+        let framesStream = AsyncStream<String?>.makeStream()
+        var framesIter = framesStream.stream.makeAsyncIterator()
+
+        func waitForFrame(_ expected: String) async throws {
+            while let kind = await framesIter.next() {
+                if kind == expected { return }
+            }
+            Issue.record("Timed out waiting for control frame \(expected)")
+        }
+
+        let broker = BrowserAudioBroker(
+            make: { title, mic, captureLocal in
+                try OwnedBrowserCapture(parent: recordsDir, title: title, microphone: mic, browser: true, captureLocal: captureLocal, managedBrowser: true)
+            },
+            created: { owner, _ in createdStream.continuation.yield(owner) },
+            stopNative: { _, reply in reply(nil) }
+        )
+        let service = BrowserControlService(
+            changed: { peers in latestPeers.set(peers) },
+            completed: { _, _ in },
+            audio: broker,
+            clock: { clock.now() },
+            received: { kind in framesStream.continuation.yield(kind) },
+            onCallsV2Action: { key, action, _ in actions.mutate { $0.append((key, action)) } }
+        )
+        try service.start(root: root); defer {
+            service.stop()
+            createdStream.continuation.finish()
+            framesStream.continuation.finish()
+        }
+
+        let control = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        try sendPipe([
+            "type": "hello", "version": 1,
+            "capabilities": ["independent-sessions-v1", "calls-v2", "whole-tab-service-v1", "multi-stream-v1", "page-state-v1"]
+        ], to: control)
+        _ = try receivePipe(control) // configure
+        try sendPipe(["type": "configured", "capabilities": ["calls-v2", "whole-tab-service-v1"]], to: control)
+        try await waitForFrame("configured")
+        try sendPipe([
+            "type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []
+        ], to: control)
+        try await waitForFrame("status")
+        try sendPipe([
+            "type": "meetings",
+            "meetings": [["tabId": 7, "title": "Call", "url": "https://meet.example/call", "sourceCount": 1, "heard": true, "callId": "call-1"]]
+        ], to: control)
+        try await waitForFrame("meetings")
+
+        // 1. Host Start remains pending on tab 7 (CallsV2Policy now tracks tab 7 as recording call-1).
+        let peerID = try #require(latestPeers.get().first?.id)
+        service.recordMeeting(BrowserMeetingKey(peer: peerID, tabID: 7), microphone: true)
+        let pendingStart = try receivePipe(control)
+        #expect(pendingStart["type"]?.string == "command")
+        #expect(pendingStart["action"]?.string == "start")
+
+        // 2. Popup whole-tab capture starts on tab 7 and appears in status while host Start is still pending.
+        let audio = try PipeEndpoint(root: root, role: .audio, browser: "Chrome")
+        try sendPipe([
+            "type": "start", "version": 1, "independent": true, "mode": "tab",
+            "microphone": false, "captureLocal": false,
+            "captureId": "tab-popup-7", "timelineOriginMs": 1_700_000_000_000,
+            "title": "Whole tab"
+        ], to: audio)
+        #expect(try receivePipe(audio)["type"]?.string == "started")
+        let owner = try #require(await createdIter.next())
+
+        try sendPipe([
+            "type": "status", "recording": true, "tabId": 7, "path": NSNull(), "message": "Recording",
+            "sessions": [[
+                "recording": true, "tabId": 7, "captureId": "tab-popup-7", "mode": "tab",
+                "pageState": "present", "tracks": 1, "path": NSNull(), "message": "Recording"
+            ]]
+        ], to: control)
+        try await waitForFrame("status")
+
+        // 3. callEnded arrives for call-1: must NOT send a browser stop command or emit a non-user stop action.
+        try sendPipe(["type": "callEnded", "tabId": 7, "callId": "call-1", "reason": "peersClosed"], to: control)
+        try await waitForFrame("callEnded")
+        clock.advance(by: 15_000)
+        service.tickHeartbeats()
+        #expect(actions.get().isEmpty, "Non-user policy Stop must be filtered before reaching callbacks or browser")
+        #expect(owner.snapshot.phase == .recording)
+
+        // 4. Explicit user Stop STILL reaches the browser as the very first command after the pending Start
+        // (proving no callEnded stop command was queued ahead of it on the control pipe).
+        service.stopMeeting(BrowserMeetingKey(peer: peerID, tabID: 7), captureID: "tab-popup-7", userInitiated: true, reason: .user)
+        let stopCmd = try receivePipe(control)
+        #expect(stopCmd["type"]?.string == "command")
+        #expect(stopCmd["action"]?.string == "stop")
+        #expect(stopCmd["tabId"]?.int == 7)
+        #expect(stopCmd["captureId"]?.string == "tab-popup-7")
+        #expect(stopCmd["reason"]?.string == "user")
+
+        try sendPipe(["type": "stop", "captureId": "tab-popup-7", "reason": "user"], to: audio)
+        #expect(try receivePipe(audio)["type"]?.string == "stopped")
+        #expect(owner.snapshot.phase == .saved)
+    }
+
+    @Test func wholeTabRefusesNonTabTracksWithoutSourceOutcomesAndContinuesTabPCM() async throws {
+        let root = try tempDir(); defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        let recordsDir = root.appendingPathComponent("records", isDirectory: true)
+        try FileManager.default.createDirectory(at: recordsDir, withIntermediateDirectories: true)
+
+        let createdStream = AsyncStream<OwnedBrowserCapture>.makeStream()
+        var createdIter = createdStream.stream.makeAsyncIterator()
+        let framesStream = AsyncStream<String?>.makeStream()
+        var framesIter = framesStream.stream.makeAsyncIterator()
+
+        func waitForFrame(_ expected: String) async throws {
+            while let kind = await framesIter.next() {
+                if kind == expected { return }
+            }
+            Issue.record("Timed out waiting for control frame \(expected)")
+        }
+
+        let broker = BrowserAudioBroker(
+            make: { title, mic, captureLocal in
+                try OwnedBrowserCapture(parent: recordsDir, title: title, microphone: mic, browser: true, captureLocal: captureLocal, managedBrowser: true)
+            },
+            created: { owner, _ in createdStream.continuation.yield(owner) },
+            stopNative: { _, reply in reply(nil) }
+        )
+        let service = BrowserControlService(
+            changed: { _ in },
+            completed: { _, _ in },
+            audio: broker,
+            received: { kind in framesStream.continuation.yield(kind) }
+        )
+        try service.start(root: root); defer {
+            service.stop()
+            createdStream.continuation.finish()
+            framesStream.continuation.finish()
+        }
+
+        let control = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        try sendPipe([
+            "type": "hello", "version": 1,
+            "capabilities": ["independent-sessions-v1", "whole-tab-service-v1", "multi-stream-v1", "page-state-v1"]
+        ], to: control)
+        _ = try receivePipe(control) // configure
+        try sendPipe(["type": "configured", "capabilities": ["whole-tab-service-v1"]], to: control)
+        try await waitForFrame("configured")
+
+        // Start a whole-tab capture WITHOUT features (no source-outcomes-v1).
+        let audio = try PipeEndpoint(root: root, role: .audio, browser: "Chrome")
+        try sendPipe([
+            "type": "start", "version": 1, "independent": true, "mode": "tab",
+            "microphone": false, "captureLocal": false,
+            "captureId": "tab-no-features", "timelineOriginMs": 1_700_000_000_000,
+            "title": "Tab without features"
+        ], to: audio)
+        let started = try receivePipe(audio)
+        #expect(started["type"]?.string == "started")
+        #expect(started["features"] == nil)
+        let owner = try #require(await createdIter.next())
+
+        // Declare valid kind="tab" track and send initial PCM.
+        try sendPipe([
+            "type": "track", "id": "tab-wire-1", "label": "Tab audio", "kind": "tab",
+            "sampleRate": 48_000, "channels": 2
+        ], to: audio)
+        #expect(try receivePipe(audio)["type"]?.string == "ack")
+
+        let chunkPCM = tone(frames: 4800, channels: 2, sampleRate: 48_000).base64EncodedString()
+        for seq in 0..<2 {
+            try sendPipe([
+                "type": "audio", "id": "tab-wire-1", "sequence": seq, "offsetMs": Double(seq) * 100.0, "pcm": chunkPCM
+            ], to: audio)
+            #expect(try receivePipe(audio)["type"]?.string == "ack")
+        }
+
+        // Refuse every non-tab track kind without closing the audio transport.
+        for badKind in ["remote", "local", "media", "microphone", "system", "application"] {
+            try sendPipe([
+                "type": "track", "id": "bad-\(badKind)", "label": "Bad", "kind": badKind,
+                "sampleRate": 48_000, "channels": 1
+            ], to: audio)
+            let refusal = try receivePipe(audio)
+            #expect(refusal["type"]?.string == "error", "Kind \(badKind) must be refused")
+            #expect(refusal["code"]?.string == "source")
+        }
+
+        // Continued tab PCM after non-tab rejections must still be accepted on the same connection.
+        for seq in 2..<5 {
+            try sendPipe([
+                "type": "audio", "id": "tab-wire-1", "sequence": seq, "offsetMs": Double(seq) * 100.0, "pcm": chunkPCM
+            ], to: audio)
+            #expect(try receivePipe(audio)["type"]?.string == "ack")
+        }
+
+        #expect(owner.snapshot.phase == .recording)
+        #expect(owner.snapshot.browserAlive)
+
+        try sendPipe(["type": "stop", "captureId": "tab-no-features", "reason": "user"], to: audio)
+        #expect(try receivePipe(audio)["type"]?.string == "stopped")
+        #expect(owner.snapshot.phase == .saved)
+        let savedTrack = try #require(owner.snapshot.manifest.tracks.first { $0.kind == "tab" })
+        #expect(savedTrack.frames == 4800 * 5)
     }
 }
