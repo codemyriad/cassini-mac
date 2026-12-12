@@ -66,6 +66,14 @@ public final class CallDiagnosticHistory: @unchecked Sendable {
     private var entries: [Entry] = []
     private var tabAliases: [TabKey: Int] = [:]
     private var nextTabAlias: Int = 1
+    private var revision: UInt64 = 0
+    private var lastPersistedRevision: UInt64 = 0
+    /// Internal test hook invoked after releasing `lock` and before enqueuing persistence on `ioQueue`.
+    var beforePersistEnqueue: (@Sendable (UInt64) -> Void)?
+
+    public func currentMonotonicMs() -> Int64 {
+        monotonicClockMs()
+    }
 
     public init(
         storageURL: URL? = nil,
@@ -104,7 +112,7 @@ public final class CallDiagnosticHistory: @unchecked Sendable {
         let nowWall = wallClockMs()
         let nowMono = monotonicClockMs()
         let sanitizedReason = Self.sanitizeReason(reason)
-        let snapshot: (Entry, [Entry]) = lock.withLock {
+        let snapshot: (Entry, [Entry], UInt64) = lock.withLock {
             let key = TabKey(peer: peer, tabID: tabID)
             let tabAlias: Int
             if let existing = tabAliases[key] {
@@ -124,16 +132,17 @@ public final class CallDiagnosticHistory: @unchecked Sendable {
             )
             entries.append(entry)
             pruneLocked(nowWallMs: nowWall)
-            return (entry, entries)
+            revision &+= 1
+            return (entry, entries, revision)
         }
-        persistAsync(snapshot.1)
+        persistAsync(snapshot.1, revision: snapshot.2)
         return snapshot.0
     }
 
     /// Associates an existing recent entry for `(peer, tabID)` that has `recordingID == nil` with `recordingID`,
     /// or records a new entry directly.
     public func attach(recordingID: UUID, peer: UUID, tabID: Int, sinceMonotonicMs: Int64) {
-        let updated: [Entry]? = lock.withLock {
+        let updated: ([Entry], UInt64)? = lock.withLock {
             guard let tabAlias = tabAliases[TabKey(peer: peer, tabID: tabID)] else { return nil }
             var changed = false
             for idx in entries.indices where entries[idx].tabAlias == tabAlias && entries[idx].recordingID == nil && entries[idx].monotonicMs >= sinceMonotonicMs {
@@ -148,30 +157,38 @@ public final class CallDiagnosticHistory: @unchecked Sendable {
                 )
                 changed = true
             }
-            return changed ? entries : nil
+            guard changed else { return nil }
+            revision &+= 1
+            return (entries, revision)
         }
-        if let updated { persistAsync(updated) }
+        if let updated { persistAsync(updated.0, revision: updated.1) }
     }
 
     /// Immediately removes all entries associated with `recordingID` (e.g. when the user deletes or discards a recording).
     public func purge(recordingID: UUID) {
-        let updated: [Entry]? = lock.withLock {
+        let updated: ([Entry], UInt64)? = lock.withLock {
             let before = entries.count
             entries.removeAll { $0.recordingID == recordingID }
-            return entries.count != before ? entries : nil
+            guard entries.count != before else { return nil }
+            revision &+= 1
+            return (entries, revision)
         }
-        if let updated { persistAsync(updated) }
+        if let updated { persistAsync(updated.0, revision: updated.1) }
     }
 
     /// Returns all entries still within the 7-day rolling window.
     public func snapshot() -> [Entry] {
         let nowWall = wallClockMs()
-        let result: ([Entry], Bool) = lock.withLock {
+        let result: ([Entry], UInt64?) = lock.withLock {
             let before = entries.count
             pruneLocked(nowWallMs: nowWall)
-            return (entries, entries.count != before)
+            if entries.count != before {
+                revision &+= 1
+                return (entries, revision)
+            }
+            return (entries, nil)
         }
-        if result.1 { persistAsync(result.0) }
+        if let rev = result.1 { persistAsync(result.0, revision: rev) }
         return result.0
     }
 
@@ -211,9 +228,12 @@ public final class CallDiagnosticHistory: @unchecked Sendable {
         }
     }
 
-    private func persistAsync(_ snapshot: [Entry]) {
+    private func persistAsync(_ snapshot: [Entry], revision: UInt64) {
+        beforePersistEnqueue?(revision)
         guard let url = storageURL else { return }
-        ioQueue.async {
+        ioQueue.async { [self] in
+            guard revision > lastPersistedRevision else { return }
+            lastPersistedRevision = revision
             do {
                 let dir = url.deletingLastPathComponent()
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

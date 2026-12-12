@@ -81,6 +81,8 @@ private struct BrowserSourceObservation: Equatable {
     var savingSinceMs: Int64?
     var inputsAdmitted = false
     var remoteSpeechReported = false
+    @ObservationIgnored var diagnosticsSinceMs: Int64 = 0
+    @ObservationIgnored var associatedDiagnosticKey: BrowserMeetingKey?
     #if DEBUG
     @ObservationIgnored var fixtureMicrophoneUptime: TimeInterval?
     #endif
@@ -161,8 +163,7 @@ private final class CaptureFiles: @unchecked Sendable {
     @ObservationIgnored private var manualCompleted: Set<BrowserMeetingKey> = []
     @ObservationIgnored private var manualSucceeded: Set<BrowserMeetingKey> = []
     @ObservationIgnored private var microphones: [BrowserMeetingKey:Bool] = [:]
-    @ObservationIgnored private var discardAfterSave: Set<UUID> = []
-    @ObservationIgnored private var userDiscarded: Set<UUID> = []
+    @ObservationIgnored private var discardStates: [UUID:CallsV2DiscardState] = [:]
     @ObservationIgnored private var started = false
     @ObservationIgnored private var shuttingDown = false
     @ObservationIgnored private var pendingAuto: Set<BrowserMeetingKey> = []
@@ -208,7 +209,7 @@ private final class CaptureFiles: @unchecked Sendable {
             }
         case .discard:
             for (id, value) in captures where value.key == key {
-                discardAfterSave.insert(id)
+                discardStates[id, default: .init()].markAutomaticDiscard(hasRemoteSpeech: value.snapshot.hasRemoteSpeech)
                 if stopping[id] == nil && value.savingSinceMs == nil {
                     stop(id, reason: .callEnded, userInitiated: false)
                 }
@@ -356,8 +357,7 @@ private final class CaptureFiles: @unchecked Sendable {
     }
     func discard(_ id: UUID) {
         guard let value = captures[id] else { return }
-        discardAfterSave.insert(id)
-        userDiscarded.insert(id)
+        discardStates[id, default: .init()].markUserDiscard()
         if let key = value.key {
             service.discardMeeting(key, captureID: value.captureID, recordingID: id)
         } else {
@@ -373,6 +373,9 @@ private final class CaptureFiles: @unchecked Sendable {
         let userInitiated = explicitIntent ?? (reason == .user || reason == .appQuit)
         captures[id]?.stoppingReason = value.stoppingReason ?? reason
         captures[id]?.stoppingUserInitiated = value.stoppingUserInitiated || userInitiated
+        if userInitiated {
+            discardStates[id, default: .init()].markUserStop()
+        }
         value.owner.requestEnd(reason,atMs:Double(value.elapsedMs))
         broker.expectResume(value.owner,callGeneration:nil) // Stop fences a pending resume.
         value.input.cancelSourceChange()
@@ -489,8 +492,11 @@ private final class CaptureFiles: @unchecked Sendable {
         if let generation = info.callGeneration ?? ownership.snapshot.binding(id)?.callGeneration {
             captures[id]?.callGeneration = generation; captures[id]?.callPolicy.callGeneration = generation
         }
+        let diagSinceMs = max(0, service.diagnostics.currentMonotonicMs() - 5_000)
+        captures[id]?.diagnosticsSinceMs = diagSinceMs
         if let meetingKey {
-            service.diagnostics.attach(recordingID: id, peer: meetingKey.peer, tabID: meetingKey.tabID, sinceMonotonicMs: max(0, Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000) - 5_000))
+            captures[id]?.associatedDiagnosticKey = meetingKey
+            service.associateRecording(id, key: meetingKey, sinceMonotonicMs: diagSinceMs)
         }
         feedOwnership(id)
         activity[id] = snapshot.manifest.tracks.contains { $0.frames > 0 } ? .recording : .preparing
@@ -548,8 +554,9 @@ private final class CaptureFiles: @unchecked Sendable {
     private func settle(_ snapshot: OwnedCaptureSnapshot) {
         let id = snapshot.manifest.id
         guard snapshot.phase == .saved, captures[id] != nil || CaptureActivityStore.shared.snapshot()[id] != nil else { return }
-        if discardAfterSave.remove(id) != nil {
-            let wasUserDiscard = userDiscarded.remove(id) != nil
+        let discardState = discardStates.removeValue(forKey: id)
+        if let discardState, discardState.shouldTrashOnSave(finalHasRemoteSpeech: snapshot.hasRemoteSpeech, stoppingUserInitiated: captures[id]?.stoppingUserInitiated == true) {
+            let wasUserDiscard = discardState.userDiscardRequested
             guard settling[id] == nil else { return }
             let folder = snapshot.directory
             let roots = LibraryLocationModel.shared.roots + [folder.deletingLastPathComponent()]
@@ -584,6 +591,10 @@ private final class CaptureFiles: @unchecked Sendable {
     }
     private func retire(_ snapshot: OwnedCaptureSnapshot) {
             let id = snapshot.manifest.id
+            if let key = captures[id]?.key {
+                service.clearRecordingAssociation(id, key: key)
+            }
+            discardStates.removeValue(forKey: id)
             captures[id]?.spectrogram?.stop(atMs:Double(captures[id]?.elapsedMs ?? 0))
             captures.removeValue(forKey:id); announced.remove(id); feedOwnership(id)
             activity.removeValue(forKey:id)
@@ -620,6 +631,10 @@ private final class CaptureFiles: @unchecked Sendable {
         for id in Array(captures.keys) {
             if let value = captures[id] {
                 let key = key(for:value.captureID) ?? value.key; captures[id]?.key = key
+                if let key, value.associatedDiagnosticKey != key {
+                    captures[id]?.associatedDiagnosticKey = key
+                    service.associateRecording(id, key: key, sinceMonotonicMs: value.diagnosticsSinceMs)
+                }
                 if let status = status(for:value.captureID), let mode = status.mode { captures[id]?.captureMode = mode }
                 if let key { microphones[key] = value.owner.snapshot.me }
                 if !value.peerKnown, peers.contains(where:{ $0.id == key?.peer }) { captures[id]?.peerKnown = true }

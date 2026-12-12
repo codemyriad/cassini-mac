@@ -227,4 +227,418 @@ import CassiniKit
         #expect(events.contains(.callEnded))
         #expect(events.contains(.recordingStopped))
     }
+
+    @Test func twoSimultaneousProfilesInSameBrowserAndReplacementConnection() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/c2-prof-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let received = DispatchSemaphore(value: 0)
+        final class ActionLog: @unchecked Sendable {
+            let lock = NSLock()
+            var items: [(BrowserMeetingKey, CallsV2Policy.Action)] = []
+        }
+        let actionLog = ActionLog()
+        let service = BrowserControlService(
+            changed: { _ in },
+            completed: { _, _ in },
+            received: { _ in received.signal() },
+            requireCallsV2: true,
+            diagnostics: CallDiagnosticHistory(storageURL: nil),
+            onCallsV2Action: { key, action in actionLog.lock.withLock { actionLog.items.append((key, action)) } }
+        )
+        try service.start(root: root)
+        defer { service.stop() }
+        service.setAutoRecord(true, microphone: true)
+
+        let sharedBrowser = BrowserInstance(pid: 4242, startSeconds: 1_700_000_000)
+
+        func send(_ client: PipeEndpoint, _ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read(_ client: PipeEndpoint) throws -> JSON {
+            let raw = try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)
+            guard let data = raw else { throw BrowserIPCError.closed }
+            return try JSONParser.parse(data)
+        }
+        func waitFrame() {
+            #expect(received.wait(timeout: .now() + 3) == .success)
+        }
+
+        // Profile A connects.
+        var profileA: PipeEndpoint? = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(profileA!, ["type": "hello", "version": 1, "extensionInstance": "profile-a", "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read(profileA!)["type"]?.string == "configure")
+        waitFrame()
+        try send(profileA!, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(profileA!, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        // Profile B connects in the SAME browser process with a distinct extensionInstance.
+        let profileB = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(profileB, ["type": "hello", "version": 1, "extensionInstance": "profile-b", "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read(profileB)["type"]?.string == "configure")
+        waitFrame()
+        try send(profileB, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(profileB, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        // Profile A starts a call on tab 10.
+        try send(profileA!, ["type": "callStarted", "tabId": 10, "callId": "call-a-1"])
+        let startA = try read(profileA!)
+        #expect(startA["action"]?.string == "start")
+        #expect(startA["tabId"]?.int == 10)
+        waitFrame()
+
+        // Profile B reports its own meetings inventory (tab 20 only, no tab 10).
+        // Must NOT remove Profile A's policy state or dispatch a Stop to Profile B or A.
+        try send(profileB, ["type": "meetings", "meetings": [[
+            "tabId": 20, "title": "Profile B Idle", "url": "https://meet.google.com/bbb-bbbb-bbb",
+            "sourceCount": 0, "heard": false, "service": "Google Meet", "hook": "ready"
+        ]]])
+        waitFrame()
+        let stopsAfterProfileB = actionLog.lock.withLock {
+            actionLog.items.filter { if case .stop = $0.1 { return true }; return false }
+        }
+        #expect(stopsAfterProfileB.isEmpty, "Profile B's inventory must never stop Profile A's recording")
+
+        // Profile A disconnects and a replacement connection (Profile A2) reconnects with the same extensionInstance.
+        profileA?.stop()
+        profileA = nil
+        let profileA2 = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(profileA2, ["type": "hello", "version": 1, "extensionInstance": "profile-a", "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read(profileA2)["type"]?.string == "configure")
+        waitFrame()
+        try send(profileA2, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(profileA2, ["type": "status", "recording": true, "tabId": 10, "path": NSNull(), "message": "Recording", "sessions": [[
+            "tabId": 10, "recording": true, "path": NSNull(), "message": "Recording", "captureId": "cap-a-1"
+        ]]])
+        waitFrame()
+
+        // Hangup on Profile A2 MUST still be recognized by the retained policy and emit Stop.
+        try send(profileA2, ["type": "callEnded", "tabId": 10, "callId": "call-a-1", "reason": "peersClosed"])
+        let stopA2 = try read(profileA2)
+        #expect(stopA2["action"]?.string == "stop")
+        #expect(stopA2["tabId"]?.int == 10)
+        #expect(stopA2["reason"]?.string == "callEnded")
+        waitFrame()
+    }
+
+    @Test func autoRecordReconcilesMeetingsBeforeStatusAndWhenPreferenceEnabled() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/c2-auto-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let received = DispatchSemaphore(value: 0)
+        final class StartLog: @unchecked Sendable {
+            let lock = NSLock()
+            var startedTabs: [Int] = []
+        }
+        let startLog = StartLog()
+        let service = BrowserControlService(
+            changed: { _ in },
+            completed: { _, _ in },
+            received: { _ in received.signal() },
+            requireCallsV2: true,
+            diagnostics: CallDiagnosticHistory(storageURL: nil),
+            onCallsV2Action: { _, action in
+                if case let .start(tabId, _, _, _) = action {
+                    startLog.lock.withLock { startLog.startedTabs.append(tabId) }
+                }
+            }
+        )
+        try service.start(root: root)
+        defer { service.stop() }
+        service.setAutoRecord(true, microphone: true)
+
+        func send(_ client: PipeEndpoint, _ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read(_ client: PipeEndpoint) throws -> JSON {
+            let raw = try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)
+            guard let data = raw else { throw BrowserIPCError.closed }
+            return try JSONParser.parse(data)
+        }
+        func waitFrame() {
+            #expect(received.wait(timeout: .now() + 3) == .success)
+        }
+
+        // Part A: Extension's actual startup order sends `meetings` BEFORE `status`.
+        var client1: PipeEndpoint? = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        try send(client1!, ["type": "hello", "version": 1, "extensionInstance": "inst-a", "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read(client1!)["type"]?.string == "configure")
+        waitFrame()
+        try send(client1!, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(client1!, ["type": "meetings", "meetings": [[
+            "tabId": 7, "title": "Standup", "url": "https://meet.google.com/aaa-aaaa-aaa",
+            "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready", "callId": "call-pre-status"
+        ]]])
+        waitFrame()
+        // Now send `status` — retained calls-v2 inventory must immediately trigger automatic Start.
+        try send(client1!, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        let start1 = try read(client1!)
+        #expect(start1["action"]?.string == "start")
+        #expect(start1["tabId"]?.int == 7)
+        waitFrame()
+        client1?.stop()
+        client1 = nil
+
+        // Part B: Enabling automatic recording during an already-connected call.
+        service.setAutoRecord(false, microphone: true)
+        let client2 = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        try send(client2, ["type": "hello", "version": 1, "extensionInstance": "inst-b", "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read(client2)["type"]?.string == "configure")
+        waitFrame()
+        try send(client2, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(client2, ["type": "meetings", "meetings": [[
+            "tabId": 8, "title": "Design Sync", "url": "https://meet.google.com/ccc-cccc-ccc",
+            "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready", "callId": "call-existing"
+        ]]])
+        waitFrame()
+        try send(client2, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+        #expect(startLog.lock.withLock { !startLog.startedTabs.contains(8) })
+
+        // Toggle autoRecord ON while the call is already active -> must start immediately.
+        service.setAutoRecord(true, microphone: true)
+        let start2 = try read(client2)
+        #expect(start2["action"]?.string == "start")
+        #expect(start2["tabId"]?.int == 8)
+    }
+
+    @Test func finalRemoteSpeechAndUserStopCancelAutomaticDiscardWhileExplicitDiscardTrashes() async throws {
+        let root = URL(fileURLWithPath: "/private/tmp/c2-disc-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class Clock: @unchecked Sendable { var ms: UInt64 = 10_000 }
+        let clock = Clock()
+        let (discardStream, discardContinuation) = AsyncStream<Void>.makeStream()
+        final class DiscardBox: @unchecked Sendable {
+            let lock = NSLock()
+            var state = CallsV2DiscardState()
+        }
+        let box = DiscardBox()
+
+        let service = BrowserControlService(
+            changed: { _ in },
+            completed: { _, _ in },
+            clock: { clock.ms },
+            requireCallsV2: true,
+            diagnostics: CallDiagnosticHistory(storageURL: nil),
+            onCallsV2Action: { _, action in
+                if case .discard = action {
+                    box.lock.withLock { box.state.markAutomaticDiscard(hasRemoteSpeech: false) }
+                    discardContinuation.yield(())
+                }
+            }
+        )
+        try service.start(root: root)
+        defer { service.stop() }
+        service.setAutoRecord(true, microphone: true)
+
+        let client = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        func send(_ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read() throws -> JSON {
+            let raw = try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)
+            guard let data = raw else { throw BrowserIPCError.closed }
+            return try JSONParser.parse(data)
+        }
+
+        try send(["type": "hello", "version": 1, "extensionInstance": "inst-disc", "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read()["type"]?.string == "configure")
+        try send(["type": "configured", "capabilities": ["calls-v2"]])
+        try send(["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+
+        // Ordering A: callEnded fires .discard BEFORE buffered remote PCM finishes arriving.
+        let capture = try OwnedBrowserCapture(parent: root, title: "Drain Speech", microphone: true, browser: true, captureLocal: true, managedBrowser: true)
+        try capture.browserTrack(id: "remote-1", label: "Alice", kind: "remote", sampleRate: 48_000, channels: 1)
+
+        try send(["type": "callStarted", "tabId": 11, "callId": "call-short-1"])
+        #expect(try read()["action"]?.string == "start")
+
+        clock.ms += 5_000
+        try send(["type": "callEnded", "tabId": 11, "callId": "call-short-1", "reason": "peersClosed"])
+        #expect(try read()["action"]?.string == "stop")
+        var discardIter = discardStream.makeAsyncIterator()
+        #expect(await discardIter.next() != nil)
+
+        // Buffered remote PCM finishes arriving during drain, latching hasRemoteSpeech == true.
+        let remote1s = pcm16Tone(amplitude: pow(10.0, -40.0 / 20.0), durationMs: 1000)
+        try capture.browserAudio(id: "remote-1", sequence: 0, offsetMs: 0, pcm: remote1s)
+        try await capture.finish()
+        let finalSnapshot = capture.snapshot
+        #expect(finalSnapshot.hasRemoteSpeech)
+        let shouldTrashAfterSpeech = box.lock.withLock { box.state.shouldTrashOnSave(finalHasRemoteSpeech: finalSnapshot.hasRemoteSpeech) }
+        #expect(!shouldTrashAfterSpeech, "Final remote speech must cancel automatic false-start discard")
+
+        // Ordering B: User clicks Stop during draining after automatic .discard (even with no remote speech).
+        var userStopState = CallsV2DiscardState()
+        userStopState.markAutomaticDiscard(hasRemoteSpeech: false)
+        userStopState.markUserStop()
+        #expect(!userStopState.shouldTrashOnSave(finalHasRemoteSpeech: false), "User Stop during drain must cancel automatic discard")
+
+        // Ordering C: Explicit User Discard must still trash even when remote speech is present and Stop ran.
+        var explicitDiscardState = CallsV2DiscardState()
+        explicitDiscardState.markUserDiscard()
+        explicitDiscardState.markUserStop()
+        #expect(explicitDiscardState.shouldTrashOnSave(finalHasRemoteSpeech: true), "Explicit user Discard must always trash")
+
+        // Ordering D: Short false start with no remote speech and no user Stop still trashes.
+        var falseStartState = CallsV2DiscardState()
+        falseStartState.markAutomaticDiscard(hasRemoteSpeech: false)
+        #expect(falseStartState.shouldTrashOnSave(finalHasRemoteSpeech: false))
+    }
+
+    @Test func recordingDiagnosticAssociationCoversReloadReconnectTerminationAndPurge() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/c2-diag-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class Clock: @unchecked Sendable {
+            var wallMs: Int64 = 1_700_000_000_000
+            var monoMs: Int64 = 10_000
+        }
+        let clock = Clock()
+        let diagnostics = CallDiagnosticHistory(storageURL: nil, wallClockMs: { clock.wallMs }, monotonicClockMs: { clock.monoMs })
+        let received = DispatchSemaphore(value: 0)
+        final class PeerBox: @unchecked Sendable {
+            let lock = NSLock()
+            var latestPeer: UUID?
+        }
+        let peerBox = PeerBox()
+        let service = BrowserControlService(
+            changed: { snaps in peerBox.lock.withLock { peerBox.latestPeer = snaps.last?.id } },
+            completed: { _, _ in },
+            clock: { UInt64(clock.monoMs) },
+            received: { _ in received.signal() },
+            requireCallsV2: true,
+            diagnostics: diagnostics
+        )
+        try service.start(root: root)
+        defer { service.stop() }
+        service.setAutoRecord(true, microphone: true)
+
+        let sharedBrowser = BrowserInstance(pid: 5151, startSeconds: 1_700_000_000)
+        func send(_ client: PipeEndpoint, _ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read(_ client: PipeEndpoint) throws -> JSON {
+            let raw = try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)
+            guard let data = raw else { throw BrowserIPCError.closed }
+            return try JSONParser.parse(data)
+        }
+        func waitFrame() {
+            #expect(received.wait(timeout: .now() + 3) == .success)
+        }
+
+        var client1: PipeEndpoint? = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(client1!, ["type": "hello", "version": 1, "extensionInstance": "ext-diag", "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read(client1!)["type"]?.string == "configure")
+        waitFrame()
+        try send(client1!, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(client1!, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        // Start call before capture key binding (recordingID is nil at first).
+        try send(client1!, ["type": "callStarted", "tabId": 12, "callId": "call-d-1"])
+        #expect(try read(client1!)["action"]?.string == "start")
+        waitFrame()
+
+        // Delayed association (as happens when capture creation precedes key binding).
+        let peer1 = try #require(peerBox.lock.withLock { peerBox.latestPeer })
+        let recordingID = UUID()
+        service.associateRecording(recordingID, key: BrowserMeetingKey(peer: peer1, tabID: 12), sinceMonotonicMs: 0)
+
+        // Reload hold on client1.
+        clock.monoMs += 1_000
+        try send(client1!, ["type": "callEnded", "tabId": 12, "callId": "call-d-1", "reason": "reloaded"])
+        waitFrame()
+
+        // Reconnect as client2 with same extensionInstance; continue call, then hang up (short false start -> stop + discard).
+        client1?.stop()
+        client1 = nil
+        let client2 = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(client2, ["type": "hello", "version": 1, "extensionInstance": "ext-diag", "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read(client2)["type"]?.string == "configure")
+        waitFrame()
+        try send(client2, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(client2, ["type": "status", "recording": true, "tabId": 12, "path": NSNull(), "message": "Recording", "sessions": [[
+            "tabId": 12, "recording": true, "path": NSNull(), "message": "Recording", "captureId": "cap-d-1"
+        ]]])
+        waitFrame()
+
+        clock.monoMs += 1_000
+        try send(client2, ["type": "callStarted", "tabId": 12, "callId": "call-d-2"])
+        waitFrame()
+
+        clock.monoMs += 1_000
+        try send(client2, ["type": "callEnded", "tabId": 12, "callId": "call-d-2", "reason": "peersClosed"])
+        #expect(try read(client2)["action"]?.string == "stop")
+        waitFrame()
+
+        let entries = diagnostics.snapshot()
+        let recordedEvents = Set(entries.map(\.event))
+        #expect(recordedEvents.contains(.callStarted))
+        #expect(recordedEvents.contains(.recordingStarted))
+        #expect(recordedEvents.contains(.reloadHeld))
+        #expect(recordedEvents.contains(.reloadContinued))
+        #expect(recordedEvents.contains(.callEnded))
+        #expect(recordedEvents.contains(.recordingStopped))
+        #expect(recordedEvents.contains(.discarded))
+        #expect(entries.allSatisfy { $0.recordingID == recordingID }, "Every lifecycle event must be associated with recordingID")
+
+        diagnostics.purge(recordingID: recordingID)
+        #expect(diagnostics.snapshot().isEmpty)
+        #expect(diagnostics.formatForCopyDetails(recordingID: recordingID).isEmpty)
+    }
+
+    @Test func concurrentPersistenceDoesNotResurrectPurgedDiagnostics() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cassini-diag-race-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("call-diagnostics.json")
+
+        let history = CallDiagnosticHistory(storageURL: file, wallClockMs: { 1_700_000_000_000 }, monotonicClockMs: { 1000 })
+        let recID = UUID()
+        let peer = UUID()
+
+        let recordPaused = DispatchSemaphore(value: 0)
+        let resumeRecord = DispatchSemaphore(value: 0)
+        history.beforePersistEnqueue = { revision in
+            if revision == 1 {
+                recordPaused.signal()
+                _ = resumeRecord.wait(timeout: .now() + 5)
+            }
+        }
+
+        let recordDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = history.record(peer: peer, tabID: 42, event: .callStarted, reason: "connected", recordingID: recID)
+            recordDone.signal()
+        }
+
+        // Wait until record() captured revision 1 and released the lock, then purge (revision 2) and flush.
+        #expect(recordPaused.wait(timeout: .now() + 3) == .success)
+        history.purge(recordingID: recID)
+        history.flush()
+
+        // Release the stale revision 1 write and flush again.
+        resumeRecord.signal()
+        #expect(recordDone.wait(timeout: .now() + 3) == .success)
+        history.flush()
+
+        // Reloading from disk must NOT resurrect the purged entry.
+        let reloaded = CallDiagnosticHistory(storageURL: file, wallClockMs: { 1_700_000_000_000 }, monotonicClockMs: { 1000 })
+        #expect(reloaded.snapshot().isEmpty)
+    }
 }

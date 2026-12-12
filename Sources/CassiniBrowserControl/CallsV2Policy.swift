@@ -252,3 +252,37 @@ public struct CallsV2Policy: Sendable {
         }
     }
 }
+
+/// Tracks automatic false-start discard vs. explicit user Stop/Discard during capture drain.
+///
+/// Rechecks final remote speech and user-stop intent before automatic trashing, while
+/// preserving explicit user Discard unconditionally.
+public struct CallsV2DiscardState: Equatable, Sendable {
+    public private(set) var automaticDiscardRequested = false
+    public private(set) var userDiscardRequested = false
+    public private(set) var userStopRequested = false
+
+    public init() {}
+
+    public mutating func markAutomaticDiscard(hasRemoteSpeech: Bool) {
+        guard !hasRemoteSpeech, !userStopRequested else { return }
+        automaticDiscardRequested = true
+    }
+
+    public mutating func markUserDiscard() {
+        userDiscardRequested = true
+    }
+
+    public mutating func markUserStop() {
+        userStopRequested = true
+        if !userDiscardRequested {
+            automaticDiscardRequested = false
+        }
+    }
+
+    public func shouldTrashOnSave(finalHasRemoteSpeech: Bool, stoppingUserInitiated: Bool = false) -> Bool {
+        if userDiscardRequested { return true }
+        guard automaticDiscardRequested else { return false }
+        return !finalHasRemoteSpeech && !userStopRequested && !stoppingUserInitiated
+    }
+}
