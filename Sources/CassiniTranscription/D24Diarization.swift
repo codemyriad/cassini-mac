@@ -335,29 +335,33 @@ public enum D24Diarization {
             let wStart = startMs
             let wEnd = max(startMs, endMs)
 
-            // 1. Majority overlap over unioned per-speaker turns; ties go to earliest first-turn speaker.
+            // 1. Majority overlap over unioned per-speaker turns; ties go to the first overlapping turn encountered.
             if wEnd > wStart {
                 var overlapBySpeaker: [Int32: Int64] = [:]
+                var encounterOrder: [Int32] = []
                 var idx = firstIndexWithEndAfter(wStart)
                 while idx < unionTurns.count {
                     let turn = unionTurns[idx]
                     if turn.startMs >= wEnd { break }
                     let ov = min(wEnd, turn.endMs) - max(wStart, turn.startMs)
                     if ov > 0 {
-                        overlapBySpeaker[turn.speaker, default: 0] += ov
+                        if let existing = overlapBySpeaker[turn.speaker] {
+                            overlapBySpeaker[turn.speaker] = existing + ov
+                        } else {
+                            overlapBySpeaker[turn.speaker] = ov
+                            encounterOrder.append(turn.speaker)
+                        }
                     }
                     idx += 1
                 }
-                if !overlapBySpeaker.isEmpty {
-                    var bestSpeaker: Int32 = 0
-                    var bestOverlap: Int64 = -1
-                    var bestOrdinal = Int.max
-                    for (speaker, overlap) in overlapBySpeaker {
-                        let ordinal = nativeToOrdinal[speaker] ?? Int.max
-                        if overlap > bestOverlap || (overlap == bestOverlap && ordinal < bestOrdinal) {
+                if !encounterOrder.isEmpty {
+                    var bestSpeaker = encounterOrder[0]
+                    var bestOverlap = overlapBySpeaker[bestSpeaker]!
+                    for speaker in encounterOrder.dropFirst() {
+                        let overlap = overlapBySpeaker[speaker]!
+                        if overlap > bestOverlap {
                             bestSpeaker = speaker
                             bestOverlap = overlap
-                            bestOrdinal = ordinal
                         }
                     }
                     let ordinal = nativeToOrdinal[bestSpeaker]!

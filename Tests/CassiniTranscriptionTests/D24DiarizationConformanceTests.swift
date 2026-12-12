@@ -228,6 +228,40 @@ import Testing
         #expect(zeroLen.candidateWordSpeakerIds == ["others~2", "others~1", "others~2"])
     }
 
+    @Test func overlapTieBreaksByFirstEncounteredOverlappingTurnForReturningSpeaker() throws {
+        // Turns: A [0, 1000), B [1000, 2000), A [2000, 3000).
+        // A word spanning [1900, 2100) overlaps B by 100 ms (encountered first) and A by 100 ms
+        // (encountered second). Equal overlap must pick B (the first overlapping turn encountered),
+        // NOT A (the speaker with the earliest turn anywhere in the meeting).
+        let turnsForward: [D24Diarization.Turn] = [
+            .init(speaker: 0, startMs: 0, endMs: 1000),
+            .init(speaker: 1, startMs: 1000, endMs: 2000),
+            .init(speaker: 0, startMs: 2000, endMs: 3000),
+        ]
+        let turnsSwappedNative: [D24Diarization.Turn] = [
+            .init(speaker: 9, startMs: 0, endMs: 1000),
+            .init(speaker: 2, startMs: 1000, endMs: 2000),
+            .init(speaker: 9, startMs: 2000, endMs: 3000),
+        ]
+        let words: [D24Diarization.WordSpan] = [
+            .init(startMs: 100, endMs: 400),   // A
+            .init(startMs: 1200, endMs: 1500), // B
+            .init(startMs: 1900, endMs: 2100), // equal 100ms overlap with B [1000,2000) and A [2000,3000) -> B
+            .init(startMs: 2200, endMs: 2600), // A
+        ]
+
+        for turns in [turnsForward, turnsForward.reversed()] {
+            let res = try #require(D24Diarization.assignWords(groupId: "others", turns: turns, words: words))
+            #expect(res.nativeSpeakers == [0, 1, 1, 0])
+            #expect(res.candidateWordSpeakerIds == ["others~1", "others~2", "others~2", "others~1"])
+        }
+        for turns in [turnsSwappedNative, turnsSwappedNative.reversed()] {
+            let res = try #require(D24Diarization.assignWords(groupId: "others", turns: turns, words: words))
+            #expect(res.nativeSpeakers == [9, 2, 2, 9])
+            #expect(res.candidateWordSpeakerIds == ["others~1", "others~2", "others~2", "others~1"])
+        }
+    }
+
     @Test func sharedD24NormalizeAndApplyGroupVectors() {
         // normalize-clamp-and-invalid
         let normalized = D24Diarization.normalizeTurns([
@@ -1006,5 +1040,339 @@ import Testing
             D24Diarization.turnsSha256(interleaved) ==
             "2c548774aa3780edc876b01d223521be13676c7da28ddaf1d6d4071adec8f443"
         )
+    }
+
+    // MARK: - Final Voice Matching Across Skipped, Inconclusive, and Multi-Group Speakers
+
+    private static func vectorWithCosine(_ score: Float, orthogonalAxis: Int) -> [Float] {
+        var v = [Float](repeating: 0, count: 512)
+        v[0] = score
+        v[orthogonalAxis % 512] = sqrt(max(0, 1.0 - score * score))
+        return v
+    }
+
+    private static func approxFreqHz(of clip: [Float]) -> Double {
+        guard clip.count > 1 else { return 0 }
+        var zeroCrossings = 0
+        for i in 1..<clip.count {
+            if (clip[i - 1] < 0 && clip[i] >= 0) || (clip[i - 1] >= 0 && clip[i] < 0) {
+                zeroCrossings += 1
+            }
+        }
+        return Double(zeroCrossings) * 16_000.0 / (2.0 * Double(clip.count))
+    }
+
+    @Test func liveToFinalMultiRemotePreservesRecognisedNamesAndExcludesUndividedMe() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cassini-multi-remote-voice-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let voicesDir = root.appendingPathComponent("voices", isDirectory: true)
+        try FileManager.default.createDirectory(at: voicesDir, withIntermediateDirectories: true)
+        let store = SavedVoicesStore(directory: voicesDir)
+        let snap0 = try await store.snapshot()
+        _ = try await store.enroll(
+            name: "Alice",
+            embedding: Self.unitVector(axis: 0),
+            seconds: 10.0,
+            generation: snap0.generation,
+            clip: VoiceClip(meeting: UUID().uuidString, speaker: "track-remote-a", startMs: 0, endMs: 5000)
+        )
+        let snap1 = try await store.snapshot()
+        _ = try await store.enroll(
+            name: "Bob",
+            embedding: Self.unitVector(axis: 1),
+            seconds: 10.0,
+            generation: snap1.generation,
+            clip: VoiceClip(meeting: UUID().uuidString, speaker: "track-remote-b", startMs: 0, endMs: 5000)
+        )
+        let snap2 = try await store.snapshot()
+        _ = try await store.enroll(
+            name: "MeClone",
+            embedding: Self.unitVector(axis: 2),
+            seconds: 10.0,
+            generation: snap2.generation,
+            clip: VoiceClip(meeting: UUID().uuidString, speaker: "track-remote-me", startMs: 0, endMs: 5000)
+        )
+        let savedVoices = try await store.snapshot().voices
+
+        // Distinct frequencies per track:
+        // - remote-a: 200 Hz -> axis 0 (Alice)
+        // - remote-b: 600 Hz -> axis 1 (Bob)
+        // - mic (me): 1200 Hz -> axis 2 (MeClone, MUST NOT be matched because `me` is undivided)
+        // - remote-c: 200 Hz -> DOM-named "Carol" (MUST preserve `source` provenance & "Carol")
+        let pcmA = Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+            + Self.makePCM16Speech(seconds: 5.5, freqHz: 200)
+            + Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+        let pcmB = Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+            + Self.makePCM16Speech(seconds: 5.5, freqHz: 600)
+            + Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+        let pcmMic = Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+            + Self.makePCM16Speech(seconds: 5.5, freqHz: 1200)
+            + Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+        let pcmC = Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+            + Self.makePCM16Speech(seconds: 5.5, freqHz: 2000)
+            + Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+
+        let voiceBackend = StubVoiceBackend { clip in
+            let freq = Self.approxFreqHz(of: clip)
+            if freq < 400 { return Self.unitVector(axis: 0) }
+            if freq < 900 { return Self.unitVector(axis: 1) }
+            if freq < 1600 { return Self.unitVector(axis: 2) }
+            return Self.unitVector(axis: 3)
+        }
+        let diarizer = StubDiarizer { _ in [] }
+        let config = LiveDiarizationConfig(
+            windowSamples: 32_000,
+            stepSamples: 16_000,
+            minCleanSpeechSamplesForVoiceMatch: 16_000,
+            maxVoiceClipSamples: 64_000
+        )
+
+        // 1. Live Tier 2 single-speaker matching recognises Alice and Bob on the unnamed remote tracks.
+        let loaded = WorkerDiarizationSupport.Loaded(
+            diarizer: diarizer,
+            voiceBackend: voiceBackend,
+            savedVoices: savedVoices,
+            voicesDirectory: voicesDir,
+            config: config
+        )
+        let coordinator = loaded.makeCoordinator(uiLanguage: .en)
+        let liveA = (0..<32_000).map { Float(sin(2.0 * Double.pi * 200.0 * Double($0) / 16_000.0) * 0.45) }
+        let liveB = (0..<32_000).map { Float(sin(2.0 * Double.pi * 600.0 * Double($0) / 16_000.0) * 0.45) }
+        let liveUpdatesA = coordinator.appendSingleSpeakerVoiceSamples(
+            liveA,
+            for: "r1",
+            speaker: LiveSpeakerInfo(id: "track-remote-a", name: "Others", provenance: .track, colourIndex: 1),
+            sheddingLevel: .full
+        )
+        let liveUpdatesB = coordinator.appendSingleSpeakerVoiceSamples(
+            liveB,
+            for: "r2",
+            speaker: LiveSpeakerInfo(id: "track-remote-b", name: "Others", provenance: .track, colourIndex: 2),
+            sheddingLevel: .full
+        )
+        #expect(liveUpdatesA.first(where: { $0.id == "track-remote-a" })?.name == "Alice")
+        #expect(liveUpdatesB.first(where: { $0.id == "track-remote-b" })?.name == "Bob")
+
+        // 2. Finalize via MeetingTranscriber.run (Stop path) with both models installed.
+        let meetingDir = try Self.makeSavedMeeting(in: root, tracks: [
+            (id: "mic", kind: "microphone", sourceTrackId: nil, label: "Mic", labelSource: "device", startOffsetMs: 0, pcm: pcmMic),
+            (id: "r1", kind: "remote", sourceTrackId: "remote-a", label: "Remote 1", labelSource: nil, startOffsetMs: 0, pcm: pcmA),
+            (id: "r2", kind: "remote", sourceTrackId: "remote-b", label: "Remote 2", labelSource: nil, startOffsetMs: 0, pcm: pcmB),
+            (id: "r3", kind: "remote", sourceTrackId: "remote-c", label: "Carol", labelSource: "dom", startOffsetMs: 0, pcm: pcmC),
+        ])
+        let ctx = MeetingTranscriber.FinalDiarizationContext(
+            diarizer: diarizer,
+            config: config,
+            voiceBackend: voiceBackend,
+            savedVoices: savedVoices
+        )
+        try MeetingTranscriber.run(
+            directory: meetingDir,
+            detector: FixedSpeechDetector(),
+            model: "test-model",
+            modelIdentity: "test-model@1",
+            initialETA: 0.1,
+            me: "Me",
+            others: "The others",
+            uiLanguage: .en,
+            diarization: ctx,
+            recognize: { samples in
+                let dur = Double(samples.count) / 16_000.0
+                return WhistleTranscript(
+                    text: "hello",
+                    language: "en",
+                    words: [.init(word: "hello", start: 0.0, end: dur, probability: 0.99)]
+                )
+            }
+        )
+
+        // Multi-remote SFU skips Sortformer diarization, yet still runs CAM++ saved-voice matching.
+        #expect(diarizer.invocationSampleCounts.isEmpty)
+        let meta = try #require(
+            JSONSerialization.jsonObject(with: Data(contentsOf: meetingDir.appendingPathComponent("meeting.json"))) as? [String: Any]
+        )
+        let speakers = try #require(meta["speakers"] as? [[String: Any]])
+        let spkA = try #require(speakers.first { ($0["id"] as? String) == "track-remote-a" })
+        let spkB = try #require(speakers.first { ($0["id"] as? String) == "track-remote-b" })
+        let spkC = try #require(speakers.first { ($0["id"] as? String) == "track-remote-c" })
+        let spkMe = try #require(speakers.first { ($0["id"] as? String) == "me" })
+
+        #expect(spkA["name"] as? String == "Alice")
+        #expect(spkA["provenance"] as? String == "recognised")
+        #expect(spkA["label"] as? String == "Alice")
+        #expect(spkA["voiceSource"] == nil)
+
+        #expect(spkB["name"] as? String == "Bob")
+        #expect(spkB["provenance"] as? String == "recognised")
+        #expect(spkB["label"] as? String == "Bob")
+        #expect(spkB["voiceSource"] == nil)
+
+        #expect(spkC["name"] as? String == "Carol")
+        #expect(spkC["provenance"] as? String == "source")
+
+        #expect(spkMe["name"] as? String == "Me")
+        #expect(spkMe["provenance"] as? String == "source")
+    }
+
+    @Test func inconclusiveDiarizationGroupStillRunsFinalSavedVoiceMatching() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cassini-inconclusive-voice-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let voicesDir = root.appendingPathComponent("voices", isDirectory: true)
+        try FileManager.default.createDirectory(at: voicesDir, withIntermediateDirectories: true)
+        let store = SavedVoicesStore(directory: voicesDir)
+        let snap0 = try await store.snapshot()
+        let clip = VoiceClip(meeting: UUID().uuidString, speaker: "others", startMs: 0, endMs: 5000)
+        let aliceId = try await store.enroll(
+            name: "Alice",
+            embedding: Self.unitVector(axis: 0),
+            seconds: 10.0,
+            generation: snap0.generation,
+            clip: clip
+        )
+        let alice = try #require(try await store.snapshot().voices.first { $0.id == aliceId })
+
+        let pcm = Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+            + Self.makePCM16Speech(seconds: 5.5, freqHz: 250)
+            + Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+        let meetingDir = try Self.makeSavedMeeting(in: root, tracks: [
+            (id: "sys", kind: "system", sourceTrackId: nil, label: "System", labelSource: "device", startOffsetMs: 0, pcm: pcm),
+        ])
+
+        // Diarizer returns only 1 speaker cluster -> D24 inconclusive rule keeps `others` undivided.
+        let diarizer = StubDiarizer { samples in
+            [LiveDiarizationSpan(startSample: 0, endSample: samples.count, speakerCluster: 0)]
+        }
+        let voiceBackend = StubVoiceBackend { _ in Self.unitVector(axis: 0) }
+        let config = LiveDiarizationConfig(
+            minCleanSpeechSamplesForVoiceMatch: 16_000,
+            maxVoiceClipSamples: 64_000
+        )
+        let ctx = MeetingTranscriber.FinalDiarizationContext(
+            diarizer: diarizer,
+            config: config,
+            voiceBackend: voiceBackend,
+            savedVoices: [alice]
+        )
+
+        try MeetingTranscriber.run(
+            directory: meetingDir,
+            detector: FixedSpeechDetector(),
+            model: "test-model",
+            modelIdentity: "test-model@1",
+            initialETA: 0.1,
+            me: "Me",
+            others: "The others",
+            uiLanguage: .en,
+            diarization: ctx,
+            recognize: { samples in
+                let dur = Double(samples.count) / 16_000.0
+                return WhistleTranscript(
+                    text: "hello",
+                    language: "en",
+                    words: [.init(word: "hello", start: 0.0, end: dur, probability: 0.99)]
+                )
+            }
+        )
+
+        #expect(diarizer.invocationSampleCounts.count == 1)
+        let meta = try #require(
+            JSONSerialization.jsonObject(with: Data(contentsOf: meetingDir.appendingPathComponent("meeting.json"))) as? [String: Any]
+        )
+        let speakers = try #require(meta["speakers"] as? [[String: Any]])
+        let othersSpk = try #require(speakers.first { ($0["id"] as? String) == "others" })
+        #expect(othersSpk["name"] as? String == "Alice")
+        #expect(othersSpk["provenance"] as? String == "recognised")
+        #expect(othersSpk["label"] as? String == "Alice")
+        #expect(othersSpk["voiceSource"] == nil)
+    }
+
+    @Test func meetingWideVoiceMatchingEnforcesRivalryProtectionAcrossGroups() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cassini-rivalry-groups-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let voicesDir = root.appendingPathComponent("voices", isDirectory: true)
+        try FileManager.default.createDirectory(at: voicesDir, withIntermediateDirectories: true)
+        let store = SavedVoicesStore(directory: voicesDir)
+        let snap0 = try await store.snapshot()
+        let clip = VoiceClip(meeting: UUID().uuidString, speaker: "others", startMs: 0, endMs: 5000)
+        let aliceId = try await store.enroll(
+            name: "Alice",
+            embedding: Self.unitVector(axis: 0),
+            seconds: 10.0,
+            generation: snap0.generation,
+            clip: clip
+        )
+        let alice = try #require(try await store.snapshot().voices.first { $0.id == aliceId })
+
+        // Two separate groups (`track-remote-a` at 200 Hz and `track-remote-b` at 800 Hz).
+        // Group A scores 0.80 against Alice; Group B scores 0.79 against Alice.
+        // Margin is 0.01 < 0.08 -> NEITHER speaker may receive automatic assignment.
+        let pcmA = Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+            + Self.makePCM16Speech(seconds: 5.5, freqHz: 200)
+            + Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+        let pcmB = Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+            + Self.makePCM16Speech(seconds: 5.5, freqHz: 800)
+            + Self.makePCM16Speech(seconds: 0.5, freqHz: nil)
+        let meetingDir = try Self.makeSavedMeeting(in: root, tracks: [
+            (id: "r1", kind: "remote", sourceTrackId: "remote-a", label: "Remote 1", labelSource: nil, startOffsetMs: 0, pcm: pcmA),
+            (id: "r2", kind: "remote", sourceTrackId: "remote-b", label: "Remote 2", labelSource: nil, startOffsetMs: 0, pcm: pcmB),
+        ])
+
+        let diarizer = StubDiarizer { _ in [] }
+        let rivalVoiceBackend = StubVoiceBackend { clip in
+            let freq = Self.approxFreqHz(of: clip)
+            return freq < 500
+                ? Self.vectorWithCosine(0.80, orthogonalAxis: 1)
+                : Self.vectorWithCosine(0.79, orthogonalAxis: 2)
+        }
+        let config = LiveDiarizationConfig(
+            minCleanSpeechSamplesForVoiceMatch: 16_000,
+            maxVoiceClipSamples: 64_000
+        )
+        let ctx = MeetingTranscriber.FinalDiarizationContext(
+            diarizer: diarizer,
+            config: config,
+            voiceBackend: rivalVoiceBackend,
+            savedVoices: [alice]
+        )
+
+        try MeetingTranscriber.run(
+            directory: meetingDir,
+            detector: FixedSpeechDetector(),
+            model: "test-model",
+            modelIdentity: "test-model@1",
+            initialETA: 0.1,
+            me: "Me",
+            others: "The others",
+            uiLanguage: .en,
+            diarization: ctx,
+            recognize: { samples in
+                let dur = Double(samples.count) / 16_000.0
+                return WhistleTranscript(
+                    text: "hello",
+                    language: "en",
+                    words: [.init(word: "hello", start: 0.0, end: dur, probability: 0.99)]
+                )
+            }
+        )
+
+        let meta = try #require(
+            JSONSerialization.jsonObject(with: Data(contentsOf: meetingDir.appendingPathComponent("meeting.json"))) as? [String: Any]
+        )
+        let speakers = try #require(meta["speakers"] as? [[String: Any]])
+        let spkA = try #require(speakers.first { ($0["id"] as? String) == "track-remote-a" })
+        let spkB = try #require(speakers.first { ($0["id"] as? String) == "track-remote-b" })
+        #expect(spkA["name"] is NSNull)
+        #expect(spkA["provenance"] as? String == "unnamed")
+        #expect(spkB["name"] is NSNull)
+        #expect(spkB["provenance"] as? String == "unnamed")
     }
 }
