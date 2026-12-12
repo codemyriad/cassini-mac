@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
 import SwiftUI
+import CassiniBrowserControl
 import CassiniLibrary
 
 /// D52.3a: one Recording details sheet, opened from a meeting's More menu or the
@@ -124,6 +126,11 @@ struct RecordingDetailsSheet: View {
             }.frame(height:min(max(contentHeight,1),Self.maxBodyHeight)).scrollBounceBehavior(.basedOnSize)
                 .accessibilityIdentifier("recording-details-body")
             HStack {
+                Button(UXText.text("details.copy")) {
+                    copyDetails()
+                }
+                .buttonStyle(PageSecondaryButtonStyle())
+                .accessibilityIdentifier("recording-details-copy")
                 Spacer()
                 Button(UXText.text("common.done")) { coordinator.close() }.keyboardShortcut(.defaultAction).accessibilityIdentifier("recording-details-close")
             }
@@ -209,5 +216,20 @@ struct RecordingDetailsSheet: View {
         }.value
         guard !Task.isCancelled else { return }
         report = loaded
+    }
+    private func copyDetails() {
+        var sections: [String] = []
+        if let report {
+            sections.append(text(report.ended))
+            for line in report.refusals { sections.append(text(line)) }
+        }
+        let history = CallDiagnosticHistory.shared.formatForCopyDetails(recordingID: meeting?.id)
+        if !history.isEmpty {
+            sections.append(history)
+        }
+        let payload = sections.joined(separator: "\n")
+        guard !payload.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(payload, forType: .string)
     }
 }

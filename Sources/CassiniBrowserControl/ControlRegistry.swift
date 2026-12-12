@@ -21,8 +21,32 @@ public struct BrowserMeeting: Equatable, Sendable {
     public var callGeneration: String? = nil
     public var documentGeneration: String? = nil
     public var browserDocumentId: String? = nil
+    /// `calls-v2`: built-in site service name (absent for user-enabled sites).
+    public var service: String? = nil
+    /// `calls-v2`: top-frame hook state ("ready", "pending", or "unavailable").
+    public var hook: String? = nil
+    /// `calls-v2`: current call's hook-generated opaque id (absent when no call).
+    public var callID: String? = nil
     /// Host admission projection; raw meeting evidence remains visible separately.
     public var browserRecordable = true
+}
+
+public struct BrowserPopupRecordRequest: Equatable, Sendable {
+    public enum Action: Equatable, Sendable {
+        case start(callID: String?)
+        case stop(captureID: String?)
+    }
+    public let requestID: String
+    public let key: BrowserMeetingKey
+    public let action: Action
+}
+
+public enum BrowserControlEvent: Equatable, Sendable {
+    case callStarted(key: BrowserMeetingKey, callID: String)
+    case callEnded(key: BrowserMeetingKey, callID: String, reason: CallsV2Policy.EndReason)
+    case meetingsUpdated(peer: UUID, rows: [CallsV2Policy.MeetingRow])
+    case hookStateChanged(key: BrowserMeetingKey, hook: String)
+    case recordRequest(BrowserPopupRecordRequest)
 }
 /// Reported paths are advisory status, never filesystem destinations or grants.
 public struct BrowserCaptureStatus: Equatable, Sendable {
@@ -42,6 +66,52 @@ public struct BrowserCaptureStatus: Equatable, Sendable {
     /// Recording mode reported by the companion ("tracks" or "tab"), when present.
     public var mode: String? = nil
 }
+/// Stable identity of a browser profile's companion extension across control reconnects.
+public enum BrowserPeerScope: Hashable, Sendable {
+    case profile(BrowserInstance, String)
+    case extensionInstance(String)
+}
+
+/// Rebinds and matches live captures against `calls-v2` lifecycle actions across control reconnects.
+public enum CallsV2CaptureMatcher {
+    public static func reboundKey(currentKey: BrowserMeetingKey?, captureID: String, peerScope: BrowserPeerScope?,
+                                  peers: [BrowserControlPeerSnapshot]) -> BrowserMeetingKey? {
+        if let reported = peers.flatMap({ $0.captures + $0.interrupted })
+            .first(where: { $0.captureID.map { Data($0.utf8) == Data(captureID.utf8) } == true })?.key {
+            return reported
+        }
+        if let currentKey, !peers.contains(where: { $0.id == currentKey.peer }),
+           let peerScope {
+            if let replacement = peers.first(where: { $0.peerScope == peerScope }) {
+                return BrowserMeetingKey(peer: replacement.id, tabID: currentKey.tabID)
+            }
+            if case let .profile(instance, _) = peerScope,
+               let replacement = peers.first(where: {
+                   $0.browserInstance == instance && $0.meetings.contains(where: { $0.key.tabID == currentKey.tabID })
+               }) {
+                return BrowserMeetingKey(peer: replacement.id, tabID: currentKey.tabID)
+            }
+        }
+        return currentKey
+    }
+
+    public static func matchesAction(captureID: UUID, captureKey: BrowserMeetingKey?, capturePeerScope: BrowserPeerScope?,
+                                     actionKey: BrowserMeetingKey, actionRecordingID: UUID?,
+                                     peers: [BrowserControlPeerSnapshot]) -> Bool {
+        if let actionRecordingID, captureID == actionRecordingID { return true }
+        if captureKey == actionKey { return true }
+        if let captureKey, captureKey.tabID == actionKey.tabID, let capturePeerScope,
+           peers.first(where: { $0.id == actionKey.peer })?.peerScope == capturePeerScope {
+            return true
+        }
+        return false
+    }
+
+    public static func shouldDeliverStop(reason: CallsV2Policy.StopReason, alreadyStopping: Bool) -> Bool {
+        reason == .user || !alreadyStopping
+    }
+}
+
 public struct BrowserControlPeerSnapshot: Sendable {
     public let id: UUID
     public let browser: String?
@@ -51,12 +121,11 @@ public struct BrowserControlPeerSnapshot: Sendable {
     public let meetings: [BrowserMeeting]
     public let captures: [BrowserCaptureStatus]
     public let interrupted: [BrowserCaptureStatus]
-    public var callSignals: BrowserCallSignalSnapshot? = nil
-    public var signalConnectionOrder: UInt64 = 0
-    public var supportsVerified = false
-    public var verifiedConfigured = false
-    public var automaticUnverified: Bool { reconciled && (!supportsVerified || !verifiedConfigured) }
-    public var supportsCallSignals = false
+    public var supportsCallsV2 = false
+    public var callsV2Configured = false
+    public var supportsWholeTabService = false
+    public var wholeTabServiceConfigured = false
+    public var automaticUnverified: Bool { reconciled && (!supportsCallsV2 || !callsV2Configured) }
     public var supportsSenderMe = false
     public var supportsPageState = false
     public var supportsMultiStream = false
@@ -65,6 +134,10 @@ public struct BrowserControlPeerSnapshot: Sendable {
     public var diagnostics = BrowserCompanionDiagnostics()
     public var browserHealth: BrowserCompanionHealth? = nil
     public var healthRevision: UInt64 = 0
+    public var peerScope: BrowserPeerScope? {
+        guard let extensionInstance = diagnostics.extensionInstance else { return nil }
+        return browserInstance.map { .profile($0, extensionInstance) } ?? .extensionInstance(extensionInstance)
+    }
     public var browserRecordableMeetings: [BrowserMeeting] { meetings.filter(\.browserRecordable) }
     public var setupComplete: Bool { reconciled && supportsMultiStream && !diagnostics.filesMissing }
 }
@@ -76,7 +149,6 @@ public struct BrowserControlRequest: Sendable {
     public let data: Data
     /// D58 #10: a resume ask. Its refusal belongs to the recording it would join.
     public var resume = false
-    public var automaticCall: BrowserVerifiedCall? = nil
 }
 public struct BrowserControlOutcome: Equatable, Sendable {
     public var admissionWithdrawn = false
@@ -149,11 +221,9 @@ public struct BrowserControlRegistry: Sendable {
         var lineage: UUID?
         var observedTabs: [Int:TimeInterval] = [:]
         var absentSince: [Int:TimeInterval] = [:]
-        var supportsCallSignals = false, signalsConfigured = false
-        var supportsVerified = false, verifiedConfigured = false
-        var activeProofs: [Int:BrowserActiveProof] = [:]
-        var signalProfile: String?
-        var callSignals: BrowserCallSignalSnapshot?
+        var supportsCallsV2 = false, callsV2Configured = false
+        var supportsWholeTabService = false, wholeTabServiceConfigured = false
+        var lastHooks: [Int:String] = [:]
         var supportsSenderMe = false
         var supportsPageState = false
         var supportsMultiStream = false, supportsResume = false, supportsTabReadiness = false
@@ -183,7 +253,7 @@ public struct BrowserControlRegistry: Sendable {
         let owners = stoppedCalls.retirementConnections
         disconnectedLineages = disconnectedLineages.filter { owners.contains($0.key) }
     }
-    private struct CallContext: Sendable { let call: BrowserCallIdentity; var touched: TimeInterval }
+    private struct CallContext: Sendable { let call: BrowserCallIdentity; var callGeneration: String? = nil; var touched: TimeInterval }
     private var stoppedCalls = UserStoppedCalls()
     private var knownCalls: [BrowserMeetingKey:CallContext] = [:]
     private var captureCalls: [Data:CallContext] = [:]
@@ -203,7 +273,6 @@ public struct BrowserControlRegistry: Sendable {
         let instance: BrowserInstance
         let connectionOrder: UInt64
         let callGeneration: String
-        let signalProfile: String?
         let deadline: TimeInterval
         let call: BrowserCallIdentity?
     }
@@ -214,27 +283,29 @@ public struct BrowserControlRegistry: Sendable {
     private let instanceAlive: @Sendable (BrowserInstance) -> Bool?
     private var connectionOrder: UInt64 = 0
     private var peers: [UUID:PeerState] = [:]
-    private var signalAuthority: [Data:UInt64] = [:]
     private var retainedCaptureIDs: Set<Data> = []
     public private(set) var outcomes: [BrowserControlOutcome] = []
+    private var pendingEvents: [BrowserControlEvent] = []
     /// An app that follows calls only by the D52 policy starts no capture on a peer whose hello
     /// lacks multi-stream-v1 (Mac, D51: extension 0.2.12+). The protocol itself still allows them.
     public var requireMultiStream = false
-    public var requireVerifiedAdmission = false
+    /// An app that adopts calls-v2 never auto-starts a legacy companion that lacks calls-v2.
+    public var requireCallsV2 = false
     public init(clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                 instanceAlive: @escaping @Sendable (BrowserInstance) -> Bool? = { $0.isAlive }) {
         self.clock = clock; self.instanceAlive = instanceAlive
+    }
+    public mutating func drainEvents() -> [BrowserControlEvent] {
+        let drained = pendingEvents
+        pendingEvents = []
+        return drained
     }
     var rememberedStopCount: Int { stoppedCalls.count }
     private func call(_ meeting: BrowserMeeting, peer: PeerState) -> BrowserCallIdentity? {
         peer.peer.browserInstance.map { .init(instance:$0,tabID:meeting.key.tabID,url:meeting.url) }
     }
-    private func signalPeerCurrent(_ peer: PeerState) -> Bool {
-        guard let profile = peer.signalProfile else { return true }
-        return (signalAuthority[Data(profile.utf8)] ?? peer.connectionOrder) <= peer.connectionOrder
-    }
     private func newestOwner(_ peer: PeerState, tab: Int) -> Bool {
-        guard !peer.superseded, signalPeerCurrent(peer) else { return false }
+        guard !peer.superseded else { return false }
         guard let instance = peer.peer.browserInstance else { return true }
         return !peers.values.contains { other in
             other.peer.browserInstance == instance && other.connectionOrder > peer.connectionOrder &&
@@ -330,7 +401,12 @@ public struct BrowserControlRegistry: Sendable {
             }
             if unretiredCaptures.count > UserStoppedCalls.limit, let oldest = unretiredCaptures.min(by:{ $0.value < $1.value })?.key { unretiredCaptures.removeValue(forKey:oldest) }
             captureAuthority[id] = max(captureAuthority[id] ?? 0,peer.connectionOrder)
-            if var original = captureCalls[id] { original.touched = clock(); captureCalls[id] = original; continue }
+            if var original = captureCalls[id] {
+                original.touched = clock()
+                if original.callGeneration == nil { original.callGeneration = capture.callGeneration }
+                captureCalls[id] = original
+                continue
+            }
             let candidates = unboundStarts.filter { $0.value.context.call.instance == peer.peer.browserInstance && $0.value.key.tabID == capture.key.tabID }
             let pending = peer.pending.values.first { $0.request.action == .start && $0.request.key == capture.key }
             let reportedURL = peer.meetings.first(where:{ $0.key == capture.key })?.url
@@ -344,7 +420,8 @@ public struct BrowserControlRegistry: Sendable {
             let requestedURL = pending?.url ?? reportedURL
             if let instance = peer.peer.browserInstance,
                let url = requestedURL ?? peer.meetings.first(where:{ $0.key == capture.key })?.url {
-                bind(id,to:.init(call:.init(instance:instance,tabID:capture.key.tabID,url:url),touched:clock()))
+                let generation = capture.callGeneration ?? pending?.callGeneration ?? peer.meetings.first(where:{ $0.key == capture.key })?.callGeneration ?? knownCalls[capture.key]?.callGeneration
+                bind(id,to:.init(call:.init(instance:instance,tabID:capture.key.tabID,url:url),callGeneration:generation,touched:clock()))
             } else if let context = knownCalls[capture.key] { bind(id,to:context) }
             if captureCalls[id] != nil {
                 if let pending { unboundStarts.removeValue(forKey:pending.request.id) }
@@ -355,7 +432,7 @@ public struct BrowserControlRegistry: Sendable {
     private mutating func bind(_ id: Data, to context: CallContext) {
         guard captureCalls[id] == nil else { return }
         captureCalls[id] = context
-        if captureStops[id] != nil { stoppedCalls.remember(context.call,now:clock()) }
+        if captureStops[id] != nil { stoppedCalls.remember(context.call,callGeneration:context.callGeneration,now:clock()) }
         if captureCalls.count > UserStoppedCalls.limit {
             let candidates = captureCalls.filter { !retainedCaptureIDs.contains($0.key) }
             if let oldest = (candidates.isEmpty ? captureCalls : candidates).min(by:{ $0.value.touched < $1.value.touched })?.key {
@@ -376,11 +453,17 @@ public struct BrowserControlRegistry: Sendable {
             if context == nil, let key {
                 // An issued Start has an immutable URL even if discovery
                 // navigated or its control peer disconnected meanwhile.
-                for start in unboundStarts.values where start.key == key { stoppedCalls.remember(start.context.call,now:clock()) }
+                for start in unboundStarts.values where start.key == key { stoppedCalls.remember(start.context.call,callGeneration:start.context.callGeneration,now:clock()) }
             }
         }
         else { context = key.flatMap { knownCalls[$0] } }
-        if let context { stoppedCalls.remember(context.call,now:clock()) }
+        if let context {
+            let fallbackGeneration = context.callGeneration ?? key.flatMap { key in
+                unboundStarts.values.first(where: { $0.key == key && $0.context.call == context.call })?.context.callGeneration
+                    ?? peers[key.peer]?.pending.values.first(where: { $0.request.key == key && $0.request.action == .start })?.callGeneration
+            }
+            stoppedCalls.remember(context.call,callGeneration:fallbackGeneration,now:clock())
+        }
     }
     private mutating func retireMissing(_ previous: [BrowserCaptureStatus], current: [BrowserCaptureStatus], peer: PeerState) {
         let active = Set(current.compactMap { $0.captureID.map { Data($0.utf8) } })
@@ -389,8 +472,8 @@ public struct BrowserControlRegistry: Sendable {
         }
     }
     public var snapshots: [BrowserControlPeerSnapshot] {
-        peers.values.filter { !$0.superseded && signalPeerCurrent($0) }.sorted { $0.peer.id.uuidString < $1.peer.id.uuidString }.map {
-            .init(id:$0.peer.id,browser:$0.peer.browser,browserInstance:$0.peer.browserInstance,reconciled:$0.reconciled,independent:$0.independent,meetings:recordableProjection($0),captures:$0.captures,interrupted:$0.interrupted,callSignals:$0.signalsConfigured ? $0.callSignals : nil,signalConnectionOrder:$0.connectionOrder,supportsVerified:$0.supportsVerified,verifiedConfigured:$0.verifiedConfigured,supportsCallSignals:$0.supportsCallSignals,supportsSenderMe:$0.supportsSenderMe,supportsPageState:$0.supportsPageState,supportsMultiStream:$0.supportsMultiStream,supportsResume:$0.supportsResume,supportsTabReadiness:$0.supportsTabReadiness,diagnostics:$0.diagnostics,browserHealth:$0.browserHealth,healthRevision:$0.healthRevision)
+        peers.values.filter { !$0.superseded }.sorted { $0.peer.id.uuidString < $1.peer.id.uuidString }.map {
+            .init(id:$0.peer.id,browser:$0.peer.browser,browserInstance:$0.peer.browserInstance,reconciled:$0.reconciled,independent:$0.independent,meetings:$0.meetings,captures:$0.captures,interrupted:$0.interrupted,supportsCallsV2:$0.supportsCallsV2,callsV2Configured:$0.callsV2Configured,supportsWholeTabService:$0.supportsWholeTabService,wholeTabServiceConfigured:$0.wholeTabServiceConfigured,supportsSenderMe:$0.supportsSenderMe,supportsPageState:$0.supportsPageState,supportsMultiStream:$0.supportsMultiStream,supportsResume:$0.supportsResume,supportsTabReadiness:$0.supportsTabReadiness,diagnostics:$0.diagnostics,browserHealth:$0.browserHealth,healthRevision:$0.healthRevision)
         }
     }
     /// D52.5: a call (tabId, callGeneration) that has a recording on system/lost after its
@@ -402,114 +485,13 @@ public struct BrowserControlRegistry: Sendable {
         public init(tabID: Int, callGeneration: String?) { self.tabID = tabID; self.callGeneration = callGeneration }
     }
     private var lostCalls: Set<LostCall> = []
-    var signalOwnedCalls: Set<SignalCallPolicy.Key> = []
     public mutating func setLostCalls(_ calls: Set<LostCall>) { lostCalls = calls }
-    private func recordableProjection(_ peer: PeerState) -> [BrowserMeeting] {
-        peer.meetings.map { meeting in
-            var result = meeting
-            result.browserRecordable = !signalOnly(meeting,peer:peer) && !signalOwns(meeting)
-            return result
-        }
-    }
-    func signalActiveKeys(_ id: UUID) -> Set<SignalCallPolicy.Key>? {
-        guard requireVerifiedAdmission else { return nil }
-        guard let peer = peers[id], peer.verifiedConfigured, peer.signalsConfigured, !peer.superseded, signalPeerCurrent(peer) else { return [] }
-        return Set(peer.activeProofs.values.filter { proof in
-            guard proof.fresh(at:clock()) else { return false }
-            if let metadata = peer.meetings.first(where:{ $0.key.tabID == proof.call.tab }) {
-                return SignalCallPolicy.exact(metadata.browserDocumentId,proof.call.browserDocument) &&
-                    SignalCallPolicy.exact(metadata.documentGeneration,proof.call.sourceDocument) && SignalCallPolicy.exact(metadata.callGeneration,proof.call.generation)
-            }
-            return true // Mixed signal-only calls need no legacy inventory row.
-        }.map { $0.call.signalKey })
-    }
-    func signalDeadlines(_ id: UUID) -> [SignalCallPolicy.Key:TimeInterval] {
-        guard requireVerifiedAdmission, let peer = peers[id], peer.verifiedConfigured else { return [:] }
-        return Dictionary(uniqueKeysWithValues:peer.activeProofs.values.map { ($0.call.signalKey,$0.receivedAt+BrowserActiveProof.lifetime) })
-    }
-    func signalDeadline(_ key: SignalCallPolicy.Key?) -> TimeInterval? {
-        guard requireVerifiedAdmission, let key else { return nil }
-        return peers.values.filter { !$0.superseded && signalPeerCurrent($0) && $0.verifiedConfigured }.compactMap { signalDeadlines($0.peer.id)[key] }.max()
-    }
-    func browserAdmission(_ key: BrowserMeetingKey) -> (BrowserInstance?,String?,String?,Bool)? {
-        guard let peer = peers[key.peer], let row = peer.meetings.first(where:{ $0.key == key }) else { return nil }
-        return (peer.peer.browserInstance,row.callGeneration,row.documentGeneration,peer.verifiedConfigured)
-    }
-    var pendingAutomaticBindings: [BrowserVerifiedCall:TimeInterval] {
-        var result: [BrowserVerifiedCall:TimeInterval] = [:]
-        for peer in peers.values { for row in peer.meetings {
-            if let call = automaticBinding(row.key), let proof = peer.activeProofs[row.key.tabID] { result[call] = proof.receivedAt+BrowserActiveProof.lifetime }
-        } }
-        return result
-    }
-    var currentAutomaticEvidence: [BrowserVerifiedCall:TimeInterval] {
-        var result: [BrowserVerifiedCall:TimeInterval] = [:]
-        for peer in peers.values where !peer.superseded && signalPeerCurrent(peer) && peer.verifiedConfigured {
-            for proof in peer.activeProofs.values where proof.fresh(at:clock()) { result[proof.call] = proof.receivedAt+BrowserActiveProof.lifetime }
-        }
-        return result
-    }
-    var endedAutomaticEvidence: Set<BrowserVerifiedCall> {
-        Set(peers.values.filter { !$0.superseded && signalPeerCurrent($0) && $0.verifiedConfigured }.flatMap { peer in
-            peer.callSignals?.tabs.compactMap { row in row.state == "inactive" && row.reason == "callEnded" ? BrowserVerifiedCall.read(profile:peer.signalProfile ?? "",row:row) : nil } ?? []
-        })
-    }
-    func bindingIsFresh(_ call: BrowserVerifiedCall) -> Bool {
-        peers.values.contains { peer in
-            guard !peer.superseded, signalPeerCurrent(peer), peer.verifiedConfigured, peer.signalsConfigured,
-                  let proof = peer.activeProofs[call.tab] else { return false }
-            return proof.call == call && proof.fresh(at:clock())
-        }
-    }
-    func automaticBinding(_ key: BrowserMeetingKey) -> BrowserVerifiedCall? {
-        guard let peer = peers[key.peer], !peer.superseded, signalPeerCurrent(peer), peer.verifiedConfigured, peer.signalsConfigured,
-              let meeting = peer.meetings.first(where:{ $0.key == key }), meeting.sourceCount > 0, meeting.sourceCountKnown, !signalOwns(meeting),
-              (!peer.callEvidence || meeting.heard), meeting.pageState == .present,
-              let row = peer.callSignals?.tabs.first(where:{ $0.tabID == key.tabID && $0.state == "active" && $0.remoteAudio == "separated" }),
-              let proof = peer.activeProofs[key.tabID], proof.fresh(at:clock()),
-              let call = BrowserVerifiedCall.read(profile:peer.callSignals!.instance,row:row), proof.call == call,
-              SignalCallPolicy.exact(meeting.browserDocumentId,call.browserDocument), SignalCallPolicy.exact(meeting.documentGeneration,call.sourceDocument),
-              SignalCallPolicy.exact(meeting.callGeneration,call.generation) else { return nil }
-        return call
-    }
-    func automaticRequestIsFresh(_ request: BrowserControlRequest) -> Bool {
-        !requireVerifiedAdmission || request.automaticCall.map { automaticBinding(request.key) == $0 } == true
-    }
-    mutating func retryAfterWithdrawnAdmission(_ request: BrowserControlRequest) {
-        guard var peer = peers[request.key.peer] else { return }
-        peer.autoAttempted.remove(request.key.tabID); unboundStarts.removeValue(forKey:request.id); peers[request.key.peer] = peer
-    }
     mutating func cancelUnsent(_ request: BrowserControlRequest) {
         guard var peer = peers[request.key.peer], peer.pending.removeValue(forKey:request.id) != nil else { return }
         peer.autoAttempted.remove(request.key.tabID); unboundStarts.removeValue(forKey:request.id); peers[request.key.peer] = peer
     }
-    private func signalOnly(_ meeting: BrowserMeeting, peer: PeerState) -> Bool {
-        peer.signalsConfigured && peer.callSignals?.tabs.contains { $0.tabID == meeting.key.tabID && $0.remoteAudio == "mixed" } == true
-    }
-    func browserOwnsSignal(instance: String, row: BrowserCallSignal) -> Bool {
-        let held = heldStarts.values.contains {
-            ($0.signalProfile == nil || SignalCallPolicy.exact($0.signalProfile,instance)) &&
-            $0.request.key.tabID == row.tabID && SignalCallPolicy.exact($0.callGeneration,row.generation)
-        }
-        if held || lostCalls.contains(.init(tabID:row.tabID,callGeneration:row.generation)) { return true }
-        return peers.values.contains { peer in
-            let profile = peer.callSignals?.instance ?? peer.signalProfile
-            guard profile == nil || SignalCallPolicy.exact(profile,instance) else { return false }
-            return (peer.captures + peer.interrupted).contains { $0.key.tabID == row.tabID && ($0.callGeneration == nil || SignalCallPolicy.exact($0.callGeneration,row.generation)) }
-                || peer.pending.values.contains { $0.request.action == .start && $0.request.key.tabID == row.tabID && SignalCallPolicy.exact($0.callGeneration,row.generation) }
-        }
-    }
-    private func signalOwns(_ meeting: BrowserMeeting) -> Bool {
-        let profile = peers[meeting.key.peer].flatMap { $0.callSignals?.instance ?? $0.signalProfile }
-        // An opaque generation also fences the brief reconnect window before
-        // configure/callSignals supplies the stable profile. Known profiles stay scoped.
-        return signalOwnedCalls.contains {
-            (profile == nil || SignalCallPolicy.exact($0.instance,profile)) &&
-            $0.tab == meeting.key.tabID && SignalCallPolicy.exact($0.generation,meeting.callGeneration)
-        }
-    }
     private func hasLostRecording(_ meeting: BrowserMeeting) -> Bool {
-        lostCalls.contains(.init(tabID:meeting.key.tabID,callGeneration:meeting.callGeneration)) || signalOwns(meeting)
+        lostCalls.contains(.init(tabID:meeting.key.tabID,callGeneration:meeting.callGeneration))
     }
     public mutating func setRetainedCaptureIDs(_ ids: [String]) {
         retainedCaptureIDs = Set(ids.map { Data($0.utf8) })
@@ -536,9 +518,6 @@ public struct BrowserControlRegistry: Sendable {
     @discardableResult public mutating func disconnect(_ id: UUID, holding: Set<String> = []) -> Set<String> {
         expireRememberedStops()
         guard let peer = peers.removeValue(forKey:id) else { return [] }
-        if let profile = peer.signalProfile, !peers.values.contains(where:{ SignalCallPolicy.exact($0.signalProfile,profile) }) {
-            signalAuthority.removeValue(forKey:Data(profile.utf8))
-        }
         if stoppedCalls.retirementConnections.contains(id), let history = LineageHistory(peer) {
             disconnectedLineages[id] = history
         }
@@ -548,7 +527,7 @@ public struct BrowserControlRegistry: Sendable {
             if holding.contains(pending.request.id), pending.request.action == .start, !pending.request.resume, peer.supportsMultiStream,
                let instance = peer.peer.browserInstance, let generation = pending.callGeneration, heldStarts.count < 128 {
                 heldStarts[pending.request.id] = .init(request:pending.request,instance:instance,connectionOrder:peer.connectionOrder,
-                                                       callGeneration:generation,signalProfile:peer.callSignals?.instance ?? peer.signalProfile,deadline:clock()+Self.heldStartGrace,
+                                                       callGeneration:generation,deadline:clock()+Self.heldStartGrace,
                                                        // From the request itself: the instance, tab and address it was issued
                                                        // for. unboundStarts no longer has it once a status published before
                                                        // the result has bound its capture (bindCaptures, same identity).
@@ -572,7 +551,7 @@ public struct BrowserControlRegistry: Sendable {
                     capture.key.tabID == held.request.key.tabID && (capture.recording || capture.stopping) && capture.captureID != nil &&
                     capture.callGeneration.map { Data($0.utf8) == Data(held.callGeneration.utf8) } == true
                 } }.first
-            if !shutdown, let call = held.call, stoppedCalls.contains(call) {
+            if !shutdown, let call = held.call, stoppedCalls.contains(call,callGeneration:held.callGeneration) {
                 heldStarts.removeValue(forKey:id)
                 var outcome = BrowserControlOutcome(requestID:id,key:held.request.key,action:.start,ok:true,error:nil)
                 outcome.userStopped = true
@@ -604,8 +583,8 @@ public struct BrowserControlRegistry: Sendable {
             guard !peer.hello, json["version"]?.int == 1 else { throw BrowserControlStateError.malformed }
             if let raw = json["capabilities"], !raw.isNull {
                 guard let values = raw.array, values.allSatisfy({ $0.string != nil }) else { throw BrowserControlStateError.malformed }
-                peer.supportsCallSignals = values.contains { $0.string == "call-signals-v1" }
-                peer.supportsVerified = values.contains { $0.string == "verified-auto-admission-v1" }
+                peer.supportsCallsV2 = values.contains { $0.string == "calls-v2" }
+                peer.supportsWholeTabService = values.contains { $0.string == "whole-tab-service-v1" }
                 peer.independent = values.contains { $0.string == "independent-sessions-v1" }
                 peer.callEvidence = values.contains { $0.string == "call-evidence-v1" }
                 peer.supportsSenderMe = values.contains { $0.string == "sender-me-v1" }
@@ -617,35 +596,43 @@ public struct BrowserControlRegistry: Sendable {
             peer.diagnostics.update(json)
             peer.hello = true
         case "configured":
-            guard peer.hello, peer.supportsCallSignals, let values = json["capabilities"]?.array,
-                  values.allSatisfy({ $0.string == "call-signals-v1" || $0.string == "verified-auto-admission-v1" }), values.count <= 2,
+            guard peer.hello, let values = json["capabilities"]?.array,
+                  values.allSatisfy({ $0.string == "calls-v2" || $0.string == "whole-tab-service-v1" }), values.count <= 2,
                   Set(values.compactMap(\.string)).count == values.count else { throw BrowserControlStateError.malformed }
-            let verified = values.contains { $0.string == "verified-auto-admission-v1" }
-            guard !verified || peer.supportsVerified && values.contains(where:{ $0.string == "call-signals-v1" }) else { throw BrowserControlStateError.malformed }
-            peer.signalsConfigured = values.contains { $0.string == "call-signals-v1" }
-            peer.verifiedConfigured = verified
-            peer.callSignals = nil; peer.activeProofs = [:]
-        case "callSignals":
-            guard peer.hello, peer.signalsConfigured else { throw BrowserControlStateError.malformed }
-            let snapshot = try BrowserCallSignalSnapshot.read(json,verified:peer.verifiedConfigured)
-            guard peer.signalProfile == nil || SignalCallPolicy.exact(peer.signalProfile,snapshot.instance) else { throw BrowserControlStateError.malformed }
-            peer.signalProfile = snapshot.instance
-            let profile = Data(snapshot.instance.utf8)
-            signalAuthority[profile] = max(signalAuthority[profile] ?? 0,peer.connectionOrder)
-            if let previous = peer.callSignals {
-                guard SignalCallPolicy.exact(previous.instance,snapshot.instance) else { throw BrowserControlStateError.malformed }
-                if snapshot.sequence <= previous.sequence { return }
-            }
-            peer.callSignals = snapshot
-            peer.activeProofs = [:]
-            if peer.verifiedConfigured {
-                for row in snapshot.tabs where row.state == "active" {
-                    if let call = BrowserVerifiedCall.read(profile:snapshot.instance,row:row) {
-                        // Evidence and inventory arrive independently. Retain the receipt
-                        // lease here; admission joins it to the matching inventory below.
-                        peer.activeProofs[row.tabID] = .init(call:call,receivedAt:clock())
-                    }
-                }
+            let callsV2 = values.contains { $0.string == "calls-v2" }
+            let wholeTab = values.contains { $0.string == "whole-tab-service-v1" }
+            guard (!callsV2 || peer.supportsCallsV2) && (!wholeTab || peer.supportsWholeTabService) else { throw BrowserControlStateError.malformed }
+            peer.callsV2Configured = callsV2
+            peer.wholeTabServiceConfigured = wholeTab
+        case "callStarted":
+            guard peer.hello, peer.callsV2Configured else { throw BrowserControlStateError.malformed }
+            let tab = try Self.integer(json["tabId"])
+            let callID = try Self.identity(json["callId"])
+            pendingEvents.append(.callStarted(key: .init(peer: id, tabID: tab), callID: callID))
+        case "callEnded":
+            guard peer.hello, peer.callsV2Configured else { throw BrowserControlStateError.malformed }
+            let tab = try Self.integer(json["tabId"])
+            let callID = try Self.identity(json["callId"])
+            guard let reasonText = json["reason"]?.string, let reason = CallsV2Policy.EndReason(rawValue: reasonText) else { throw BrowserControlStateError.malformed }
+            pendingEvents.append(.callEnded(key: .init(peer: id, tabID: tab), callID: callID, reason: reason))
+        case "recordRequest":
+            guard peer.hello, peer.callsV2Configured else { throw BrowserControlStateError.malformed }
+            guard let requestID = json["requestId"]?.string, !requestID.isEmpty, requestID.unicodeScalars.count <= 128 else { throw BrowserControlStateError.malformed }
+            let tab = try Self.integer(json["tabId"])
+            guard let actionName = json["action"]?.string else { throw BrowserControlStateError.malformed }
+            switch actionName {
+            case "start":
+                // Greenfield calls-v2 Start shape: optional callId only; reject legacy Start fields.
+                guard json["callGeneration"] == nil, json["title"] == nil, json["url"] == nil,
+                      json["documentGeneration"] == nil, json["pageState"] == nil else { throw BrowserControlStateError.malformed }
+                let callID = try Self.generation(json["callId"])
+                pendingEvents.append(.recordRequest(.init(requestID: requestID, key: .init(peer: id, tabID: tab), action: .start(callID: callID))))
+            case "stop":
+                guard json["callId"] == nil, json["callGeneration"] == nil else { throw BrowserControlStateError.malformed }
+                let captureID = try Self.generation(json["captureId"])
+                pendingEvents.append(.recordRequest(.init(requestID: requestID, key: .init(peer: id, tabID: tab), action: .stop(captureID: captureID))))
+            default:
+                throw BrowserControlStateError.malformed
             }
         case "meetings":
             guard peer.hello, let values = json["meetings"]?.array, values.count <= 100 else { throw BrowserControlStateError.malformed }
@@ -673,15 +660,33 @@ public struct BrowserControlRegistry: Sendable {
                     meeting.documentGeneration = try Self.generation(value["documentGeneration"])
                     meeting.browserDocumentId = try Self.generation(value["browserDocumentId"])
                 }
+                if peer.callsV2Configured {
+                    if let rawService = value["service"], !rawService.isNull {
+                        let service = try Self.string(rawService, maximum: 80)
+                        guard !service.isEmpty else { throw BrowserControlStateError.malformed }
+                        meeting.service = service
+                    }
+                    if let rawHook = value["hook"], !rawHook.isNull {
+                        guard let hook = rawHook.string, ["ready", "pending", "unavailable"].contains(hook) else { throw BrowserControlStateError.malformed }
+                        meeting.hook = hook
+                    }
+                    meeting.callID = try Self.generation(value["callId"])
+                    if meeting.callGeneration == nil { meeting.callGeneration = meeting.callID }
+                }
                 return meeting
             }
-            if peer.verifiedConfigured {
+            if peer.callsV2Configured {
                 for row in meetings {
-                    if let proof = peer.activeProofs[row.key.tabID],
-                       !SignalCallPolicy.exact(row.browserDocumentId,proof.call.browserDocument) || !SignalCallPolicy.exact(row.documentGeneration,proof.call.sourceDocument) || !SignalCallPolicy.exact(row.callGeneration,proof.call.generation) {
-                        peer.activeProofs.removeValue(forKey:row.key.tabID)
+                    if let hook = row.hook, peer.lastHooks[row.key.tabID] != hook {
+                        peer.lastHooks[row.key.tabID] = hook
+                        if hook == "ready" || hook == "unavailable" {
+                            pendingEvents.append(.hookStateChanged(key: row.key, hook: hook))
+                        }
                     }
                 }
+                let liveTabs = Set(meetings.map { $0.key.tabID })
+                peer.lastHooks = peer.lastHooks.filter { liveTabs.contains($0.key) }
+                pendingEvents.append(.meetingsUpdated(peer: id, rows: meetings.map { .init(tabId: $0.key.tabID, callId: $0.callID) }))
             }
             let previous = Dictionary(uniqueKeysWithValues:peer.meetings.map { ($0.key.tabID,($0.url,$0.callGeneration)) })
             let incomingTabs = Set(meetings.map { $0.key.tabID })
@@ -705,9 +710,10 @@ public struct BrowserControlRegistry: Sendable {
                         // The user stopped the previous call, not this one.
                         if callChanged { stoppedCalls.forget(identity) }
                         let fence = replacementFence(peer)
-                        stoppedCalls.update(identity,absentSince:peer.absentSince[meeting.key.tabID],mayRemove:mayRemoveStops(peer),now:clock(),retiredBy:fence.map { _ in .init(connection:peer.peer.id,lineage:peer.lineage ?? peer.peer.id) },maximumReplacementOrder:fence ?? 0)
+                        stoppedCalls.update(identity,callGeneration:meeting.callGeneration,absentSince:peer.absentSince[meeting.key.tabID],mayRemove:mayRemoveStops(peer),now:clock(),retiredBy:fence.map { _ in .init(connection:peer.peer.id,lineage:peer.lineage ?? peer.peer.id) },maximumReplacementOrder:fence ?? 0)
+                        pruneDisconnectedLineages()
                     }
-                    rememberContext(.init(call:identity,touched:clock()),key:meeting.key)
+                    rememberContext(.init(call:identity,callGeneration:meeting.callGeneration,touched:clock()),key:meeting.key)
                 }
             }
             for tab in incomingTabs { peer.absentSince.removeValue(forKey:tab) }
@@ -747,7 +753,8 @@ public struct BrowserControlRegistry: Sendable {
                 let reports = try Self.pageReports(status,inventory:inventory,interrupted:interrupted,enabled:peer.supportsPageState)
                 if pending.request.action == .start, ok, let instance = peer.peer.browserInstance,
                    let url = pending.url, let capture = captures.first(where:{ $0.key == pending.request.key }), let identity = capture.captureID {
-                    bind(Data(identity.utf8),to:.init(call:.init(instance:instance,tabID:capture.key.tabID,url:url),touched:clock()))
+                    let generation = capture.callGeneration ?? pending.callGeneration ?? peer.meetings.first(where:{ $0.key == pending.request.key })?.callGeneration
+                    bind(Data(identity.utf8),to:.init(call:.init(instance:instance,tabID:capture.key.tabID,url:url),callGeneration:generation,touched:clock()))
                     unboundStarts.removeValue(forKey:requestID)
                 }
                 if pending.request.action == .start, ok,
@@ -817,10 +824,10 @@ public struct BrowserControlRegistry: Sendable {
     /// D52.1 R67: join an active native stand-in. Requires the peer's resume-capture-v1
     /// and multi-stream-v1 hello and the row's call generation; never a fresh Start.
     public mutating func resume(_ key: BrowserMeetingKey, captureID: String, timelineOriginMs: Int, lostAtMs: Double, expectedGeneration: String? = nil, captureLocal: Bool = true) throws -> (BrowserControlRequest,String) {
-        guard var peer = peers[key.peer], !peer.superseded && signalPeerCurrent(peer) else { throw BrowserControlStateError.unavailable }
+        guard var peer = peers[key.peer], !peer.superseded else { throw BrowserControlStateError.unavailable }
         guard peer.reconciled else { throw BrowserControlStateError.notReconciled }
         guard peer.independent, peer.supportsResume, peer.supportsMultiStream else { throw BrowserControlStateError.incompatible }
-        guard let meeting = peer.meetings.first(where:{ $0.key == key && $0.sourceCount > 0 }), let generation = meeting.callGeneration, !signalOnly(meeting,peer:peer), !signalOwns(meeting) else { throw BrowserControlStateError.noSources }
+        guard let meeting = peer.meetings.first(where:{ $0.key == key && $0.sourceCount > 0 }), let generation = meeting.callGeneration else { throw BrowserControlStateError.noSources }
         // The caller judged one call; the tab may have moved on since (a call change).
         if let expectedGeneration, Data(expectedGeneration.utf8) != Data(generation.utf8) { throw BrowserControlStateError.busy }
         guard !peer.captures.contains(where:{ $0.key == key }), !peer.pending.values.contains(where:{ $0.request.key == key }) else { throw BrowserControlStateError.busy }
@@ -850,20 +857,29 @@ public struct BrowserControlRegistry: Sendable {
     }
     public mutating func start(_ key: BrowserMeetingKey, microphone: Bool, automatic: Bool = false) throws -> BrowserControlRequest {
         guard var peer = peers[key.peer] else { throw BrowserControlStateError.unavailable }
-        guard !peer.superseded, signalPeerCurrent(peer) else { throw BrowserControlStateError.unavailable }
+        guard !peer.superseded else { throw BrowserControlStateError.unavailable }
         guard peer.reconciled else { throw BrowserControlStateError.notReconciled }
         guard peer.independent, !requireMultiStream || peer.supportsMultiStream else { throw BrowserControlStateError.incompatible }
         guard !peer.interrupted.contains(where:{ $0.key == key && Self.retained($0,ids:retainedCaptureIDs) }) else { throw BrowserControlStateError.busy }
-        guard let meeting = peer.meetings.first(where:{ $0.key == key && $0.sourceCount > 0 }), !signalOnly(meeting,peer:peer) else { throw BrowserControlStateError.noSources }
-        if automatic && requireVerifiedAdmission, automaticBinding(meeting.key) == nil { throw BrowserControlStateError.noSources }
+        let meeting: BrowserMeeting
+        if peer.callsV2Configured && !automatic {
+            // calls-v2: manual Record works on any listed tab even before remote tracks arrive.
+            guard let found = peer.meetings.first(where:{ $0.key == key }) else { throw BrowserControlStateError.noSources }
+            meeting = found
+        } else if peer.callsV2Configured && automatic {
+            guard let found = peer.meetings.first(where:{ $0.key == key && ($0.callID != nil || $0.sourceCount > 0) }) else { throw BrowserControlStateError.noSources }
+            meeting = found
+        } else {
+            guard let found = peer.meetings.first(where:{ $0.key == key && $0.sourceCount > 0 }) else { throw BrowserControlStateError.noSources }
+            meeting = found
+        }
         // D52.5: the call already has a recording on a lost transport; it is resumed, not started.
         guard !hasLostRecording(meeting) else { throw BrowserControlStateError.busy }
         guard !holdsStart(meeting,peer:peer) else { throw BrowserControlStateError.busy }
-        if automatic, let identity = call(meeting,peer:peer), stoppedCalls.contains(identity) { throw BrowserControlStateError.busy }
+        if automatic, let identity = call(meeting,peer:peer), stoppedCalls.contains(identity,callGeneration:meeting.callGeneration) { throw BrowserControlStateError.busy }
         guard !peer.captures.contains(where:{ $0.key == key }), !peer.pending.values.contains(where:{ $0.request.key == key }) else { throw BrowserControlStateError.busy }
-        var request = try Self.command(key,action:.start,independent:true,microphone:microphone,captureLocal:peer.supportsSenderMe,keepOnNavigation:peer.supportsPageState,
+        let request = try Self.command(key,action:.start,independent:true,microphone:microphone,captureLocal:peer.supportsSenderMe,keepOnNavigation:peer.supportsPageState,
                                        callGeneration:peer.supportsMultiStream ? meeting.callGeneration : nil)
-        if automatic && requireVerifiedAdmission { request.automaticCall = automaticBinding(key) }
         guard peer.pending.count < 128 else { throw BrowserControlStateError.limit }
         peer.commandOrder &+= 1
         peer.pending[request.id] = .init(request:request,statusRevision:peer.statusRevision,order:peer.commandOrder,stopCaptureID:nil,url:peer.meetings.first(where:{ $0.key == key })?.url,
@@ -874,7 +890,68 @@ public struct BrowserControlRegistry: Sendable {
                 stoppedCalls.forget(identity) // Only explicit Record can override Stop.
                 pruneDisconnectedLineages()
             }
-            unboundStarts[request.id] = .init(key:key,context:.init(call:identity,touched:clock()))
+            unboundStarts[request.id] = .init(key:key,context:.init(call:identity,callGeneration:meeting.callGeneration,touched:clock()))
+            if unboundStarts.count > UserStoppedCalls.limit, let oldest = unboundStarts.min(by:{ $0.value.context.touched < $1.value.context.touched })?.key { unboundStarts.removeValue(forKey:oldest) }
+        }
+        peers[key.peer] = peer
+        return request
+    }
+    /// Returns true when the tab's start slot is transiently occupied (unreconciled peer,
+    /// active/retained capture, in-flight command, lost-call hold, or pending-request limit),
+    /// distinguishing transient busy conditions from user-stop suppression.
+    public func isSlotBusy(for key: BrowserMeetingKey) -> Bool {
+        guard let peer = peers[key.peer], !peer.superseded else { return false }
+        guard peer.reconciled else { return true }
+        if peer.pending.count >= 128 { return true }
+        if peer.captures.contains(where: { $0.key == key }) { return true }
+        if peer.pending.values.contains(where: { $0.request.key == key }) { return true }
+        if peer.interrupted.contains(where: { $0.key == key && Self.retained($0, ids: retainedCaptureIDs) }) { return true }
+        if let meeting = peer.meetings.first(where: { $0.key == key }),
+           hasLostRecording(meeting) || holdsStart(meeting, peer: peer) {
+            return true
+        }
+        return false
+    }
+    /// `calls-v2`: starts a browser recording driven by `CallsV2Policy` (`callStarted`,
+    /// `meetings` snapshot, or popup `recordRequest`), even if `callStarted` arrived
+    /// before the `meetings` snapshot that reflects it.
+    public mutating func startCallsV2(_ key: BrowserMeetingKey, callID: String?, microphone: Bool, automatic: Bool) throws -> BrowserControlRequest {
+        expireRememberedStops()
+        guard var peer = peers[key.peer], !peer.superseded else { throw BrowserControlStateError.unavailable }
+        guard peer.reconciled, peer.callsV2Configured else { throw BrowserControlStateError.notReconciled }
+        guard peer.independent, !requireMultiStream || peer.supportsMultiStream else { throw BrowserControlStateError.incompatible }
+        guard !peer.interrupted.contains(where:{ $0.key == key && Self.retained($0,ids:retainedCaptureIDs) }) else { throw BrowserControlStateError.busy }
+        let meeting = peer.meetings.first(where:{ $0.key == key })
+        let generation = callID ?? meeting?.callID ?? meeting?.callGeneration
+        if let meeting {
+            guard !hasLostRecording(meeting), !holdsStart(meeting,peer:peer) else { throw BrowserControlStateError.busy }
+            if automatic, let identity = call(meeting, peer: peer), stoppedCalls.contains(identity) {
+                let generationChanged = stoppedCalls.generationDiffers(for: identity, from: generation)
+                let meetingCallChanged = callID.flatMap { incoming in
+                    (meeting.callID ?? meeting.callGeneration).map { Data(incoming.utf8) != Data($0.utf8) }
+                } ?? false
+                if generationChanged || meetingCallChanged {
+                    stoppedCalls.forget(identity)
+                    pruneDisconnectedLineages()
+                } else {
+                    throw BrowserControlStateError.busy
+                }
+            }
+        }
+        guard !peer.captures.contains(where:{ $0.key == key }), !peer.pending.values.contains(where:{ $0.request.key == key }) else { throw BrowserControlStateError.busy }
+        let request = try Self.command(key,action:.start,independent:true,microphone:microphone,captureLocal:peer.supportsSenderMe,keepOnNavigation:peer.supportsPageState,
+                                       callGeneration:peer.supportsMultiStream ? generation : nil)
+        guard peer.pending.count < 128 else { throw BrowserControlStateError.limit }
+        peer.commandOrder &+= 1
+        peer.pending[request.id] = .init(request:request,statusRevision:peer.statusRevision,order:peer.commandOrder,stopCaptureID:nil,url:meeting?.url,
+                                         callGeneration:peer.supportsMultiStream ? generation : nil)
+        peer.autoAttempted.insert(key.tabID)
+        if let meeting, let identity = call(meeting,peer:peer) {
+            if !automatic {
+                stoppedCalls.forget(identity)
+                pruneDisconnectedLineages()
+            }
+            unboundStarts[request.id] = .init(key:key,context:.init(call:identity,callGeneration:generation,touched:clock()))
             if unboundStarts.count > UserStoppedCalls.limit, let oldest = unboundStarts.min(by:{ $0.value.context.touched < $1.value.context.touched })?.key { unboundStarts.removeValue(forKey:oldest) }
         }
         peers[key.peer] = peer
@@ -906,19 +983,23 @@ public struct BrowserControlRegistry: Sendable {
         let originalURL = target.flatMap { captureCalls[Data($0.utf8)]?.call.url }
             ?? peer.pending.values.first(where:{ $0.request.key == key && $0.request.action == .start })?.url
             ?? peer.meetings.first(where:{ $0.key == key })?.url
-        peer.pending[request.id] = .init(request:request,statusRevision:peer.statusRevision,order:peer.commandOrder,stopCaptureID:target,url:originalURL)
+        let stopGeneration = target.flatMap { captureCalls[Data($0.utf8)]?.callGeneration }
+            ?? peer.pending.values.first(where:{ $0.request.key == key && $0.request.action == .start })?.callGeneration
+            ?? peer.meetings.first(where:{ $0.key == key })?.callGeneration
+        peer.pending[request.id] = .init(request:request,statusRevision:peer.statusRevision,order:peer.commandOrder,stopCaptureID:target,url:originalURL,callGeneration:stopGeneration)
         peers[key.peer] = peer
         return request
     }
     /// Called after every replacement snapshot and when auto-record is enabled.
     /// Reconciliation and the per-call attempt set prevent reconnect/retry loops.
     public mutating func automaticStarts(microphone: Bool) -> [BrowserControlRequest] {
+        guard !requireCallsV2 else { return [] }
         expireRememberedStops()
         var keys: [BrowserMeetingKey] = []
-        for peer in peers.values where peer.reconciled && peer.independent {
-            for meeting in peer.meetings where meeting.sourceCount > 0 && (!peer.callEvidence || meeting.heard) && !peer.autoAttempted.contains(meeting.key.tabID) && !peer.requestedStops.contains(meeting.key.tabID) && !signalOnly(meeting,peer:peer) {
+        for peer in peers.values where peer.reconciled && peer.independent && !peer.callsV2Configured {
+            for meeting in peer.meetings where meeting.sourceCount > 0 && (!peer.callEvidence || meeting.heard) && !peer.autoAttempted.contains(meeting.key.tabID) && !peer.requestedStops.contains(meeting.key.tabID) {
                 guard newestOwner(peer,tab:meeting.key.tabID), !hasLostRecording(meeting), !holdsStart(meeting,peer:peer) else { continue }
-                if let identity = call(meeting,peer:peer), stoppedCalls.contains(identity) { continue }
+                if let identity = call(meeting,peer:peer), stoppedCalls.contains(identity,callGeneration:meeting.callGeneration) { continue }
                 keys.append(meeting.key)
             }
         }
@@ -927,18 +1008,20 @@ public struct BrowserControlRegistry: Sendable {
     }
     /// Explicit Record takes all active meetings, independently of the auto switch.
     public mutating func startAll(microphone: Bool, choices: [BrowserMeetingKey:Bool] = [:]) -> [BrowserControlRequest] {
-        let keys = snapshots.filter { $0.reconciled && $0.independent }.flatMap { $0.meetings.filter { $0.sourceCount > 0 }.map(\.key) }
+        let keys = snapshots.filter { $0.reconciled && $0.independent }.flatMap { peer in
+            peer.meetings.filter { peer.callsV2Configured || $0.sourceCount > 0 }.map(\.key)
+        }
         return keys.compactMap { try? start($0,microphone:choices[$0] ?? microphone) }
     }
     public mutating func stopAll(userInitiated explicitIntent: Bool? = nil, reason: CaptureEndReason = .user) -> [BrowserControlRequest] {
         let userInitiated = explicitIntent ?? (reason == .user || reason == .appQuit)
         if userInitiated {
             for id in Set(unretiredCaptures.keys).union(retainedCaptureIDs) { rememberUserStop(captureID:String(data:id,encoding:.utf8)) }
-            for start in unboundStarts.values { stoppedCalls.remember(start.context.call,now:clock()) }
+            for start in unboundStarts.values { stoppedCalls.remember(start.context.call,callGeneration:start.context.callGeneration,now:clock()) }
             for peer in peers.values {
                 guard let instance = peer.peer.browserInstance else { continue }
                 for pending in peer.pending.values where pending.request.action != .reloadTab {
-                    if let url = pending.url { stoppedCalls.remember(.init(instance:instance,tabID:pending.request.key.tabID,url:url),now:clock()) }
+                    if let url = pending.url { stoppedCalls.remember(.init(instance:instance,tabID:pending.request.key.tabID,url:url),callGeneration:pending.callGeneration,now:clock()) }
                 }
             }
         }
@@ -1061,6 +1144,7 @@ public struct BrowserControlRegistry: Sendable {
                 sourceCount:invalidated ? 0 : row.sourceCount,heard:invalidated ? false : row.heard,
                 pageState:observed.0,pageStateAt:observed.1)
             updated.sourceCountKnown = row.sourceCountKnown; updated.callGeneration = row.callGeneration; updated.documentGeneration = row.documentGeneration; updated.browserDocumentId = row.browserDocumentId
+            updated.service = row.service; updated.hook = row.hook; updated.callID = row.callID
             peer.meetings[index] = updated
         }
         for index in peer.captures.indices {

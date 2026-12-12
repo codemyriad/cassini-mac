@@ -56,6 +56,15 @@ public struct CallOwnership: Sendable, Equatable {
         if value.callGeneration == nil { value.callGeneration = bindings[id]?.callGeneration }
         bindings[id] = value
     }
+    /// `calls-v2`: a reload-held recording continues into a new call on the same tab.
+    /// Adopts the new call generation (and updated key when supplied) so lost-call ownership,
+    /// resume admission, and follow matching track the continued call.
+    public mutating func continueCall(_ id: UUID, key: BrowserMeetingKey? = nil, callGeneration: String) {
+        guard var value = bindings[id] else { return }
+        if let key { value.key = key }
+        value.callGeneration = callGeneration
+        bindings[id] = value
+    }
     /// The broker, as it accepts a browser Start: the recording belongs to this call from its
     /// first moment, before any status could tell the app its tab. The generation is the
     /// call's identity (browser-made, unguessable); its tab is the row reporting it.
