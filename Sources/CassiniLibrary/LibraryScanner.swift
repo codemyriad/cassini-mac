@@ -324,6 +324,7 @@ public struct LibraryScanner: Sendable {
             let file: String?; let sampleRate: Int?; let channels: Int?; var startOffsetMs: DisplayOffset?; let gapFrames: Double?
             var gaps: [TrackPresence.Gap]? = nil
             let participantName: String?
+            let labelSource: String?
             enum CodingKeys: CodingKey { case file, sampleRate, channels, startOffsetMs, gapFrames, id, kind, sourceTrackId, gaps, label, labelSource }
             struct GapRow: Decodable {
                 let atMs: Double; let durationMs: Double?; let frames: UInt64?; let kind: String
@@ -344,8 +345,9 @@ public struct LibraryScanner: Sendable {
                     rows.count <= 1001 && rows.allSatisfy({ $0.atMs.isFinite && $0.atMs >= 0 && !$0.kind.isEmpty }) ? rows.map { .init(atMs:$0.atMs,durationMs:$0.durationMs,frames:$0.frames,kind:$0.kind) } : nil
                 }
                 let label = try? c.decode(String.self, forKey: .label)
-                let labelSource = try? c.decode(String.self, forKey: .labelSource)
-                participantName = LibraryAudioTrack.participantName(label: label, labelSource: labelSource, kind: sourceKind)
+                let decodedLabelSource = try? c.decode(String.self, forKey: .labelSource)
+                labelSource = decodedLabelSource
+                participantName = LibraryAudioTrack.participantName(label: label, labelSource: decodedLabelSource, kind: sourceKind)
             }
             /// D52.2 Q4: with ranges, only a range of at least 1 s that is not a selection
             /// prefix, writer loss (R70, io) or the overflow marker flags the meeting.
@@ -393,7 +395,7 @@ public struct LibraryScanner: Sendable {
                     let wave = try Self.wave(url)
                     guard wave.rate == track.sampleRate, wave.channels == track.channels else { throw MetadataError.invalid }
                     result.files.append(url)
-                    result.tracks.append(.init(url: url, startOffsetMs: track.startOffsetMs?.milliseconds, frameCount: wave.frames, sourceID:track.sourceID, sourceKind:track.sourceKind, sourceTrackID:track.sourceTrackID, sampleRate:wave.rate, gaps:track.gaps, participantName:track.participantName))
+                    result.tracks.append(.init(url: url, startOffsetMs: track.startOffsetMs?.milliseconds, frameCount: wave.frames, sourceID:track.sourceID, sourceKind:track.sourceKind, sourceTrackID:track.sourceTrackID, sampleRate:wave.rate, gaps:track.gaps, participantName:track.participantName, labelSource:track.labelSource))
                     if wave.frames > 0, track.startOffsetMs == nil { result.issues.append(.unknownStartOffset) }
                     ends.append((track.startOffsetMs ?? .zero).end(frames: wave.frames, rate: wave.rate))
                 } catch { result.issues.append(.invalidAudio) } // R4: a completed session is trusted.

@@ -221,4 +221,42 @@ private final class ManualWatchdog: @unchecked Sendable {
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
     }
+    @Test func subprocessStreamsEventLinesSeparatelyFromFinalReply() async throws {
+        final class EventCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [String] = []
+            func append(_ data: Data) {
+                lock.lock()
+                items.append(String(decoding: data, as: UTF8.self))
+                lock.unlock()
+            }
+            func all() -> [String] {
+                lock.lock()
+                defer { lock.unlock() }
+                return items
+            }
+        }
+        let collector = EventCollector()
+        let script = """
+        printf '{"event":"transcriptionProgress","progress":{"stage":"reading"}}\\n'
+        printf '{"event":"transcriptionProgress","progress":{"stage":"saving"}}\\n'
+        printf '{"id":"req-1"}\\n'
+        """
+        let result = try await WhistleSubprocess.run(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", script],
+            environment: ["PATH": "/usr/bin:/bin"],
+            input: Data(),
+            timeout: 10,
+            onEvent: { line in collector.append(line) }
+        )
+        #expect(result.status == 0 && result.inputError == nil)
+        #expect(collector.all() == [
+            #"{"event":"transcriptionProgress","progress":{"stage":"reading"}}"#,
+            #"{"event":"transcriptionProgress","progress":{"stage":"saving"}}"#,
+        ])
+        struct Reply: Decodable { let id: String }
+        let reply = try JSONDecoder().decode(Reply.self, from: result.stdout)
+        #expect(reply.id == "req-1")
+    }
 }

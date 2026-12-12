@@ -18,6 +18,7 @@ struct Request: Decodable {
     let diarizationModel: String?
     let voiceModel: String?
     let voicesDirectory: String?
+    let progressEvents: Bool?
 }
 struct Response: Encodable {
     let id: String?
@@ -194,6 +195,7 @@ do {
                     voicesDirectoryPath: request.voicesDirectory,
                     existingAssets: assets
                 )
+                let emitProgress = request.progressEvents == true
                 try MeetingTranscriber.run(
                     directory: meetingURL,
                     detector: detector,
@@ -206,6 +208,10 @@ do {
                     uiLanguage: request.uiLanguage.flatMap(CassiniLanguage.init(rawValue:)) ?? .system,
                     precomputedPrefixes: prefixes,
                     diarization: activeDiarization?.makeFinalContext(liveSnapshots: liveSnapshots),
+                    onProgress: { progress in
+                        guard emitProgress else { return }
+                        try? stdoutEmitter.writeLine(TranscriptionProgressEvent(progress: progress))
+                    },
                     recognize: engine.transcribe
                 )
                 loadedDiarization = nil

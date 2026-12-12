@@ -139,11 +139,23 @@ public protocol LiveDiarizerBackend: Sendable {
     /// Zero-copy buffer-pointer entry point used by file-backed offline finalization
     /// so long recordings are diarized without materializing a full-track `[Float]` copy.
     func diarize(samples: UnsafeBufferPointer<Float>) throws -> [LiveDiarizationSpan]
+    /// Zero-copy entry point with optional chunk-level progress reporting `(processedChunks, totalChunks)`.
+    func diarize(
+        samples: UnsafeBufferPointer<Float>,
+        onProgress: (@Sendable (_ processedChunks: Int32, _ totalChunks: Int32) -> Void)?
+    ) throws -> [LiveDiarizationSpan]
 }
 
 public extension LiveDiarizerBackend {
     func diarize(samples: UnsafeBufferPointer<Float>) throws -> [LiveDiarizationSpan] {
         try diarize(samples: Array(samples))
+    }
+
+    func diarize(
+        samples: UnsafeBufferPointer<Float>,
+        onProgress: (@Sendable (_ processedChunks: Int32, _ totalChunks: Int32) -> Void)?
+    ) throws -> [LiveDiarizationSpan] {
+        try diarize(samples: samples)
     }
 }
 

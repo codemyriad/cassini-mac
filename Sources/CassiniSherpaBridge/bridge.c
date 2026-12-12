@@ -140,6 +140,7 @@ struct CassiniDiarizer {
     const SherpaOnnxOfflineSpeakerDiarization *(*create)(const SherpaOnnxOfflineSpeakerDiarizationConfig *);
     void (*destroy)(const SherpaOnnxOfflineSpeakerDiarization *);
     const SherpaOnnxOfflineSpeakerDiarizationResult *(*process)(const SherpaOnnxOfflineSpeakerDiarization *, const float *, int32_t);
+    const SherpaOnnxOfflineSpeakerDiarizationResult *(*process_with_callback)(const SherpaOnnxOfflineSpeakerDiarization *, const float *, int32_t, SherpaOnnxOfflineSpeakerDiarizationProgressCallback, void *);
     int32_t (*num_segments)(const SherpaOnnxOfflineSpeakerDiarizationResult *);
     const SherpaOnnxOfflineSpeakerDiarizationSegment *(*sort_by_start)(const SherpaOnnxOfflineSpeakerDiarizationResult *);
     void (*destroy_segment)(const SherpaOnnxOfflineSpeakerDiarizationSegment *);
@@ -173,6 +174,7 @@ CassiniDiarizer *cassini_diarizer_create(const char *library, const char *ort, c
     DIAR_BIND(create, "SherpaOnnxCreateOfflineSpeakerDiarization");
     DIAR_BIND(destroy, "SherpaOnnxDestroyOfflineSpeakerDiarization");
     DIAR_BIND(process, "SherpaOnnxOfflineSpeakerDiarizationProcess");
+    *(void **)(&d->process_with_callback) = dlsym(d->library, "SherpaOnnxOfflineSpeakerDiarizationProcessWithCallback");
     DIAR_BIND(num_segments, "SherpaOnnxOfflineSpeakerDiarizationResultGetNumSegments");
     DIAR_BIND(sort_by_start, "SherpaOnnxOfflineSpeakerDiarizationResultSortByStartTime");
     DIAR_BIND(destroy_segment, "SherpaOnnxOfflineSpeakerDiarizationDestroySegment");
@@ -194,11 +196,30 @@ fail:
     return NULL;
 }
 
-int32_t cassini_diarizer_process(CassiniDiarizer *d, const float *samples, int32_t count, CassiniDiarizerSegment **segments_out) {
+typedef struct CassiniDiarizerProgressThunk {
+    CassiniDiarizerProgressCallback callback;
+    void *user_data;
+} CassiniDiarizerProgressThunk;
+
+static int32_t cassini_diarizer_progress_trampoline(int32_t num_processed_chunks, int32_t num_total_chunks, void *arg) {
+    CassiniDiarizerProgressThunk *thunk = (CassiniDiarizerProgressThunk *)arg;
+    if (thunk && thunk->callback) {
+        thunk->callback(num_processed_chunks, num_total_chunks, thunk->user_data);
+    }
+    return 0;
+}
+
+int32_t cassini_diarizer_process_with_progress(CassiniDiarizer *d, const float *samples, int32_t count, CassiniDiarizerProgressCallback callback, void *user_data, CassiniDiarizerSegment **segments_out) {
     if (!d || !d->sd || !samples || count <= 0 || !segments_out) return -1;
     *segments_out = NULL;
     for (int32_t i = 0; i < count; i++) if (!isfinite(samples[i])) return -1;
-    const SherpaOnnxOfflineSpeakerDiarizationResult *result = d->process(d->sd, samples, count);
+    const SherpaOnnxOfflineSpeakerDiarizationResult *result = NULL;
+    if (callback && d->process_with_callback) {
+        CassiniDiarizerProgressThunk thunk = { callback, user_data };
+        result = d->process_with_callback(d->sd, samples, count, cassini_diarizer_progress_trampoline, &thunk);
+    } else {
+        result = d->process(d->sd, samples, count);
+    }
     if (!result) return -1;
     int32_t n = d->num_segments(result);
     if (n <= 0) {
@@ -225,6 +246,10 @@ int32_t cassini_diarizer_process(CassiniDiarizer *d, const float *samples, int32
     d->destroy_result(result);
     *segments_out = out;
     return n;
+}
+
+int32_t cassini_diarizer_process(CassiniDiarizer *d, const float *samples, int32_t count, CassiniDiarizerSegment **segments_out) {
+    return cassini_diarizer_process_with_progress(d, samples, count, NULL, NULL, segments_out);
 }
 
 void cassini_diarizer_free_segments(CassiniDiarizerSegment *segments) {

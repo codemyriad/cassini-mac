@@ -20,6 +20,7 @@ struct Request: Decodable {
     let diarizationModel: String?
     let voiceModel: String?
     let voicesDirectory: String?
+    let progressEvents: Bool?
 }
 struct Response: Encodable {
     let id: String?
@@ -159,6 +160,7 @@ do {
                     voicesDirectoryPath: request.voicesDirectory
                 )
                 let profile = CohereFinalProfile.resolve(request.cohereProfile)
+                let emitProgress = request.progressEvents == true
                 try MeetingTranscriber.run(
                     directory: meetingURL,
                     detector: detector,
@@ -172,6 +174,10 @@ do {
                     precomputedPrefixes: prefixes,
                     diarization: activeDiarization?.makeFinalContext(liveSnapshots: liveSnapshots),
                     cohereProfile: profile,
+                    onProgress: { progress in
+                        guard emitProgress else { return }
+                        try? stdoutEmitter.writeLine(TranscriptionProgressEvent(progress: progress))
+                    },
                     recognize: { try engine.transcribe(samples: $0) }
                 )
                 loadedDiarization = nil
