@@ -210,7 +210,7 @@ struct TranscribingPresentationTests {
         #expect(cacheOnlyWithoutRetainedMs.audioDone == "— of 01:04:07")
 
         let underMinute = TranscribingPresentation(
-            state: .init(transcript: .running, etaMinutes: 0),
+            state: .init(transcript: .queued, etaMinutes: 0),
             readOnly: false,
             wordCount: 500,
             durationMs: 120_000,
@@ -222,6 +222,36 @@ struct TranscribingPresentationTests {
         #expect(underMinute.status == "Resuming, less than a minute left")
         #expect(underMinute.audioDone == "00:01:30 of 00:02:00")
 
+        // A normal mid-flight run that has already published words (progress.resuming == false
+        // or static running fixture with no progress event) stays "Transcribing", not "Resuming".
+        let normalMidFlight = TranscribingPresentation(
+            state: .init(transcript: .running, etaMinutes: 4),
+            readOnly: false,
+            wordCount: 500,
+            durationMs: 120_000,
+            progress: TranscriptionStageProgress(stage: .words, hasSpeakerStage: false, resuming: false, fraction: 0.4, audioDoneMs: 48_000),
+            hasPartialProgress: true,
+            retainedAudioDoneMs: 45_000,
+            language: .en,
+            locale: Locale(identifier: "en_GB")
+        )
+        #expect(!normalMidFlight.isResuming)
+        #expect(normalMidFlight.status == "Transcribing · about 4 min left")
+
+        let staticRunningFixture = TranscribingPresentation(
+            state: .init(transcript: .running, etaMinutes: 4),
+            readOnly: false,
+            wordCount: 500,
+            durationMs: 120_000,
+            progress: nil,
+            hasPartialProgress: true,
+            retainedAudioDoneMs: 45_000,
+            language: .en,
+            locale: Locale(identifier: "en_GB")
+        )
+        #expect(!staticRunningFixture.isResuming)
+        #expect(staticRunningFixture.status == "Transcribing · about 4 min left")
+
         for language in CassiniLanguage.allCases {
             for eta: Int64? in [4, 0, nil] {
                 let p = TranscribingPresentation(
@@ -229,6 +259,7 @@ struct TranscribingPresentationTests {
                     readOnly: false,
                     wordCount: 100,
                     durationMs: 60_000,
+                    progress: preparingProgress,
                     hasPartialProgress: true,
                     language: language,
                     locale: Locale(identifier: "en_GB")

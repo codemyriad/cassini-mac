@@ -107,7 +107,7 @@ public struct TranscribingPresentation: Sendable {
                 language: CassiniLanguage = .system, locale: Locale = .current) {
         isActive = Self.isActive(state)
         canStop = isActive && !readOnly
-        isResuming = (progress?.resuming ?? false) || hasPartialProgress
+        isResuming = (progress?.resuming ?? false) || (progress == nil && state.transcript == .queued && hasPartialProgress)
         let catalog = LibraryLocalization.shared
         func text(_ id: String, _ values: [String:String] = [:]) -> String {
             catalog.text(id, values, language:language, locale:locale)
