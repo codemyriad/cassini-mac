@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import CryptoKit
 import Foundation
 import Testing
 @testable import CassiniLibrary
@@ -1374,5 +1375,441 @@ import Testing
         #expect(spkA["provenance"] as? String == "unnamed")
         #expect(spkB["name"] is NSNull)
         #expect(spkB["provenance"] as? String == "unnamed")
+    }
+
+    // MARK: - Vendored S-11 Diarization Conformance Vectors (D24 / D121 / D-1408)
+
+    @Test func vendoredS11AssignVectorsAndGroupTracksConformance() throws {
+        let fixturesDir = try #require(
+            Bundle.module.url(forResource: "diarization", withExtension: nil, subdirectory: "Fixtures")
+        )
+        let sumsURL = fixturesDir.appendingPathComponent("SHA256SUMS")
+        let vectorsURL = fixturesDir.appendingPathComponent("assign-vectors.json")
+        let sumsText = try String(contentsOf: sumsURL, encoding: .utf8)
+        let vectorsData = try Data(contentsOf: vectorsURL)
+
+        // 1. Verify SHA256SUMS pin for assign-vectors.json.
+        let expectedHash = try #require(
+            sumsText
+                .split(whereSeparator: \.isNewline)
+                .compactMap { line -> String? in
+                    let parts = line.split(whereSeparator: \.isWhitespace)
+                    guard parts.count == 2, parts[1] == "assign-vectors.json" else { return nil }
+                    return String(parts[0])
+                }
+                .first
+        )
+        let actualHash = SHA256.hash(data: vectorsData).map { String(format: "%02x", $0) }.joined()
+        #expect(actualHash == expectedHash)
+
+        let root = try #require(try JSONSerialization.jsonObject(with: vectorsData) as? [String: Any])
+        let cases = try #require(root["cases"] as? [[String: Any]])
+        #expect(cases.count == 26)
+
+        var groupTracksCount = 0
+        var assignCount = 0
+        var normalizeCount = 0
+        var applyGroupCount = 0
+        var rejoinCount = 0
+
+        func parseDouble(_ raw: Any?) -> Double {
+            if let num = raw as? NSNumber { return num.doubleValue }
+            if let str = raw as? String {
+                switch str {
+                case "NaN": return .nan
+                case "Infinity": return .infinity
+                case "-Infinity": return -.infinity
+                default: return Double(str) ?? .nan
+                }
+            }
+            return .nan
+        }
+
+        for vector in cases {
+            let id = try #require(vector["id"] as? String)
+            let op = try #require(vector["operation"] as? String)
+            switch op {
+            case "groupTracks":
+                groupTracksCount += 1
+                let origin = try #require(vector["origin"] as? String)
+                let rawTracks = try #require(vector["tracks"] as? [[String: Any]])
+                let inputs: [D24Diarization.GroupTrackInput] = try rawTracks.map { t in
+                    D24Diarization.GroupTrackInput(
+                        id: try #require(t["id"] as? String),
+                        kind: try #require(t["kind"] as? String),
+                        sourceTrackId: t["sourceTrackId"] as? String,
+                        participantName: t["participantName"] as? String,
+                        labelSource: t["labelSource"] as? String,
+                        startOffsetMs: (try #require(t["startOffsetMs"] as? NSNumber)).int64Value,
+                        frames: (try #require(t["frames"] as? NSNumber)).int64Value,
+                        sampleRate: (try #require(t["sampleRate"] as? NSNumber)).intValue
+                    )
+                }
+                let actual = D24Diarization.groupTracks(origin: origin, tracks: inputs)
+                let expectedRaw = try #require(vector["expected"] as? [[String: Any]])
+                let expected: [D24Diarization.TrackGroup] = try expectedRaw.map { g in
+                    D24Diarization.TrackGroup(
+                        id: try #require(g["id"] as? String),
+                        tracks: try #require(g["tracks"] as? [String]),
+                        eligible: try #require(g["eligible"] as? Bool),
+                        durationMs: (try #require(g["durationMs"] as? NSNumber)).int64Value
+                    )
+                }
+                #expect(actual == expected, "groupTracks mismatch for case \(id)")
+
+            case "assign":
+                assignCount += 1
+                let groupId = try #require(vector["groupId"] as? String)
+                let rawTurns = try #require(vector["turns"] as? [[String: Any]])
+                let turns: [D24Diarization.Turn] = try rawTurns.map { t in
+                    D24Diarization.Turn(
+                        speaker: (try #require(t["speaker"] as? NSNumber)).int32Value,
+                        startMs: (try #require(t["startMs"] as? NSNumber)).int64Value,
+                        endMs: (try #require(t["endMs"] as? NSNumber)).int64Value
+                    )
+                }
+                let rawWords = try #require(vector["words"] as? [[String: Any]])
+                let words: [D24Diarization.WordSpan] = try rawWords.map { w in
+                    D24Diarization.WordSpan(
+                        startMs: (try #require(w["startMs"] as? NSNumber)).int64Value,
+                        endMs: (try #require(w["endMs"] as? NSNumber)).int64Value
+                    )
+                }
+                let expected = try #require(vector["expected"] as? [String: Any])
+                let result = D24Diarization.assignWords(groupId: groupId, turns: turns, words: words)
+                if expected["nativeSpeakers"] is NSNull {
+                    #expect(result == nil, "Expected nil assignWords for case \(id)")
+                } else {
+                    let unwrapped = try #require(result, "Expected non-nil assignWords for case \(id)")
+                    let expNative = (try #require(expected["nativeSpeakers"] as? [NSNumber])).map(\.int32Value)
+                    let expCandidates = try #require(expected["candidateWordSpeakerIds"] as? [String])
+                    #expect(unwrapped.nativeSpeakers == expNative, "nativeSpeakers mismatch for case \(id)")
+                    #expect(unwrapped.candidateWordSpeakerIds == expCandidates, "candidateWordSpeakerIds mismatch for case \(id)")
+                }
+
+            case "normalize":
+                normalizeCount += 1
+                let durationMs = (try #require(vector["durationMs"] as? NSNumber)).int64Value
+                let rawTurns = try #require(vector["rawTurns"] as? [[String: Any]])
+                let rawInputs: [D24Diarization.RawTurn] = try rawTurns.map { t in
+                    D24Diarization.RawTurn(
+                        startSeconds: parseDouble(t["start"]),
+                        endSeconds: parseDouble(t["end"]),
+                        speaker: (try #require(t["speaker"] as? NSNumber)).int32Value
+                    )
+                }
+                let actual = D24Diarization.normalizeTurns(rawInputs, durationMs: durationMs)
+                let expectedRaw = try #require(vector["expected"] as? [[String: Any]])
+                let expected: [D24Diarization.Turn] = try expectedRaw.map { t in
+                    D24Diarization.Turn(
+                        speaker: (try #require(t["speaker"] as? NSNumber)).int32Value,
+                        startMs: (try #require(t["startMs"] as? NSNumber)).int64Value,
+                        endMs: (try #require(t["endMs"] as? NSNumber)).int64Value
+                    )
+                }
+                #expect(actual == expected, "normalize mismatch for case \(id)")
+
+            case "applyGroup":
+                applyGroupCount += 1
+                let groupId = try #require(vector["groupId"] as? String)
+                let rawTurns = try #require(vector["turns"] as? [[String: Any]])
+                let turns: [D24Diarization.Turn] = try rawTurns.map { t in
+                    D24Diarization.Turn(
+                        speaker: (try #require(t["speaker"] as? NSNumber)).int32Value,
+                        startMs: (try #require(t["startMs"] as? NSNumber)).int64Value,
+                        endMs: (try #require(t["endMs"] as? NSNumber)).int64Value
+                    )
+                }
+                let rawWords = try #require(vector["words"] as? [[String: Any]])
+                let words: [D24Diarization.WordSpan] = try rawWords.map { w in
+                    D24Diarization.WordSpan(
+                        startMs: (try #require(w["startMs"] as? NSNumber)).int64Value,
+                        endMs: (try #require(w["endMs"] as? NSNumber)).int64Value
+                    )
+                }
+                let actual = D24Diarization.applyGroup(groupId: groupId, turns: turns, words: words)
+                let expected = try #require(vector["expected"] as? [String: Any])
+                #expect(actual.wordSpeakerIds == (try #require(expected["wordSpeakerIds"] as? [String])), "wordSpeakerIds mismatch for \(id)")
+                #expect(actual.voiceIds == (try #require(expected["voiceIds"] as? [String])), "voiceIds mismatch for \(id)")
+                #expect(actual.conclusive == (try #require(expected["conclusive"] as? Bool)), "conclusive mismatch for \(id)")
+                if let expCand = expected["candidateWordSpeakerIds"] as? [String] {
+                    #expect(actual.candidateWordSpeakerIds == expCand, "candidateWordSpeakerIds mismatch for \(id)")
+                }
+
+            case "rejoin":
+                rejoinCount += 1
+                let rawTracks = try #require(vector["tracks"] as? [[String: Any]])
+                let tracks: [D24Diarization.RejoinPCMTrack] = try rawTracks.map { t in
+                    let pcmNums = try #require(t["pcm"] as? [NSNumber])
+                    return D24Diarization.RejoinPCMTrack(
+                        startOffsetMs: (try #require(t["startOffsetMs"] as? NSNumber)).int64Value,
+                        sampleRate: (try #require(t["sampleRate"] as? NSNumber)).intValue,
+                        pcm: pcmNums.map(\.int16Value)
+                    )
+                }
+                let actual = D24Diarization.rejoinPCM(tracks)
+                let expected = try #require(vector["expected"] as? [String: Any])
+                #expect(actual.sampleRate == (try #require(expected["sampleRate"] as? NSNumber)).intValue)
+                #expect(actual.durationMs == (try #require(expected["durationMs"] as? NSNumber)).int64Value)
+                #expect(actual.invokeModel == (try #require(expected["invokeModel"] as? Bool)))
+                let expSamples = (try #require(expected["samples"] as? [NSNumber])).map(\.floatValue)
+                #expect(actual.samples == expSamples)
+
+            case "split":
+                break
+
+            default:
+                Issue.record("Unexpected vector operation \(op) in case \(id)")
+            }
+        }
+
+        #expect(groupTracksCount == 8)
+        #expect(assignCount == 8)
+        #expect(normalizeCount == 2)
+        #expect(applyGroupCount == 3)
+        #expect(rejoinCount == 1)
+    }
+
+    // MARK: - D-1412 Per-Participant Skip & Structured Stage Progress
+
+    private final class ProgressReportingDiarizer: LiveDiarizerBackend, @unchecked Sendable {
+        let modelIdentity = "\(NemotronDiarizationPin.id)@\(NemotronDiarizationPin.sourceSHA256)"
+        private let chunks: [(Int32, Int32)]
+        private let spans: [LiveDiarizationSpan]
+        private let lock = NSLock()
+        private var calls = 0
+
+        init(chunks: [(Int32, Int32)], spans: [LiveDiarizationSpan]) {
+            self.chunks = chunks
+            self.spans = spans
+        }
+
+        var callCount: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return calls
+        }
+
+        func diarize(samples: [Float]) throws -> [LiveDiarizationSpan] {
+            try samples.withUnsafeBufferPointer { try diarize(samples: $0, onProgress: nil) }
+        }
+
+        func diarize(samples: UnsafeBufferPointer<Float>) throws -> [LiveDiarizationSpan] {
+            try diarize(samples: samples, onProgress: nil)
+        }
+
+        func diarize(
+            samples: UnsafeBufferPointer<Float>,
+            onProgress: (@Sendable (_ processedChunks: Int32, _ totalChunks: Int32) -> Void)?
+        ) throws -> [LiveDiarizationSpan] {
+            lock.lock()
+            calls += 1
+            lock.unlock()
+            for (done, total) in chunks {
+                onProgress?(done, total)
+            }
+            return spans
+        }
+    }
+
+    @Test func multiRemoteSFUAndDomNamedSkipDiarizationAndOmitSpeakerStage() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cassini-d1412-skip-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pcm = Self.makePCM16Speech(seconds: 0.3, freqHz: nil)
+            + Self.makePCM16Speech(seconds: 1.5, freqHz: 320)
+            + Self.makePCM16Speech(seconds: 0.3, freqHz: nil)
+        let silentPCM = Self.makePCM16Speech(seconds: 2.0, freqHz: nil)
+
+        // Case A: Multi-remote SFU where the second remote track is silent (D56) -> still ineligible.
+        let sfuDir = try Self.makeSavedMeeting(in: root, tracks: [
+            (id: "mic", kind: "microphone", sourceTrackId: nil, label: "Me", labelSource: "device", startOffsetMs: 0, pcm: pcm),
+            (id: "r1", kind: "remote", sourceTrackId: "wire-1", label: "Remote 1", labelSource: "browser", startOffsetMs: 0, pcm: pcm),
+            (id: "r2", kind: "remote", sourceTrackId: "wire-2", label: "Remote 2", labelSource: "browser", startOffsetMs: 0, pcm: silentPCM),
+        ])
+        let diarizer = StubDiarizer { _ in
+            [LiveDiarizationSpan(startSample: 0, endSample: 32_000, speakerCluster: 0)]
+        }
+        final class EventBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [TranscriptionStageProgress] = []
+            func append(_ p: TranscriptionStageProgress) { lock.lock(); items.append(p); lock.unlock() }
+            func all() -> [TranscriptionStageProgress] { lock.lock(); defer { lock.unlock() }; return items }
+        }
+        let sfuEvents = EventBox()
+        try MeetingTranscriber.run(
+            directory: sfuDir,
+            detector: FixedSpeechDetector(),
+            model: "test-model",
+            modelIdentity: "test-model@1",
+            initialETA: 0.1,
+            me: "Me",
+            others: "The others",
+            uiLanguage: .en,
+            diarization: MeetingTranscriber.FinalDiarizationContext(diarizer: diarizer),
+            onProgress: { sfuEvents.append($0) },
+            recognize: { samples in
+                WhistleTranscript(text: "hello", language: "en", words: [.init(word: "hello", start: 0, end: Double(samples.count) / 16_000.0, probability: 0.99)])
+            }
+        )
+
+        #expect(diarizer.invocationSampleCounts.isEmpty)
+        let sfuMeta = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: sfuDir.appendingPathComponent("meeting.json"))) as? [String: Any])
+        let sfuSep = try #require(((sfuMeta["recordingDetails"] as? [String: Any])?["writingDown"] as? [String: Any])?["speakerSeparation"] as? [String: Any])
+        #expect(sfuSep["status"] as? String == "skipped")
+        #expect(sfuSep["reason"] as? String == "notApplicable")
+
+        let snapshots = sfuEvents.all()
+        #expect(snapshots.first?.stage == .reading)
+        #expect(snapshots.contains { $0.stage == .preparing })
+        #expect(snapshots.contains { $0.stage == .words })
+        #expect(!snapshots.contains { $0.stage == .speakers })
+        #expect(snapshots.last?.stage == .saving)
+        #expect(snapshots.last?.fraction == 1.0)
+        #expect(snapshots.allSatisfy { !$0.hasSpeakerStage && !$0.resuming })
+        // Fractions and audioDoneMs must be monotonic.
+        for pair in zip(snapshots, snapshots.dropFirst()) {
+            #expect(pair.1.fraction >= pair.0.fraction)
+            #expect(pair.1.audioDoneMs >= pair.0.audioDoneMs)
+        }
+
+        // Case B: 1:1 DOM-named remote with labelSource == "dom" and whitespace label, even with diarization == nil -> notApplicable.
+        let domDir = try Self.makeSavedMeeting(in: root, tracks: [
+            (id: "mic", kind: "microphone", sourceTrackId: nil, label: "Me", labelSource: "device", startOffsetMs: 0, pcm: pcm),
+            (id: "r1", kind: "remote", sourceTrackId: "wire-1", label: "   ", labelSource: "dom", startOffsetMs: 0, pcm: pcm),
+        ])
+        try MeetingTranscriber.run(
+            directory: domDir,
+            detector: FixedSpeechDetector(),
+            model: "test-model",
+            modelIdentity: "test-model@1",
+            initialETA: 0.1,
+            me: "Me",
+            others: "The others",
+            uiLanguage: .en,
+            diarization: nil,
+            recognize: { samples in
+                WhistleTranscript(text: "hi", language: "en", words: [.init(word: "hi", start: 0, end: Double(samples.count) / 16_000.0, probability: 0.99)])
+            }
+        )
+        let domMeta = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: domDir.appendingPathComponent("meeting.json"))) as? [String: Any])
+        let domSep = try #require(((domMeta["recordingDetails"] as? [String: Any])?["writingDown"] as? [String: Any])?["speakerSeparation"] as? [String: Any])
+        #expect(domSep["status"] as? String == "skipped")
+        #expect(domSep["reason"] as? String == "notApplicable")
+    }
+
+    @Test func structuredStageProgressEmitsDiarizerChunksAndWarmCacheResume() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cassini-d1412-prog-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pcm = Self.makePCM16Speech(seconds: 0.3, freqHz: nil)
+            + Self.makePCM16Speech(seconds: 2.0, freqHz: 260)
+            + Self.makePCM16Speech(seconds: 0.3, freqHz: nil)
+        let meetingDir = try Self.makeSavedMeeting(in: root, tracks: [
+            (id: "sys", kind: "system", sourceTrackId: nil, label: "System", labelSource: "device", startOffsetMs: 0, pcm: pcm),
+        ])
+
+        // 1. Fresh run with eligible system track + chunk-reporting diarizer.
+        let diarizer = ProgressReportingDiarizer(
+            chunks: [(1, 4), (2, 4), (3, 4), (4, 4)],
+            spans: [
+                LiveDiarizationSpan(startSample: 0, endSample: 20_000, speakerCluster: 0, startSeconds: 0.0, endSeconds: 1.25),
+                LiveDiarizationSpan(startSample: 20_000, endSample: 41_600, speakerCluster: 1, startSeconds: 1.25, endSeconds: 2.6),
+            ]
+        )
+        final class EventBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [TranscriptionStageProgress] = []
+            func append(_ p: TranscriptionStageProgress) { lock.lock(); items.append(p); lock.unlock() }
+            func all() -> [TranscriptionStageProgress] { lock.lock(); defer { lock.unlock() }; return items }
+        }
+        let freshEvents = EventBox()
+        try MeetingTranscriber.run(
+            directory: meetingDir,
+            detector: FixedSpeechDetector(),
+            model: "test-model",
+            modelIdentity: "test-model@1",
+            initialETA: 0.1,
+            me: "Me",
+            others: "The others",
+            uiLanguage: .en,
+            diarization: MeetingTranscriber.FinalDiarizationContext(diarizer: diarizer),
+            onProgress: { freshEvents.append($0) },
+            recognize: { samples in
+                let dur = Double(samples.count) / 16_000.0
+                return WhistleTranscript(
+                    text: "one two",
+                    language: "en",
+                    words: [
+                        .init(word: "one", start: 0.0, end: dur * 0.4, probability: 0.99),
+                        .init(word: "two", start: dur * 0.6, end: dur, probability: 0.99),
+                    ]
+                )
+            }
+        )
+        #expect(diarizer.callCount == 1)
+        let fresh = freshEvents.all()
+        let speakerEvents = fresh.filter { $0.stage == .speakers }
+        #expect(speakerEvents.count >= 4)
+        #expect(speakerEvents.allSatisfy { $0.hasSpeakerStage && $0.speakersTotalMs > 0 })
+        #expect(speakerEvents.allSatisfy { $0.fraction >= 0.90 && $0.fraction <= 0.99 })
+        #expect(speakerEvents.first?.speakersDoneMs == 0)
+        #expect(speakerEvents.last?.speakersDoneMs == speakerEvents.last?.speakersTotalMs)
+        #expect(speakerEvents.contains { $0.speakersDoneMs > 0 && $0.speakersDoneMs < $0.speakersTotalMs })
+        for pair in zip(fresh, fresh.dropFirst()) {
+            #expect(pair.1.fraction >= pair.0.fraction)
+            #expect(pair.1.audioDoneMs >= pair.0.audioDoneMs)
+        }
+        // Wire envelope round-trip check.
+        let encoded = try JSONEncoder().encode(TranscriptionProgressEvent(progress: try #require(speakerEvents.last)))
+        #expect(TranscriptionProgressEvent.decode(encoded) == speakerEvents.last)
+
+        // 2. Warm-cache resumed run: pre-populate SegmentRecognitionCache and verify resuming == true.
+        let resumeDir = try Self.makeSavedMeeting(in: root, tracks: [
+            (id: "sys", kind: "system", sourceTrackId: nil, label: "System", labelSource: "device", startOffsetMs: 0, pcm: pcm),
+        ])
+        let resumeMeeting = try #require(
+            LibraryScanner(root: resumeDir.deletingLastPathComponent()).scan().meetings.first
+        )
+        let trackURL = try #require(resumeMeeting.audioTracks.first?.url)
+        let audio = try SegmentedAudio(url: trackURL, detector: FixedSpeechDetector())
+        var cache = SegmentRecognitionCache.Store(modelIdentity: "test-model@1")
+        for seg in audio.segments {
+            let samples = try audio.samples(seg)
+            let key = try #require(SegmentRecognitionCache.deriveKey(modelIdentity: "test-model@1", samples: samples))
+            let dur = Double(samples.count) / 16_000.0
+            let entry = try #require(SegmentRecognitionCache.entry(
+                from: WhistleTranscript(text: "cached", language: "en", words: [.init(word: "cached", start: 0, end: dur, probability: 0.99)]),
+                sampleCount: samples.count
+            ))
+            cache.insert(key: key, entry: entry)
+        }
+        try cache.saveAtomically(to: resumeDir)
+
+        let resumeEvents = EventBox()
+        var recognizeCalls = 0
+        try MeetingTranscriber.run(
+            directory: resumeDir,
+            detector: FixedSpeechDetector(),
+            model: "test-model",
+            modelIdentity: "test-model@1",
+            initialETA: 0.1,
+            me: "Me",
+            others: "The others",
+            uiLanguage: .en,
+            diarization: nil,
+            onProgress: { resumeEvents.append($0) },
+            recognize: { _ in
+                recognizeCalls += 1
+                return WhistleTranscript(text: "", language: "en", words: [])
+            }
+        )
+        #expect(recognizeCalls == 0)
+        let resumed = resumeEvents.all()
+        #expect(!resumed.isEmpty)
+        #expect(resumed.allSatisfy { $0.resuming })
+        #expect(resumed.last?.fraction == 1.0)
     }
 }

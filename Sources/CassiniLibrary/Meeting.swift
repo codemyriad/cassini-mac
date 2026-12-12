@@ -107,10 +107,12 @@ public struct LibraryAudioTrack: Sendable, Equatable {
     /// D-1220: the call's display name for a browser participant track, from a
     /// session.json `labelSource: "dom"` label (untrusted page text, cleaned).
     public let participantName: String?
-    public init(url: URL, startOffsetMs: Double?, frameCount: UInt64? = nil, sourceID: String? = nil, sourceKind: String? = nil, sourceTrackID: String? = nil, sampleRate: Int? = nil, gaps: [TrackPresence.Gap]? = nil, participantName: String? = nil) {
+    /// Raw `labelSource` from `session.json` (e.g. `"dom"`, `"browser"`, `"device"`), when present.
+    public let labelSource: String?
+    public init(url: URL, startOffsetMs: Double?, frameCount: UInt64? = nil, sourceID: String? = nil, sourceKind: String? = nil, sourceTrackID: String? = nil, sampleRate: Int? = nil, gaps: [TrackPresence.Gap]? = nil, participantName: String? = nil, labelSource: String? = nil) {
         self.url = url; self.startOffsetMs = startOffsetMs; self.frameCount = frameCount
         self.sourceID = sourceID; self.sourceKind = sourceKind; self.sourceTrackID = sourceTrackID; self.sampleRate = sampleRate; self.gaps = gaps
-        self.participantName = participantName
+        self.participantName = participantName; self.labelSource = labelSource
     }
     /// D-1220: a browser track's `dom` label (the participant name the call showed), or nil.
     ///

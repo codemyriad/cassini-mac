@@ -27,7 +27,9 @@ int cassini_voice_embedding(const char *library, const char *ort, const char *mo
 // Nemotron/Sortformer speaker diarization (streaming chunk or full-track PCM at 16 kHz).
 CassiniDiarizer *cassini_diarizer_create(const char *library, const char *ort, const char *model, int32_t num_threads, float min_duration_on, float min_duration_off, char *error, size_t capacity);
 void cassini_diarizer_destroy(CassiniDiarizer *diarizer);
+typedef void (*CassiniDiarizerProgressCallback)(int32_t processed_chunks, int32_t total_chunks, void *user_data);
 int32_t cassini_diarizer_process(CassiniDiarizer *diarizer, const float *samples, int32_t count, CassiniDiarizerSegment **segments_out);
+int32_t cassini_diarizer_process_with_progress(CassiniDiarizer *diarizer, const float *samples, int32_t count, CassiniDiarizerProgressCallback callback, void *user_data, CassiniDiarizerSegment **segments_out);
 void cassini_diarizer_free_segments(CassiniDiarizerSegment *segments);
 // Reusable CAM++ speaker embedding extractor for opportunistic live voiceprint matching.
 CassiniVoiceExtractor *cassini_voice_extractor_create(const char *library, const char *ort, const char *model, int32_t num_threads, char *error, size_t capacity);

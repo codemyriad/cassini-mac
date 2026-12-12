@@ -416,8 +416,8 @@ public enum MeetingTranscriber {
         }
     }
     /// Called synchronously after each committed transcript sidecar, before the next publication.
-    public static func run(directory inputDirectory: URL, engine: WhistleEngine, detector: SpeechDetector, me: String = "Me", others: String = "The others", uiLanguage: CassiniLanguage = .system, precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:], diarization: FinalDiarizationContext? = nil, sidecarWritten: () -> Void = {}) throws {
-        try run(directory:inputDirectory,detector:detector,model:"whistle",modelIdentity:WhistleAssets.modelIdentity,initialETA:0.15,me:me,others:others,uiLanguage:uiLanguage,precomputedPrefixes:precomputedPrefixes,diarization:diarization,sidecarWritten:sidecarWritten,recognize:engine.transcribe)
+    public static func run(directory inputDirectory: URL, engine: WhistleEngine, detector: SpeechDetector, me: String = "Me", others: String = "The others", uiLanguage: CassiniLanguage = .system, precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:], diarization: FinalDiarizationContext? = nil, onProgress: @escaping @Sendable (TranscriptionStageProgress) -> Void = { _ in }, sidecarWritten: () -> Void = {}) throws {
+        try run(directory:inputDirectory,detector:detector,model:"whistle",modelIdentity:WhistleAssets.modelIdentity,initialETA:0.15,me:me,others:others,uiLanguage:uiLanguage,precomputedPrefixes:precomputedPrefixes,diarization:diarization,onProgress:onProgress,sidecarWritten:sidecarWritten,recognize:engine.transcribe)
     }
     public static func run(directory inputDirectory: URL, detector: any SpeechProbabilityProvider, model: String,
                            modelIdentity: String? = nil,
@@ -426,6 +426,7 @@ public enum MeetingTranscriber {
                            diarization: FinalDiarizationContext? = nil,
                            cohereProfile: CohereFinalProfile? = nil,
                            cohereLanguageModelURL: URL? = nil,
+                           onProgress: @escaping @Sendable (TranscriptionStageProgress) -> Void = { _ in },
                            sidecarWritten: () -> Void = {},
                            recognize: ([Float]) throws -> WhistleTranscript) throws {
         var folderInfo = stat()
@@ -446,6 +447,122 @@ public enum MeetingTranscriber {
             let attemptStarted = ProcessInfo.processInfo.systemUptime
             try setStatus(directory: directory, id: meeting.id, status: "running")
             let received = meeting.state.origin == .received
+            let cacheModelIdentity = modelIdentity ?? (model == "whistle" ? WhistleAssets.modelIdentity : model)
+            var recognitionCache = SegmentRecognitionCache.Store.load(directory: directory, modelIdentity: cacheModelIdentity)
+            // A new model must regenerate partial output rather than attribute
+            // another/unknown recognizer's words to the selected model.
+            let resumes = ([.queued,.running].contains(meeting.state.transcript) || meeting.transcriptPaused) && meeting.transcriptModel == model
+            let previous = resumes ? meeting.writtenTranscriptItems : [] // D24: never merged ids
+            let currentSavedVoices = diarization?.currentSavedVoices() ?? []
+            let canMatchVoices = diarization?.voiceBackend != nil && !currentSavedVoices.isEmpty
+
+            let initialLayoutInputs: [D24Diarization.GroupTrackInput]
+            if received {
+                initialLayoutInputs = [
+                    D24Diarization.GroupTrackInput(
+                        id: "original",
+                        kind: "original",
+                        startOffsetMs: 0,
+                        frames: Int64(meeting.durationMs ?? 0) * Int64(D24Diarization.sampleRate) / 1000,
+                        sampleRate: D24Diarization.sampleRate
+                    )
+                ]
+            } else {
+                initialLayoutInputs = meeting.audioTracks.map { track in
+                    let id = TranscriptSpeaker.trackID(track)
+                    return D24Diarization.GroupTrackInput(
+                        id: id,
+                        kind: track.sourceKind ?? "media",
+                        sourceTrackId: track.sourceTrackID,
+                        participantName: track.participantName,
+                        labelSource: track.labelSource ?? (track.participantName != nil ? "dom" : nil),
+                        startOffsetMs: Int64((track.startOffsetMs ?? 0).rounded()),
+                        frames: Int64(track.frameCount ?? 0),
+                        sampleRate: track.sampleRate ?? D24Diarization.sampleRate
+                    )
+                }
+            }
+            let d24Groups = D24Diarization.groupTracks(origin: received ? "received" : "own", tracks: initialLayoutInputs)
+            let eligibleBaseGroupIDs = Set(d24Groups.filter(\.eligible).map(\.id))
+
+            final class ProgressEmitter: @unchecked Sendable {
+                private let lock = NSLock()
+                private var tracker: TranscriptionProgressTracker
+                private let emit: @Sendable (TranscriptionStageProgress) -> Void
+
+                init(tracker: TranscriptionProgressTracker, emit: @escaping @Sendable (TranscriptionStageProgress) -> Void) {
+                    self.tracker = tracker
+                    self.emit = emit
+                }
+
+                func emitCurrent() {
+                    lock.lock()
+                    let snap = tracker.snapshot()
+                    lock.unlock()
+                    emit(snap)
+                }
+
+                func markResuming() {
+                    lock.lock()
+                    tracker.markResuming()
+                    lock.unlock()
+                }
+
+                func updatePreparing(completedTracks: Int, totalTracks: Int) {
+                    lock.lock()
+                    let snap = tracker.updatePreparing(completedTracks: completedTracks, totalTracks: totalTracks)
+                    lock.unlock()
+                    emit(snap)
+                }
+
+                func configureAfterPlanning(meetingDurationMs: Int64, hasSpeakerStage: Bool, speakersTotalMs: Int64) {
+                    lock.lock()
+                    tracker.configureAfterPlanning(meetingDurationMs: meetingDurationMs, hasSpeakerStage: hasSpeakerStage, speakersTotalMs: speakersTotalMs)
+                    lock.unlock()
+                }
+
+                func updateWords(processedSeconds: Double, totalSpeechSeconds: Double) {
+                    lock.lock()
+                    let snap = tracker.updateWords(processedSeconds: processedSeconds, totalSpeechSeconds: totalSpeechSeconds)
+                    lock.unlock()
+                    emit(snap)
+                }
+
+                func updateSpeakers(doneMs: Int64) {
+                    lock.lock()
+                    let snap = tracker.updateSpeakers(doneMs: doneMs)
+                    lock.unlock()
+                    emit(snap)
+                }
+
+                func enterSaving() {
+                    lock.lock()
+                    let snap = tracker.enterSaving()
+                    lock.unlock()
+                    emit(snap)
+                }
+
+                func finish() {
+                    lock.lock()
+                    let snap = tracker.finish()
+                    lock.unlock()
+                    emit(snap)
+                }
+            }
+
+            let initialHasSpeakerStage = (diarization != nil && d24Groups.contains(where: { $0.eligible && (received || $0.durationMs > 0) }))
+                || (canMatchVoices && d24Groups.contains(where: { $0.id != "me" && (received || $0.durationMs > 0) }))
+            let retainedAudioDoneMs = previous.map(\.endMs).max() ?? 0
+            let progressEmitter = ProgressEmitter(
+                tracker: TranscriptionProgressTracker(
+                    hasSpeakerStage: initialHasSpeakerStage,
+                    resuming: !previous.isEmpty || recognitionCache.count > 0,
+                    meetingDurationMs: meeting.durationMs ?? 0,
+                    retainedAudioDoneMs: retainedAudioDoneMs
+                ),
+                emit: onProgress
+            )
+            progressEmitter.emitCurrent()
             struct Track {
                 /// D52 M15: planned from a first pass whose scratch is already released.
                 /// D55 (M9): the session 16 kHz sample where the track starts (TrackPlacement).
@@ -498,7 +615,11 @@ public enum MeetingTranscriber {
             // D55 (M9): an unknown offset is placed at 0 and flagged on this attempt. D57: a silent
             // track is never placed, so it never sets the flag.
             var assumedZero = false
-            for (url, id, kind, recorded, sourceTrackID, _, gaps, participantName) in sources {
+            progressEmitter.updatePreparing(completedTracks: 0, totalTracks: sources.count)
+            for (sourceIndex, (url, id, kind, recorded, sourceTrackID, _, gaps, participantName)) in sources.enumerated() {
+                defer {
+                    progressEmitter.updatePreparing(completedTracks: sourceIndex + 1, totalTracks: sources.count)
+                }
                 if recorded == nil { fputs("Cassini transcription: unknownStartOffset; using 0 for word times\n", stderr) }
                 // The one placement at 16 kHz; presence and ownership edges are measured from it.
                 let startSample = Self.placedStart(offsetMs:recorded)
@@ -545,10 +666,6 @@ public enum MeetingTranscriber {
             let silent = Set(silentTracks)
             var listed = Set<String>()
             silentTracks = trackOrder.filter { silent.contains($0) && listed.insert($0).inserted }
-            // A new model must regenerate partial output rather than attribute
-            // another/unknown recognizer's words to the selected model.
-            let resumes = ([.queued,.running].contains(meeting.state.transcript) || meeting.transcriptPaused) && meeting.transcriptModel == model
-            let previous = resumes ? meeting.writtenTranscriptItems : [] // D24: never merged ids
             // D67.2 (#139 review): a failed attempt's partial words wait, unreferenced, in
             // transcript.json. Until this attempt has written as many words, a running publish
             // must not replace them, so a retry that fails early never loses the longer snapshot;
@@ -637,8 +754,10 @@ public enum MeetingTranscriber {
                             ]
                         } else if separationFailed {
                             writing["speakerSeparation"] = ["status": "failed", "reason": "processingFailed"]
+                        } else if !hadMixedTracks {
+                            writing["speakerSeparation"] = ["status": "skipped", "reason": "notApplicable"]
                         } else if diarization != nil {
-                            writing["speakerSeparation"] = ["status": "skipped", "reason": hadMixedTracks ? "tooShort" : "notApplicable"]
+                            writing["speakerSeparation"] = ["status": "skipped", "reason": "tooShort"]
                         } else {
                             writing["speakerSeparation"] = ["status": "skipped", "reason": "unavailable"]
                         }
@@ -662,9 +781,42 @@ public enum MeetingTranscriber {
                     }
                 }
             }
-            let cacheModelIdentity = modelIdentity ?? (model == "whistle" ? WhistleAssets.modelIdentity : model)
-            var recognitionCache = SegmentRecognitionCache.Store.load(directory: directory, modelIdentity: cacheModelIdentity)
+            var groupOrder: [String] = []
+            var tracksByGroup: [String: [Track]] = [:]
+            for track in tracks where !track.silent && track.sampleCount > 0 {
+                let gid = track.speaker.id
+                if tracksByGroup[gid] == nil { groupOrder.append(gid) }
+                tracksByGroup[gid, default: []].append(track)
+            }
+            var speakerStageDurationByGroup: [String: Int64] = [:]
+            var speakersTotalMs: Int64 = 0
+            for groupId in groupOrder {
+                guard let members = tracksByGroup[groupId], !members.isEmpty else { continue }
+                let baseGroupId = groupId.components(separatedBy: ":overlap:").first ?? groupId
+                let isDiarizationEligible = eligibleBaseGroupIDs.contains(baseGroupId)
+                let maxSample = members.map { $0.startSample + $0.sampleCount }.max() ?? 0
+                let groupDurationMs = Int64(maxSample) * 1000 / Int64(D24Diarization.sampleRate)
+                let willRunDiarization = diarization != nil && isDiarizationEligible && maxSample >= D24Diarization.minSamplesForModel
+                let willRunVoiceMatch = canMatchVoices && groupId != "me"
+                if willRunDiarization || willRunVoiceMatch {
+                    let countedMs = max(1, groupDurationMs)
+                    speakerStageDurationByGroup[groupId] = countedMs
+                    speakersTotalMs += countedMs
+                }
+            }
+            let hasSpeakerStage = !speakerStageDurationByGroup.isEmpty
+            let plannedMeetingDurationMs = max(
+                meeting.durationMs ?? 0,
+                tracks.map { $0.ms($0.sampleCount) }.max() ?? 0
+            )
+            progressEmitter.configureAfterPlanning(
+                meetingDurationMs: plannedMeetingDurationMs,
+                hasSpeakerStage: hasSpeakerStage,
+                speakersTotalMs: speakersTotalMs
+            )
+            var totalSpeechSeconds = remaining
             try publish(status: "running")
+            progressEmitter.updateWords(processedSeconds: processed, totalSpeechSeconds: totalSpeechSeconds)
             /// Recognise one range of a track; word times are clamped to its own audio (G11).
             func words(_ track: Track, _ audio: SegmentedAudio, _ segment: SpeechSegment) throws -> [RecognitionFallback.Word] {
                 let began = ProcessInfo.processInfo.systemUptime, samples = try audio.samples(segment)
@@ -685,6 +837,8 @@ public enum MeetingTranscriber {
                 }
                 let speech = Double(samples.count) / 16000
                 processed += speech; remaining = max(0,remaining - speech); elapsed += max(0, ProcessInfo.processInfo.systemUptime - began)
+                totalSpeechSeconds = max(totalSpeechSeconds, processed + remaining)
+                progressEmitter.updateWords(processedSeconds: processed, totalSpeechSeconds: totalSpeechSeconds)
                 return out
             }
             /// D63 #3: on every path (VAD and fallback), a word is written only when its midpoint lies
@@ -789,47 +943,7 @@ public enum MeetingTranscriber {
             // Step 3b (D24 + D121): group timeline-aligned audio by speaker identity, run diarization
             // per eligible group, apply chronological word assignment + inconclusive rule, match
             // current saved voices, and persist canonical `speaker-turns.json`.
-            let layoutInputs: [D24Diarization.GroupTrackInput]
-            if received {
-                let totalFrames = Int64(tracks.first?.sampleCount ?? 0)
-                layoutInputs = [
-                    D24Diarization.GroupTrackInput(
-                        id: "original",
-                        kind: "original",
-                        startOffsetMs: 0,
-                        frames: totalFrames,
-                        sampleRate: D24Diarization.sampleRate
-                    )
-                ]
-            } else {
-                layoutInputs = meeting.audioTracks.map { track in
-                    let id = TranscriptSpeaker.trackID(track)
-                    return D24Diarization.GroupTrackInput(
-                        id: id,
-                        kind: track.sourceKind ?? "media",
-                        sourceTrackId: track.sourceTrackID,
-                        participantName: track.participantName,
-                        labelSource: track.participantName != nil ? "dom" : nil,
-                        startOffsetMs: Int64((track.startOffsetMs ?? 0).rounded()),
-                        frames: Int64(track.frameCount ?? 0),
-                        sampleRate: track.sampleRate ?? D24Diarization.sampleRate
-                    )
-                }
-            }
-            let d24Groups = D24Diarization.groupTracks(origin: received ? "received" : "own", tracks: layoutInputs)
-            let eligibleBaseGroupIDs = Set(d24Groups.filter(\.eligible).map(\.id))
-
-            var groupOrder: [String] = []
-            var tracksByGroup: [String: [Track]] = [:]
-            for track in tracks where !track.silent && track.sampleCount > 0 {
-                let gid = track.speaker.id
-                if tracksByGroup[gid] == nil { groupOrder.append(gid) }
-                tracksByGroup[gid, default: []].append(track)
-            }
-
             let existingTurnsDoc = D24Diarization.SpeakerTurnsDocument.load(from: directory)
-            let currentSavedVoices = diarization?.currentSavedVoices() ?? []
-            let canMatchVoices = diarization?.voiceBackend != nil && !currentSavedVoices.isEmpty
             var persistedGroupEntries: [D24Diarization.SpeakerTurnsDocument.GroupEntry] = []
             var voiceMatchPrints: [VoiceMatcher.Print] = []
             var voiceMatchVoiceSourceBySpeaker: [String: D24Diarization.VoiceSource] = [:]
@@ -838,6 +952,10 @@ public enum MeetingTranscriber {
             for idx in items.indices {
                 itemIndicesByGroup[items[idx].word.speaker, default: []].append(idx)
             }
+            if hasSpeakerStage {
+                progressEmitter.updateSpeakers(doneMs: 0)
+            }
+            var completedSpeakersMs: Int64 = 0
 
             func makeGroupBuffer(for members: [Track]) throws -> D24Diarization.GroupPCMBuffer {
                 if members.count == 1, members[0].startSample == 0 {
@@ -914,6 +1032,13 @@ public enum MeetingTranscriber {
 
                 let shouldBuildBuffer = isDiarizationEligible || (canMatchVoices && groupId != "me")
                 guard shouldBuildBuffer else { continue }
+                let groupSpeakerDurationMs = speakerStageDurationByGroup[groupId] ?? 0
+                defer {
+                    if groupSpeakerDurationMs > 0 {
+                        completedSpeakersMs += groupSpeakerDurationMs
+                        progressEmitter.updateSpeakers(doneMs: completedSpeakersMs)
+                    }
+                }
 
                 let groupBuffer: D24Diarization.GroupPCMBuffer
                 do {
@@ -958,8 +1083,15 @@ public enum MeetingTranscriber {
                                 groupedPCMSampleCount: groupBuffer.sampleCount,
                                 computePCMSha256: { groupInputSHA256 },
                                 runOffline: {
-                                    try groupBuffer.withMappedSamples { buffer in
-                                        try diarization.diarizer.diarize(samples: buffer)
+                                    let baseDoneMs = completedSpeakersMs
+                                    let groupSpanMs = groupSpeakerDurationMs
+                                    return try groupBuffer.withMappedSamples { buffer in
+                                        try diarization.diarizer.diarize(samples: buffer) { doneChunks, totalChunks in
+                                            guard totalChunks > 0, groupSpanMs > 0 else { return }
+                                            let ratio = min(1.0, max(0.0, Double(doneChunks) / Double(totalChunks)))
+                                            let partialMs = Int64((ratio * Double(groupSpanMs)).rounded())
+                                            progressEmitter.updateSpeakers(doneMs: baseDoneMs + partialMs)
+                                        }
                                     }
                                 }
                             )
@@ -1072,6 +1204,7 @@ public enum MeetingTranscriber {
                     }
                 }
             }
+            progressEmitter.enterSaving()
             if !persistedGroupEntries.isEmpty, let diarization {
                 let doc = D24Diarization.SpeakerTurnsDocument(
                     model: diarization.diarizer.modelIdentity,
@@ -1085,6 +1218,7 @@ public enum MeetingTranscriber {
             }
             try publish(status: "done")
             SegmentRecognitionCache.Store.remove(in: directory)
+            progressEmitter.finish()
         } catch {
             var markedFailed = false
             try? failAttemptUnderHeldLock(directory: directory, id: meeting.id, markedFailed: &markedFailed)

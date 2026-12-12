@@ -47,9 +47,18 @@ private final class OffMainModelBox: @unchecked Sendable {
     }
     private(set) var active: URL?
     private(set) var activeModel: String?
+    private(set) var activeProgress: TranscriptionStageProgress?
     private(set) var following: URL?
     private(set) var queuedFolders = Set<String>()
     private(set) var stoppingFolders = Set<String>()
+    func progress(for folder: URL) -> TranscriptionStageProgress? {
+        active?.path == folder.path ? activeProgress : nil
+    }
+    func ingestProgressEvent(_ line: Data, for folder: URL) {
+        guard let progress = TranscriptionProgressEvent.decode(line),
+              active?.path == folder.path else { return }
+        activeProgress = progress
+    }
     func isQueuedOrActive(_ folder: URL) -> Bool {
         let path = folder.path
         return !stoppingFolders.contains(path) && (active?.path == path || queuedFolders.contains(path))
@@ -313,7 +322,14 @@ private final class OffMainModelBox: @unchecked Sendable {
                     voicesDirectory: diarizationLease != nil ? voicesDir.path : nil
                 ))
                 let canonicalPath = LiveTranscriptFeed.canonicalPath(folder)
-                let onEvent: @Sendable (Data) -> Void = { line in
+                let onEvent: @Sendable (Data) -> Void = { [weak self] line in
+                    if let progress = TranscriptionProgressEvent.decode(line) {
+                        Task { @MainActor [weak self] in
+                            guard let self, self.active?.path == folder.path else { return }
+                            self.activeProgress = progress
+                        }
+                        return
+                    }
                     LiveTranscriptFeed.shared.ingest(eventData: line, for: canonicalPath)
                 }
                 let worker = try await Task.detached(priority: .utility) {
@@ -638,7 +654,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         guard !closing, !paused, task == nil, !pending.isEmpty else { return }
         let nextPath = pending[0].folder.path
         guard prepared.contains(nextPath) else { return }
-        let meeting = pending.removeFirst(); active = meeting.folder
+        let meeting = pending.removeFirst(); active = meeting.folder; activeProgress = nil
         queuedFolders.remove(nextPath)
         prepared.remove(nextPath); automaticPending.remove(nextPath); explicitRetries.remove(nextPath)
         task = Task {
@@ -677,6 +693,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                         let diarizationModel: String?
                         let voiceModel: String?
                         let voicesDirectory: String?
+                        let progressEvents: Bool
                     }
                     let voicesDir = SpeechModelController.appData.appendingPathComponent("voices", isDirectory: true)
                     func encodeTranscribeRequest(diarization: NemotronDiarizationModelLease?, voice: SavedVoiceModelLease?) throws -> Data {
@@ -689,8 +706,17 @@ private final class OffMainModelBox: @unchecked Sendable {
                             uiLanguage: UXText.language.rawValue,
                             diarizationModel: diarization?.directory.path,
                             voiceModel: voice?.directory.path,
-                            voicesDirectory: diarization != nil ? voicesDir.path : nil
+                            voicesDirectory: diarization != nil ? voicesDir.path : nil,
+                            progressEvents: true
                         )) + Data([10])
+                    }
+                    let meetingFolder = meeting.folder
+                    let onProgressEvent: @Sendable (Data) -> Void = { [weak self] line in
+                        guard let progress = TranscriptionProgressEvent.decode(line) else { return }
+                        Task { @MainActor [weak self] in
+                            guard let self, self.active?.path == meetingFolder.path else { return }
+                            self.activeProgress = progress
+                        }
                     }
                     let desiredEngine: String
                     if SpeechModelController.shared.usesCohereNano && SpeechModelController.shared.cohereDownloaded {
@@ -739,7 +765,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                             await SpeechModelController.shared.invalidModel(engine: model.engine, generation: model.generation)
                             try Task.checkCancellation(); activeModel = "whistle"
                             let whistleWorker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/cassini-whistle-worker")
-                            let fallbackResult = try await WhistleSubprocess.run(executable: whistleWorker, arguments: [], environment: WhistleEnvironment.worker(), input: warmInput, timeout: 24 * 60 * 60)
+                            let fallbackResult = try await WhistleSubprocess.run(executable: whistleWorker, arguments: [], environment: WhistleEnvironment.worker(), input: warmInput, timeout: 24 * 60 * 60, onEvent: onProgressEvent)
                             guard fallbackResult.status == 0, fallbackResult.inputError == nil else { throw TranscriptionFailure.runtime("worker exited") }
                             let fallbackResponse = try JSONDecoder().decode(Response.self, from: fallbackResult.stdout)
                             if let error = fallbackResponse.error {
@@ -797,7 +823,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                             arguments = ["--fixture-wait-for-cancellation"]
                         }
                         #endif
-                        var result = try await WhistleSubprocess.run(executable: worker, arguments: arguments, environment: WhistleEnvironment.worker(), input: input, timeout: 24 * 60 * 60)
+                        var result = try await WhistleSubprocess.run(executable: worker, arguments: arguments, environment: WhistleEnvironment.worker(), input: input, timeout: 24 * 60 * 60, onEvent: onProgressEvent)
                         // Startup model checks fail before the Parakeet worker can read
                         // or edit the meeting. Inspect the structured error even on a
                         // nonzero exit, reset the choice, then retry this job in Whistle.
@@ -806,7 +832,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                             await SpeechModelController.shared.invalidModel(engine:model.engine,generation:model.generation)
                             try Task.checkCancellation(); activeModel = "whistle"
                             worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/cassini-whistle-worker")
-                            result = try await WhistleSubprocess.run(executable:worker,arguments:[],environment:WhistleEnvironment.worker(),input:input,timeout:24 * 60 * 60)
+                            result = try await WhistleSubprocess.run(executable:worker,arguments:[],environment:WhistleEnvironment.worker(),input:input,timeout:24 * 60 * 60,onEvent:onProgressEvent)
                         }
                         guard result.status == 0, result.inputError == nil else { throw TranscriptionFailure.runtime("worker exited") }
                         let response = try JSONDecoder().decode(Response.self, from: result.stdout)
@@ -867,7 +893,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                 await Task.detached { SegmentedAudio.removeAbandonedScratch() }.value
             }
             let finishedModel = activeModel ?? ""
-            active = nil; activeModel = nil; task = nil
+            active = nil; activeModel = nil; activeProgress = nil; task = nil
             if !retryDeferred {
                 LiveTranscriptFeed.shared.clear(folder: meeting.folder)
             }

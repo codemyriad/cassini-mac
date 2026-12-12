@@ -146,13 +146,44 @@ public final class NemotronDiarizationEngine: LiveDiarizerBackend, @unchecked Se
     }
 
     public func diarize(samples: UnsafeBufferPointer<Float>) throws -> [SherpaDiarizationSpan] {
+        try diarize(samples: samples, onProgress: nil)
+    }
+
+    public func diarize(
+        samples: UnsafeBufferPointer<Float>,
+        onProgress: (@Sendable (_ processedChunks: Int32, _ totalChunks: Int32) -> Void)?
+    ) throws -> [SherpaDiarizationSpan] {
         guard !samples.isEmpty, samples.count <= Int(Int32.max), let base = samples.baseAddress else {
             throw ParakeetFailure.invalidAudio
         }
         operations.lock()
         defer { operations.unlock() }
         var rawSegments: UnsafeMutablePointer<CassiniDiarizerSegment>?
-        let count = cassini_diarizer_process(handle, base, Int32(samples.count), &rawSegments)
+        final class ProgressBox {
+            let handler: @Sendable (Int32, Int32) -> Void
+            init(_ handler: @escaping @Sendable (Int32, Int32) -> Void) { self.handler = handler }
+        }
+        let count: Int32
+        if let onProgress {
+            let box = ProgressBox(onProgress)
+            count = withExtendedLifetime(box) {
+                let ptr = Unmanaged.passUnretained(box).toOpaque()
+                return cassini_diarizer_process_with_progress(
+                    handle,
+                    base,
+                    Int32(samples.count),
+                    { done, total, userData in
+                        guard let userData else { return }
+                        let box = Unmanaged<ProgressBox>.fromOpaque(userData).takeUnretainedValue()
+                        box.handler(done, total)
+                    },
+                    ptr,
+                    &rawSegments
+                )
+            }
+        } else {
+            count = cassini_diarizer_process(handle, base, Int32(samples.count), &rawSegments)
+        }
         guard count >= 0 else {
             throw ParakeetFailure.runtime("Nemotron/Sortformer diarization failed")
         }
@@ -202,7 +233,14 @@ public final class NemotronDiarizationEngine: LiveDiarizerBackend, @unchecked Se
     }
 
     public func diarize(samples: UnsafeBufferPointer<Float>) throws -> [LiveDiarizationSpan] {
-        let raw: [SherpaDiarizationSpan] = try diarize(samples: samples)
+        try diarize(samples: samples, onProgress: nil)
+    }
+
+    public func diarize(
+        samples: UnsafeBufferPointer<Float>,
+        onProgress: (@Sendable (_ processedChunks: Int32, _ totalChunks: Int32) -> Void)?
+    ) throws -> [LiveDiarizationSpan] {
+        let raw: [SherpaDiarizationSpan] = try diarize(samples: samples, onProgress: onProgress)
         return Self.convertToLiveSpans(raw, sampleCount: samples.count)
     }
 }
