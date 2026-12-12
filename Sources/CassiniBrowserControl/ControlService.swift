@@ -83,8 +83,9 @@ public final class BrowserControlService: @unchecked Sendable {
     }
 
     private func scope(for peerID: UUID) -> PolicyScope {
-        let extensionInstance = registry.snapshots.first(where: { $0.id == peerID })?.diagnostics.extensionInstance
-        let browserInstance = connections[peerID]?.peer.browserInstance
+        let snapshot = registry.snapshots.first(where: { $0.id == peerID })
+        let extensionInstance = snapshot?.diagnostics.extensionInstance
+        let browserInstance = connections[peerID]?.peer.browserInstance ?? snapshot?.browserInstance
         if let extensionInstance {
             let desired: PolicyScope = browserInstance.map { .profile($0, extensionInstance) } ?? .extensionInstance(extensionInstance)
             if let previous = peerScopes[peerID], previous != desired {
@@ -93,11 +94,13 @@ public final class BrowserControlService: @unchecked Sendable {
                         callsPolicies[desired] = oldPolicy
                     }
                     latestPeerForScope.removeValue(forKey: previous)
-                }
-                for (tabKey, recID) in Array(activeRecordingIDs) where tabKey.scope == previous {
-                    activeRecordingIDs.removeValue(forKey: tabKey)
-                    let migrated = TabScopeKey(scope: desired, tabID: tabKey.tabID)
-                    if activeRecordingIDs[migrated] == nil { activeRecordingIDs[migrated] = recID }
+                    for (tabKey, recID) in Array(activeRecordingIDs) where tabKey.scope == previous {
+                        activeRecordingIDs.removeValue(forKey: tabKey)
+                        let migrated = TabScopeKey(scope: desired, tabID: tabKey.tabID)
+                        if activeRecordingIDs[migrated] == nil { activeRecordingIDs[migrated] = recID }
+                    }
+                } else {
+                    return previous
                 }
             }
             peerScopes[peerID] = desired
@@ -459,6 +462,7 @@ public final class BrowserControlService: @unchecked Sendable {
     }
 
     private func applyCallsV2Actions(_ actions: [CallsV2Policy.Action], peer peerID: UUID, sendStop: Bool = true, recordingIDOverride: UUID? = nil) {
+        guard !actions.isEmpty else { return }
         let s = scope(for: peerID)
         var terminatedTabs: Set<Int> = []
         for action in actions {

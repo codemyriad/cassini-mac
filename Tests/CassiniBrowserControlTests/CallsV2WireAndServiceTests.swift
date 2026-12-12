@@ -509,13 +509,29 @@ import CassiniKit
         let clock = Clock()
         let diagnostics = CallDiagnosticHistory(storageURL: nil, wallClockMs: { clock.wallMs }, monotonicClockMs: { clock.monoMs })
         let received = DispatchSemaphore(value: 0)
+        let disconnected = DispatchSemaphore(value: 0)
         final class PeerBox: @unchecked Sendable {
             let lock = NSLock()
             var latestPeer: UUID?
+            var seenPeer = false
         }
         let peerBox = PeerBox()
         let service = BrowserControlService(
-            changed: { snaps in peerBox.lock.withLock { peerBox.latestPeer = snaps.last?.id } },
+            changed: { snaps in
+                let becameEmpty = peerBox.lock.withLock { () -> Bool in
+                    if let last = snaps.last?.id {
+                        peerBox.latestPeer = last
+                        peerBox.seenPeer = true
+                        return false
+                    }
+                    if peerBox.seenPeer {
+                        peerBox.seenPeer = false
+                        return true
+                    }
+                    return false
+                }
+                if becameEmpty { disconnected.signal() }
+            },
             completed: { _, _ in },
             clock: { UInt64(clock.monoMs) },
             received: { _ in received.signal() },
@@ -563,9 +579,10 @@ import CassiniKit
         try send(client1!, ["type": "callEnded", "tabId": 12, "callId": "call-d-1", "reason": "reloaded"])
         waitFrame()
 
-        // Reconnect as client2 with same extensionInstance; continue call, then hang up (short false start -> stop + discard).
+        // Reconnect as client2 after client1 has fully disconnected; continue call, then hang up.
         client1?.stop()
         client1 = nil
+        #expect(disconnected.wait(timeout: .now() + 3) == .success)
         let client2 = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
         try send(client2, ["type": "hello", "version": 1, "extensionInstance": "ext-diag", "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
         #expect(try read(client2)["type"]?.string == "configure")
