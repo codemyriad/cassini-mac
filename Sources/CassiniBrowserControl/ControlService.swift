@@ -41,13 +41,14 @@ public final class BrowserControlService: @unchecked Sendable {
                 canStart: @escaping @Sendable () -> Bool = { true },
                 clock: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds / 1_000_000 },
                 received: @escaping @Sendable (String?) -> Void = { _ in }, ownership: CallOwnershipStore? = nil,
-                requireMultiStream: Bool = false,
+                requireMultiStream: Bool = false, requireCallsV2: Bool = false,
                 diagnostics: CallDiagnosticHistory = .shared,
                 onCallsV2Action: @escaping @Sendable (BrowserMeetingKey, CallsV2Policy.Action) -> Void = { _, _ in }) {
         self.changed = changed; self.completed = completed; self.audio = audio; self.canStart = canStart; self.clock = clock; self.received = received
         self.ownership = ownership; self.diagnostics = diagnostics; self.onCallsV2Action = onCallsV2Action
         registry = BrowserControlRegistry(clock:{ TimeInterval(clock())/1000 })
         registry.requireMultiStream = requireMultiStream
+        registry.requireCallsV2 = requireCallsV2
         queue.setSpecific(key:key,value:1)
     }
 

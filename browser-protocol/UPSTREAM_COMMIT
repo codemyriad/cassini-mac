@@ -1,26 +1,26 @@
-tree 64c685b9a7e8d64e7b0050f38cf73947e1614f90
-parent 5395d3c96ec6b3da66b572954471b3f4a6efec2a
-parent 8d4d0521bb3e3e807204e6aa62c552eeec7487bd
-author Silvio Tomatis <silviot@gmail.com> 1797040899 +0100
-committer GitHub <noreply@github.com> 1797040899 +0100
+tree 23e8998924928838542e9c1ee04f0446c7154427
+parent 16ec249c4e6174ca3fd67271b24dbbe8603d6be0
+parent b37733d8ef965f796d41729b822fb14f383f35f1
+author Silvio Tomatis <silviot@gmail.com> 1797050435 +0100
+committer GitHub <noreply@github.com> 1797050435 +0100
 gpgsig -----BEGIN PGP SIGNATURE-----
  
- wsFcBAABCAAQBQJrHKsDCRC1aQ7uu5UhlAAA4xQQADn2PLiTdfJmkKeoLDqreBvL
- UT1K+zR8heqOqDE4oJXVYFEdyGsQzN+e/rWpvBzuqN5YKC3rCzR6g2NXNKpOBLuC
- nh38M1yyoYVVpYV1Lc3NUkL2CwqVl3eyqvh0909ilAVv1E9wW5T7nOtkdG9tZqNa
- MzDmfWY+DVW81QXAJ5/R8uUpGo7jzCTu0QM4cJRR2ffIGWTAHbQnnA/qe7VSOZD+
- FlS6wwfsdNKZ76FNDAFUMwyGvVqxZ1qJhZG8aEmH1h4YpFawYjb8G/thDreczT7k
- BjJwhsIVceQR4osBqm907mOVka3V+FpyVoHQPu2GjgneoxBQGrGG5AcPjDbq/Nsq
- hdD+JXlQHk5E8CNgg/gfX5cRpwcqRNcYRwztQcxzyp6pfqKphUuTw8J9oU2wLE8T
- aqs1/sNPAk+fmD+6vUC+eLpKxd86//STJZf/qSR2SqDQo3sc0109lxckYpNmLjuM
- lKaDGvi8118EylxgRykBgHtVyEO9eWXqIb0RgccfC1t072qGj9x/99TnKPEd+ri5
- VaIEIPav0m2rzcTl200cg2j5oYiUgEyeO006ZAe3xwtiqJd0443tFej+RbXeYn4p
- sVvAR8NJ3j09Ru9Po9h8JQ9pn+LlpmmpYlpQpqRHWDIVSlM8bZ7zm7toxK2BwC2M
- tOp1b8C+IeBzdzzgzZjt
- =3Tah
+ wsFcBAABCAAQBQJrHNBDCRC1aQ7uu5UhlAAAjyEQAB6NY1F8mpQlIgrGjqRku4y1
+ 1CTRkZs5yPwDeH3xkUm6sSeUQb15IDg3GJ5Z0umICDnBHLoPqo+SYNSZ5W3Rd+yj
+ nGn53j+CYZlFXXDLM/q6YNviF65Cz506cpZUBtpiJULBkbjT1f9elBRYvwom1kJ5
+ kzVM8zQWpRJ3kUi97pbvIFOfEimgZhB+4YUoFgnandDKbTzWy/HvQ7EsCiRO+W/x
+ +kE0jfahO28d+NrN5SjmX16UpMI2zUSDmw0T1qQsob7PDpVRL4SnSWt3fB6qCLHG
+ df2ekdW622qMJO2WVtgOejMQbzMf6DgBi9+C6n6j9bHMzNZEsufMZn8scVj8fUZL
+ DQ2/f/UfodUljpjTOKC4lyzQ12n63rhFIg6dnaql4fnmpu5KR7K2phrYPtsLniaz
+ jvoVnXjxswV3GLvzOhECF0b5W9AQQzLgc2kwUZZxPTyaao7QQpKykYHDxZShKM1H
+ mwj0tQvnH7c//vn3CK4MHIEZft/+XbggwKdtFctmWYvkTMXmL89HeuWPFWVfnRix
+ SLwk7pq96SKSW30ydP9GJr7gY7JR0Jt32lWL91gsCq0cT6rmZ3lR+lAwbGZaphOz
+ qLxzHLZeD3fXMb0jxhdkogJc2310yoiafsj36mHexcX7ME6O4Wf1CUn1qlWezuwm
+ n8QsdsKNt0SR0izfLBGU
+ =ppP/
  -----END PGP SIGNATURE-----
  
 
-Merge pull request #130 from codemyriad/participate/d-1417
+Merge pull request #136 from codemyriad/participate/d-1452
 
-Start whole-tab recordings as independent service captures (0.2.47)
+Gate remote receiver capture on fresh inbound RTP (0.2.49)

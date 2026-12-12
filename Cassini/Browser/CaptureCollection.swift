@@ -194,7 +194,7 @@ private final class CaptureFiles: @unchecked Sendable {
         DispatchQueue.main.async { self?.replacePeers(peers) }
     },completed:{ [weak self] outcome,automatic in
         DispatchQueue.main.async { self?.completed(outcome,automatic:automatic) }
-    },audio:broker,canStart:{ [files] in files.canStart() },ownership:ownership,requireMultiStream:true,onCallsV2Action:{ [weak self] key, action in
+    },audio:broker,canStart:{ [files] in files.canStart() },ownership:ownership,requireMultiStream:true,requireCallsV2:true,onCallsV2Action:{ [weak self] key, action in
         DispatchQueue.main.async { self?.handleCallsV2Action(key, action) }
     })
     private func handleCallsV2Action(_ key: BrowserMeetingKey, _ action: CallsV2Policy.Action) {

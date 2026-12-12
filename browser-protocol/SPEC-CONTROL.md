@@ -2249,7 +2249,12 @@ any producer capability or change current app policy.
 
 ## Simple call signals (`calls-v2`, D-1441)
 
-Implemented by extension 0.2.46.
+Implemented by extension 0.2.46. Starting with extension 0.2.48, a track Start
+directs its relay probe to frame 0. If the probe stalls for 2.5 seconds, Start
+returns `pageUnreachable` before opening the native audio host. During track
+recording, extension 0.2.49 samples inbound audio packet counters to enforce
+the receiver admission rule in SPEC.md. Call discovery runs independently of
+these recording scans.
 
 This section is controlling for every control connection that configured `calls-v2`,
 and for the extension release that implements it. It replaces, on such a connection,

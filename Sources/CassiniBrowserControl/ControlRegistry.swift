@@ -239,6 +239,8 @@ public struct BrowserControlRegistry: Sendable {
     /// An app that follows calls only by the D52 policy starts no capture on a peer whose hello
     /// lacks multi-stream-v1 (Mac, D51: extension 0.2.12+). The protocol itself still allows them.
     public var requireMultiStream = false
+    /// An app that adopts calls-v2 never auto-starts a legacy companion that lacks calls-v2.
+    public var requireCallsV2 = false
     public init(clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                 instanceAlive: @escaping @Sendable (BrowserInstance) -> Bool? = { $0.isAlive }) {
         self.clock = clock; self.instanceAlive = instanceAlive
@@ -895,6 +897,7 @@ public struct BrowserControlRegistry: Sendable {
     /// Called after every replacement snapshot and when auto-record is enabled.
     /// Reconciliation and the per-call attempt set prevent reconnect/retry loops.
     public mutating func automaticStarts(microphone: Bool) -> [BrowserControlRequest] {
+        guard !requireCallsV2 else { return [] }
         expireRememberedStops()
         var keys: [BrowserMeetingKey] = []
         for peer in peers.values where peer.reconciled && peer.independent && !peer.callsV2Configured {

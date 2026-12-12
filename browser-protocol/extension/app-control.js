@@ -23,7 +23,7 @@ export class AppControl {
     this.stopped = false;
     this.requests = new Map();
     this.completed = new Set();
-    this.resumeIntents = new Map();
+    this.startIntents = new Map();
     this.tail = Promise.resolve();
     this.tabTails = new Map();
     // popup-record-v1: popup Start/Stop asks the app, which keeps owning policy.
@@ -96,7 +96,7 @@ export class AppControl {
   }
   close() {
     this.stopped = true;
-    this.resumeIntents.clear();
+    this.startIntents.clear();
     this.failRecordRequests();
     this.cancel(this.retry);
     this.alarms.onAlarm.removeListener(this.alarm);
@@ -129,7 +129,7 @@ export class AppControl {
     this.ended(lifetime);
     try { port.disconnect(); } catch {}
     this.requests.clear(); this.completed.clear();
-    this.resumeIntents.clear();
+    this.startIntents.clear();
     this.failRecordRequests();
     this.reconnect();
   }
@@ -351,16 +351,21 @@ export class AppControl {
             AppControl.utf8ByteLength(message.captureId) <= 200))
         && (message.reason === undefined || (message.action === 'stop' &&
             ['user', 'callEnded', 'tabClosed', 'pageGone', 'disk', 'error', 'appQuit'].includes(message.reason)));
-      const intent = { message, cancelled: false, cancelledResume: false };
-      if (validOptions && resume !== undefined) this.resumeIntents.set(key, intent);
-      if (message.independent === true && message.action === 'stop' && AppControl.validTabId(message.tabId) && validOptions) {
-        for (const pending of this.resumeIntents.values()) {
-          if (pending.message.tabId === message.tabId && (message.captureId === undefined || message.captureId === pending.message.resumeCapture.captureId)) {
+      const intent = { message, cancelled: false, cancelledStart: false };
+      if (validOptions && message.action === 'start') this.startIntents.set(key, intent);
+      if (message.action === 'stop' && AppControl.validTabId(message.tabId) && validOptions) {
+        for (const pending of this.startIntents.values()) {
+          if (pending.message.tabId !== message.tabId) continue;
+          const target = pending.message.resumeCapture;
+          if (message.captureId !== undefined && message.captureId !== target?.captureId) continue;
+          // Stop may arrive before the queued Start has reserved its tab.
+          (pending.stopEntries ??= []).push({command: message, intent});
+          if (message.independent === true) {
             pending.cancelled = true;
-            intent.cancelledResume = true;
+            intent.cancelledStart = true;
           }
         }
-        this.cancelPending(message);
+        if (this.cancelPending(message)) intent.cancelledStart = true;
       }
       // D58: `resultCode` carries the open result `code` (SPEC-CONTROL "Result
       // codes"). A Start this app cancelled itself is not classified.
@@ -398,7 +403,7 @@ export class AppControl {
         tail.then(() => { if (this.tabTails.get(message.tabId) === tail) this.tabTails.delete(message.tabId); });
       } else this.tail = tail;
       this.requests.set(key, result);
-      result.finally(() => { if (this.resumeIntents.get(key) === intent) this.resumeIntents.delete(key); });
+      result.finally(() => { if (this.startIntents.get(key) === intent) this.startIntents.delete(key); });
       result.then(() => { if (port === this.port && this.requests.get(key) === result) this.completed.add(key); });
     }
     result.then(value => { if (value) this.send(port, value); });
