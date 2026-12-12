@@ -44,6 +44,106 @@ public struct TranscriptionStageProgress: Codable, Equatable, Sendable {
     }
 }
 
+/// Attempt-level warm-resume identity and last progress snapshot preserved across
+/// startup (`.queued` -> `.running` before the first worker event) and completion
+/// (worker exit before asynchronous terminal `LibraryStore` metadata refresh).
+public struct TranscriptionAttemptSnapshot: Equatable, Sendable {
+    public var resuming: Bool
+    public var progress: TranscriptionStageProgress?
+    public var awaitingTerminalMetadata: Bool
+
+    public init(
+        resuming: Bool,
+        progress: TranscriptionStageProgress? = nil,
+        awaitingTerminalMetadata: Bool = false
+    ) {
+        self.resuming = resuming
+        self.progress = progress
+        self.awaitingTerminalMetadata = awaitingTerminalMetadata
+    }
+}
+
+/// Pure per-meeting attempt state machine used by `TranscriptionQueue` so startup
+/// and completion transitions never regress progress or warm-resume identity.
+public struct TranscriptionAttemptTracker: Equatable, Sendable {
+    private var snapshots: [String: TranscriptionAttemptSnapshot] = [:]
+
+    public init() {}
+
+    public func snapshot(for path: String) -> TranscriptionAttemptSnapshot? {
+        snapshots[path]
+    }
+
+    public mutating func enqueue(path: String, hasPartialProgress: Bool) {
+        if let existing = snapshots[path], !existing.awaitingTerminalMetadata {
+            snapshots[path] = TranscriptionAttemptSnapshot(
+                resuming: existing.resuming || hasPartialProgress,
+                progress: existing.progress,
+                awaitingTerminalMetadata: false
+            )
+        } else {
+            snapshots[path] = TranscriptionAttemptSnapshot(
+                resuming: hasPartialProgress,
+                progress: nil,
+                awaitingTerminalMetadata: false
+            )
+        }
+    }
+
+    public mutating func beginAttempt(path: String, hasPartialProgress: Bool) {
+        let resuming: Bool
+        if let existing = snapshots[path], !existing.awaitingTerminalMetadata {
+            resuming = existing.resuming || hasPartialProgress
+        } else {
+            resuming = hasPartialProgress
+        }
+        snapshots[path] = TranscriptionAttemptSnapshot(
+            resuming: resuming,
+            progress: nil,
+            awaitingTerminalMetadata: false
+        )
+    }
+
+    public mutating func ingestProgress(_ progress: TranscriptionStageProgress, for path: String) {
+        snapshots[path] = TranscriptionAttemptSnapshot(
+            resuming: progress.resuming,
+            progress: progress,
+            awaitingTerminalMetadata: false
+        )
+    }
+
+    public mutating func finishAttempt(path: String, preserveUntilTerminalMetadata: Bool) {
+        guard preserveUntilTerminalMetadata else {
+            snapshots.removeValue(forKey: path)
+            return
+        }
+        if var existing = snapshots[path] {
+            existing.awaitingTerminalMetadata = true
+            snapshots[path] = existing
+        }
+    }
+
+    public mutating func reconcile(activePaths: Set<String>) {
+        snapshots = snapshots.filter { path, snapshot in
+            !snapshot.awaitingTerminalMetadata || activePaths.contains(path)
+        }
+    }
+
+    public mutating func clear(path: String) {
+        snapshots.removeValue(forKey: path)
+    }
+
+    public mutating func clearInactive(keepingActivePath activePath: String?) {
+        snapshots = snapshots.filter { path, _ in
+            path == activePath
+        }
+    }
+
+    public mutating func clearAll() {
+        snapshots.removeAll()
+    }
+}
+
 /// L-45 / D121: desktop engines publish retained words, not a live draft for reading.
 /// Stage, progress fraction, audio processed, and speaker-checking metrics come strictly
 /// from `TranscriptionStageProgress` emitted by the worker (never invented from ETA or words).
@@ -104,10 +204,15 @@ public struct TranscribingPresentation: Sendable {
                 progress: TranscriptionStageProgress? = nil,
                 hasPartialProgress: Bool = false,
                 retainedAudioDoneMs: Int64? = nil,
+                attemptResuming: Bool = false,
                 language: CassiniLanguage = .system, locale: Locale = .current) {
         isActive = Self.isActive(state)
         canStop = isActive && !readOnly
-        isResuming = (progress?.resuming ?? false) || (progress == nil && state.transcript == .queued && hasPartialProgress)
+        if let progress {
+            isResuming = progress.resuming
+        } else {
+            isResuming = attemptResuming || (state.transcript == .queued && hasPartialProgress)
+        }
         let catalog = LibraryLocalization.shared
         func text(_ id: String, _ values: [String:String] = [:]) -> String {
             catalog.text(id, values, language:language, locale:locale)

@@ -115,17 +115,18 @@ struct TranscribingStatusView: View {
     @State private var batteryPercentAtFinish: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var stageProgress: TranscriptionStageProgress? {
-        queue.progress(for: meeting.folder)
+    private var attemptSnapshot: TranscriptionAttemptSnapshot? {
+        queue.attemptSnapshot(for: meeting.folder)
     }
 
     private var presentation: TranscribingPresentation {
         .init(state:meeting.state, readOnly:meeting.metadataReadOnly,
               wordCount:meeting.transcriptItems.count, durationMs:meeting.durationMs,
               batteryPercentAtFinish:batteryPercentAtFinish,
-              progress:stageProgress,
+              progress:attemptSnapshot?.progress,
               hasPartialProgress:meeting.hasPartialTranscriptProgress,
               retainedAudioDoneMs:meeting.retainedAudioDoneMs > 0 ? meeting.retainedAudioDoneMs : nil,
+              attemptResuming:attemptSnapshot?.resuming ?? false,
               language:UXText.language, locale:UXText.locale)
     }
     private var stopDisabled: Bool {

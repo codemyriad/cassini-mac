@@ -222,8 +222,8 @@ struct TranscribingPresentationTests {
         #expect(underMinute.status == "Resuming, less than a minute left")
         #expect(underMinute.audioDone == "00:01:30 of 00:02:00")
 
-        // A normal mid-flight run that has already published words (progress.resuming == false
-        // or static running fixture with no progress event) stays "Transcribing", not "Resuming".
+        // A normal mid-flight run that has already published words (progress.resuming == false)
+        // stays "Transcribing", not "Resuming".
         let normalMidFlight = TranscribingPresentation(
             state: .init(transcript: .running, etaMinutes: 4),
             readOnly: false,
@@ -232,13 +232,16 @@ struct TranscribingPresentationTests {
             progress: TranscriptionStageProgress(stage: .words, hasSpeakerStage: false, resuming: false, fraction: 0.4, audioDoneMs: 48_000),
             hasPartialProgress: true,
             retainedAudioDoneMs: 45_000,
+            attemptResuming: false,
             language: .en,
             locale: Locale(identifier: "en_GB")
         )
         #expect(!normalMidFlight.isResuming)
         #expect(normalMidFlight.status == "Transcribing · about 4 min left")
 
-        let staticRunningFixture = TranscribingPresentation(
+        // A tracked warm-resume attempt whose worker persisted `.running` before emitting its
+        // first progress event preserves "Resuming" and retained Audio done.
+        let warmResumeStartupGap = TranscribingPresentation(
             state: .init(transcript: .running, etaMinutes: 4),
             readOnly: false,
             wordCount: 500,
@@ -246,11 +249,30 @@ struct TranscribingPresentationTests {
             progress: nil,
             hasPartialProgress: true,
             retainedAudioDoneMs: 45_000,
+            attemptResuming: true,
             language: .en,
             locale: Locale(identifier: "en_GB")
         )
-        #expect(!staticRunningFixture.isResuming)
-        #expect(staticRunningFixture.status == "Transcribing · about 4 min left")
+        #expect(warmResumeStartupGap.isResuming)
+        #expect(warmResumeStartupGap.heading == "Resuming")
+        #expect(warmResumeStartupGap.status == "Resuming · about 4 min left")
+        #expect(warmResumeStartupGap.audioDone == "00:00:45 of 00:02:00")
+
+        // An untracked static running fixture (no resuming attempt) stays "Transcribing".
+        let untrackedRunningFixture = TranscribingPresentation(
+            state: .init(transcript: .running, etaMinutes: 4),
+            readOnly: false,
+            wordCount: 500,
+            durationMs: 120_000,
+            progress: nil,
+            hasPartialProgress: true,
+            retainedAudioDoneMs: 45_000,
+            attemptResuming: false,
+            language: .en,
+            locale: Locale(identifier: "en_GB")
+        )
+        #expect(!untrackedRunningFixture.isResuming)
+        #expect(untrackedRunningFixture.status == "Transcribing · about 4 min left")
 
         for language in CassiniLanguage.allCases {
             for eta: Int64? in [4, 0, nil] {
@@ -317,5 +339,160 @@ struct TranscribingPresentationTests {
 
         meeting.state.transcript = .done
         #expect(!meeting.isStoppedPartialTranscript)
+    }
+
+    @Test func warmResumePreservesIdentityAndProgressAcrossStartupAndCompletionGaps() {
+        let folder = "/tmp/meetings/Recording-warm-resume"
+        let durationMs: Int64 = 3_847_000
+        let retainedMs: Int64 = 1_800_000
+        var tracker = TranscriptionAttemptTracker()
+
+        func render(_ transcript: TranscriptStatus, eta: Int64? = 4) -> TranscribingPresentation {
+            let snap = tracker.snapshot(for: folder)
+            return TranscribingPresentation(
+                state: .init(transcript: transcript, etaMinutes: eta),
+                readOnly: false,
+                wordCount: 11_442,
+                durationMs: durationMs,
+                progress: snap?.progress,
+                hasPartialProgress: true,
+                retainedAudioDoneMs: retainedMs,
+                attemptResuming: snap?.resuming ?? false,
+                language: .en,
+                locale: Locale(identifier: "en_GB")
+            )
+        }
+
+        // 1. Queued warm resume displays "Resuming" and retained Audio done.
+        tracker.enqueue(path: folder, hasPartialProgress: true)
+        let queued = render(.queued)
+        #expect(queued.isResuming)
+        #expect(queued.heading == "Resuming")
+        #expect(queued.status == "Resuming · about 4 min left")
+        #expect(queued.audioDone == "00:30:00 of 01:04:07")
+        #expect(queued.progressFraction == nil)
+
+        // 2. Startup gap: worker persists `.running` before emitting its first progress event.
+        tracker.beginAttempt(path: folder, hasPartialProgress: true)
+        let startupGap = render(.running)
+        #expect(startupGap.isResuming)
+        #expect(startupGap.heading == "Resuming")
+        #expect(startupGap.status == "Resuming · about 4 min left")
+        #expect(startupGap.audioDone == "00:30:00 of 01:04:07")
+        #expect(startupGap.progressFraction == nil)
+
+        // 3. First worker progress event arrives in `.preparing` with monotonic Audio done.
+        tracker.ingestProgress(
+            TranscriptionStageProgress(stage: .preparing, hasSpeakerStage: true, resuming: true, fraction: 0.05, audioDoneMs: 0),
+            for: folder
+        )
+        let preparing = render(.running)
+        #expect(preparing.isResuming)
+        #expect(preparing.progressFraction == 0.05)
+        #expect(preparing.audioDone == "00:30:00 of 01:04:07")
+        #expect(preparing.visibleSteps == [
+            .init(stage: .reading, state: .done),
+            .init(stage: .preparing, state: .active),
+            .init(stage: .words, state: .upcoming),
+            .init(stage: .speakers, state: .upcoming),
+            .init(stage: .saving, state: .upcoming),
+        ])
+
+        // 4. Worker reaches `.saving` at 100%.
+        tracker.ingestProgress(
+            TranscriptionStageProgress(stage: .saving, hasSpeakerStage: true, resuming: true, fraction: 1.0, audioDoneMs: durationMs),
+            for: folder
+        )
+        let savingDone = render(.running, eta: 0)
+        #expect(savingDone.isResuming)
+        #expect(savingDone.progressFraction == 1.0)
+        #expect(savingDone.audioDone == "01:04:07 of 01:04:07")
+        #expect(savingDone.visibleSteps.allSatisfy { $0.state == .done })
+
+        // 5. Completion gap: queue finishes attempt before async Library refresh delivers `.done`.
+        tracker.finishAttempt(path: folder, preserveUntilTerminalMetadata: true)
+        // A stale refresh where metadata is still `.running` must keep the preserved snapshot.
+        tracker.reconcile(activePaths: [folder])
+        let completionGap = render(.running, eta: 0)
+        #expect(completionGap.isResuming)
+        #expect(completionGap.heading == "Resuming")
+        #expect(completionGap.progressFraction == 1.0)
+        #expect(completionGap.audioDone == "01:04:07 of 01:04:07")
+        #expect(completionGap.visibleSteps.allSatisfy { $0.state == .done })
+
+        // 6. Terminal metadata arrives (`.done` is not active): preserved snapshot is pruned.
+        tracker.reconcile(activePaths: [])
+        #expect(tracker.snapshot(for: folder) == nil)
+    }
+
+    @Test func freshRunCompletionGapEarlyStopAndReEnqueueTransitions() {
+        let folder = "/tmp/meetings/Recording-fresh"
+        var tracker = TranscriptionAttemptTracker()
+
+        // Fresh run stays "Transcribing" across startup gap and preserves 100% across completion gap.
+        tracker.enqueue(path: folder, hasPartialProgress: false)
+        tracker.beginAttempt(path: folder, hasPartialProgress: false)
+        let freshStartup = TranscribingPresentation(
+            state: .init(transcript: .running, etaMinutes: 3),
+            readOnly: false,
+            wordCount: 0,
+            durationMs: 120_000,
+            progress: tracker.snapshot(for: folder)?.progress,
+            hasPartialProgress: false,
+            attemptResuming: tracker.snapshot(for: folder)?.resuming ?? false,
+            language: .en,
+            locale: Locale(identifier: "en_GB")
+        )
+        #expect(!freshStartup.isResuming)
+        #expect(freshStartup.heading == "Transcribing")
+
+        tracker.ingestProgress(
+            TranscriptionStageProgress(stage: .saving, hasSpeakerStage: false, resuming: false, fraction: 1.0, audioDoneMs: 120_000),
+            for: folder
+        )
+        tracker.finishAttempt(path: folder, preserveUntilTerminalMetadata: true)
+        let freshCompletionGap = TranscribingPresentation(
+            state: .init(transcript: .running, etaMinutes: 0),
+            readOnly: false,
+            wordCount: 400,
+            durationMs: 120_000,
+            progress: tracker.snapshot(for: folder)?.progress,
+            hasPartialProgress: true,
+            retainedAudioDoneMs: 120_000,
+            attemptResuming: tracker.snapshot(for: folder)?.resuming ?? false,
+            language: .en,
+            locale: Locale(identifier: "en_GB")
+        )
+        #expect(!freshCompletionGap.isResuming)
+        #expect(freshCompletionGap.progressFraction == 1.0)
+        #expect(freshCompletionGap.audioDone == "00:02:00 of 00:02:00")
+        #expect(freshCompletionGap.visibleSteps.allSatisfy { $0.state == .done })
+
+        // Re-enqueuing before terminal reconcile replaces stale progress with a clean warm-resume attempt.
+        tracker.enqueue(path: folder, hasPartialProgress: true)
+        let reEnqueued = tracker.snapshot(for: folder)
+        #expect(reEnqueued == TranscriptionAttemptSnapshot(resuming: true, progress: nil, awaitingTerminalMetadata: false))
+
+        // Early stop before first worker event preserves warm-resume identity until terminal `.none`.
+        tracker.beginAttempt(path: folder, hasPartialProgress: true)
+        tracker.finishAttempt(path: folder, preserveUntilTerminalMetadata: true)
+        let earlyStopGap = TranscribingPresentation(
+            state: .init(transcript: .running, etaMinutes: nil),
+            readOnly: false,
+            wordCount: 250,
+            durationMs: 120_000,
+            progress: tracker.snapshot(for: folder)?.progress,
+            hasPartialProgress: true,
+            retainedAudioDoneMs: 45_000,
+            attemptResuming: tracker.snapshot(for: folder)?.resuming ?? false,
+            language: .en,
+            locale: Locale(identifier: "en_GB")
+        )
+        #expect(earlyStopGap.isResuming)
+        #expect(earlyStopGap.heading == "Resuming")
+        #expect(earlyStopGap.audioDone == "00:00:45 of 00:02:00")
+
+        tracker.reconcile(activePaths: [])
+        #expect(tracker.snapshot(for: folder) == nil)
     }
 }

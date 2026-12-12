@@ -47,17 +47,23 @@ private final class OffMainModelBox: @unchecked Sendable {
     }
     private(set) var active: URL?
     private(set) var activeModel: String?
-    private(set) var activeProgress: TranscriptionStageProgress?
+    private(set) var attemptTracker = TranscriptionAttemptTracker()
+    var activeProgress: TranscriptionStageProgress? {
+        active.flatMap { attemptTracker.snapshot(for: $0.path)?.progress }
+    }
     private(set) var following: URL?
     private(set) var queuedFolders = Set<String>()
     private(set) var stoppingFolders = Set<String>()
+    func attemptSnapshot(for folder: URL) -> TranscriptionAttemptSnapshot? {
+        attemptTracker.snapshot(for: folder.path)
+    }
     func progress(for folder: URL) -> TranscriptionStageProgress? {
-        active?.path == folder.path ? activeProgress : nil
+        attemptTracker.snapshot(for: folder.path)?.progress
     }
     func ingestProgressEvent(_ line: Data, for folder: URL) {
         guard let progress = TranscriptionProgressEvent.decode(line),
               active?.path == folder.path else { return }
-        activeProgress = progress
+        attemptTracker.ingestProgress(progress, for: folder.path)
     }
     func isQueuedOrActive(_ folder: URL) -> Bool {
         let path = folder.path
@@ -326,7 +332,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                     if let progress = TranscriptionProgressEvent.decode(line) {
                         Task { @MainActor [weak self] in
                             guard let self, self.active?.path == folder.path else { return }
-                            self.activeProgress = progress
+                            self.attemptTracker.ingestProgress(progress, for: folder.path)
                         }
                         return
                     }
@@ -405,6 +411,9 @@ private final class OffMainModelBox: @unchecked Sendable {
         pending.removeAll { $0.folder.path == path }; prepared.remove(path)
         automaticPending.remove(path); explicitRetries.remove(path)
         let child = active?.path == path ? task : nil
+        if child == nil {
+            attemptTracker.finishAttempt(path: path, preserveUntilTerminalMetadata: true)
+        }
         child?.cancel()
         if following?.path == path || warmCoordinator.activeLease?.followingFolder.path == path {
             preemptFollower()
@@ -444,9 +453,13 @@ private final class OffMainModelBox: @unchecked Sendable {
         let path = folder.path
         trashing.insert(path)
         queuedFolders.remove(path)
+        attemptTracker.clear(path: path)
         pending.removeAll { $0.folder.path == path }; prepared.remove(path)
         automaticPending.remove(path); explicitRetries.remove(path)
         let child = active?.path == path ? task : nil
+        if child == nil {
+            attemptTracker.finishAttempt(path: path, preserveUntilTerminalMetadata: true)
+        }
         child?.cancel()
         if following?.path == path || warmCoordinator.activeLease?.followingFolder.path == path {
             preemptFollower()
@@ -481,6 +494,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         await preparation?.value
         pending.removeAll(); prepared.removeAll(); queuedFolders.removeAll()
         automaticPending.removeAll(); explicitRetries.removeAll()
+        attemptTracker.clearAll()
         await task?.value
         await waitForWorkerTeardown()
         #if DEBUG
@@ -515,6 +529,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         await preparation?.value
         pending.removeAll(); prepared.removeAll(); queuedFolders.removeAll()
         automaticPending.removeAll(); explicitRetries.removeAll()
+        attemptTracker.clearInactive(keepingActivePath: active?.path)
         #if DEBUG
         if !stoppingTasks.isEmpty { fixtureOnBarrierAwaitingStops?("move") }
         #endif
@@ -525,6 +540,7 @@ private final class OffMainModelBox: @unchecked Sendable {
     }
     func resumeAfterMove() { guard !closing else { return }; paused = false; known = Set(active.map { [$0.path] } ?? []) }
     func consider(_ meetings: [LibraryMeeting], automatic: Bool) {
+        attemptTracker.reconcile(activePaths: Set(meetings.compactMap { TranscribingPresentation.isActive($0.state) ? $0.folder.path : nil }))
         guard automatic, !closing, !paused else { return }
         let mode = transcriptionMode
         let recordingMeeting = meetings.first {
@@ -538,6 +554,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                   let current = byPath[path], !current.canQueueAutomatically else { return false }
             queuedFolders.remove(path)
             prepared.remove(path); known.remove(path); automaticPending.remove(path); explicitRetries.remove(path)
+            attemptTracker.clear(path: path)
             return true
         }
         let unsettled = Set(meetings.filter { [.none,.queued,.running].contains($0.state.transcript) }.map(\.folder.path))
@@ -581,6 +598,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                 automaticPending.remove(path)
                 if retry { explicitRetries.insert(path) }
                 pending[existingIndex] = meeting
+                attemptTracker.enqueue(path: path, hasPartialProgress: meeting.hasPartialTranscriptProgress)
             }
             return
         }
@@ -598,6 +616,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         if automatic { automaticPending.insert(path); explicitRetries.remove(path) }
         else { automaticPending.remove(path); if retry { explicitRetries.insert(path) } else { explicitRetries.remove(path) } }
         queuedFolders.insert(path)
+        attemptTracker.enqueue(path: path, hasPartialProgress: meeting.hasPartialTranscriptProgress)
         pending.append(meeting); preparePending()
     }
     func writeDown(_ detail: MeetingDetailModel) {
@@ -636,6 +655,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                         queuedFolders.remove(path)
                         pending.removeAll { $0.folder.path == path }; known.remove(path)
                         automaticPending.remove(path); explicitRetries.remove(path)
+                        attemptTracker.clear(path: path)
                         startNext()
                     } else if !trashing.contains(path), !stoppingFolders.contains(path), pending.contains(where:{ $0.folder == meeting.folder }) {
                         prepared.insert(path); startNext()
@@ -644,6 +664,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                     queuedFolders.remove(path)
                     pending.removeAll { $0.folder.path == path }; known.remove(path)
                     automaticPending.remove(path); explicitRetries.remove(path)
+                    attemptTracker.clear(path: path)
                     schedulingFailures.insert(path)
                     if !closing, !trashing.contains(path) { NSApp.presentError(error) }; startNext()
                 }
@@ -654,7 +675,8 @@ private final class OffMainModelBox: @unchecked Sendable {
         guard !closing, !paused, task == nil, !pending.isEmpty else { return }
         let nextPath = pending[0].folder.path
         guard prepared.contains(nextPath) else { return }
-        let meeting = pending.removeFirst(); active = meeting.folder; activeProgress = nil
+        let meeting = pending.removeFirst(); active = meeting.folder
+        attemptTracker.beginAttempt(path: nextPath, hasPartialProgress: meeting.hasPartialTranscriptProgress)
         queuedFolders.remove(nextPath)
         prepared.remove(nextPath); automaticPending.remove(nextPath); explicitRetries.remove(nextPath)
         task = Task {
@@ -715,7 +737,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                         guard let progress = TranscriptionProgressEvent.decode(line) else { return }
                         Task { @MainActor [weak self] in
                             guard let self, self.active?.path == meetingFolder.path else { return }
-                            self.activeProgress = progress
+                            self.attemptTracker.ingestProgress(progress, for: meetingFolder.path)
                         }
                     }
                     let desiredEngine: String
@@ -893,7 +915,9 @@ private final class OffMainModelBox: @unchecked Sendable {
                 await Task.detached { SegmentedAudio.removeAbandonedScratch() }.value
             }
             let finishedModel = activeModel ?? ""
-            active = nil; activeModel = nil; activeProgress = nil; task = nil
+            let preserveProgress = !closing && !trashing.contains(meeting.folder.path)
+            attemptTracker.finishAttempt(path: meeting.folder.path, preserveUntilTerminalMetadata: preserveProgress)
+            active = nil; activeModel = nil; task = nil
             if !retryDeferred {
                 LiveTranscriptFeed.shared.clear(folder: meeting.folder)
             }
