@@ -227,6 +227,25 @@ public final class BrowserControlService: @unchecked Sendable {
         }
     }
 
+    /// Invalidates and tombstones any active or retained call association for a deleted
+    /// recording so trailing call events (such as `callEnded` after deleting a stopped
+    /// recording while still in the call) cannot recreate diagnostic entries.
+    public func recordingDeleted(_ recordingID: UUID) {
+        queue.async { [self] in
+            discardedRecordingIDs.insert(recordingID)
+            for (tabKey, activeID) in Array(activeRecordingIDs) where activeID == recordingID {
+                activeRecordingIDs.removeValue(forKey: tabKey)
+                if let callID = callsPolicies[tabKey.scope]?.recordings[tabKey.tabID]?.callId ?? activeCallIDs[tabKey] {
+                    callDiagnosticStates[CallScopeKey(scope: tabKey.scope, tabID: tabKey.tabID, callID: callID)] = .discarded(recordingID)
+                }
+            }
+            for (callKey, state) in Array(callDiagnosticStates) where state == .retained(recordingID) {
+                callDiagnosticStates[callKey] = .discarded(recordingID)
+            }
+            diagnostics.purge(recordingID: recordingID)
+        }
+    }
+
     public func setAutoRecord(_ enabled: Bool, microphone: Bool) {
         queue.async { [self] in
             autoRecord = enabled; self.microphone = microphone

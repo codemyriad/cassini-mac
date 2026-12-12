@@ -2,6 +2,7 @@
 import Foundation
 import Testing
 import CassiniKit
+import CassiniLibrary
 @testable import CassiniBrowserControl
 
 @Suite struct CallsV2WireAndServiceTests {
@@ -1141,5 +1142,259 @@ import CassiniKit
         #expect(captureKey?.peer != peer1Snapshot.id, "Capture key must rebind to the replacement peer even when status has empty sessions")
         #expect(matchedStop, "Reconnect reconciliation Stop must match the existing capture")
         #expect(matchedDiscard, "Reconnect reconciliation Discard must match the existing capture")
+    }
+
+    @Test func callsV2DisconnectSuppressesLegacyTimeoutsBeyond120SecondsAndAllowsRecovery() {
+        var v2Policy = BrowserCallPolicy(
+            resumeCapture: true,
+            callGeneration: "call-v2-disconnect",
+            heard: true,
+            suppressLegacyTermination: true
+        )
+        var legacyPolicy = BrowserCallPolicy(
+            resumeCapture: true,
+            callGeneration: "call-legacy-disconnect",
+            heard: true,
+            suppressLegacyTermination: false
+        )
+
+        let connected = BrowserCallPolicy.Observation(
+            page: .present, rowPresent: true, sourceCount: 1, sourceCountKnown: true,
+            heard: true, controlAlive: true, pcmLive: true, transportAlive: true,
+            callGeneration: "call-v2-disconnect", controlConnection: "c1"
+        )
+        #expect(BrowserCallPolicy.decide(pending: false, policy: &v2Policy, now: 0, connected, source: "browser", reason: "start", others: true, restoreReady: false) == nil)
+        #expect(BrowserCallPolicy.decide(pending: false, policy: &legacyPolicy, now: 0, connected, source: "browser", reason: "start", others: true, restoreReady: false) == nil)
+
+        // Control peer disconnects and browser audio transport dies at t = 10 (no fresh browser PCM).
+        let disconnected = BrowserCallPolicy.Observation(
+            page: nil, rowPresent: false, sourceCount: nil, sourceCountKnown: false,
+            heard: false, controlAlive: false, pcmLive: false, transportAlive: false,
+            callGeneration: nil, controlConnection: "", lostAt: 10
+        )
+        #expect(BrowserCallPolicy.decide(pending: false, policy: &v2Policy, now: 10, disconnected, source: "browser", reason: "start", others: true, restoreReady: false) == .fallback)
+        #expect(BrowserCallPolicy.decide(pending: false, policy: &legacyPolicy, now: 10, disconnected, source: "browser", reason: "start", others: true, restoreReady: false) == .fallback)
+
+        // Recording continues on system fallback audio well past the 120 s browserReturnGrace.
+        for t in [15.0, 60.0, 129.0, 130.0, 135.0, 300.0, 600.0] {
+            let v2Action = BrowserCallPolicy.decide(pending: false, policy: &v2Policy, now: t, disconnected, source: "system", reason: "lost", others: true, restoreReady: false)
+            #expect(v2Action == nil, "calls-v2 capture must not hit legacy pageGone timeout at t=\(t) during disconnect")
+        }
+        // Contrast: legacy policy without suppression stops at 10 + 120 = 130 s.
+        #expect(BrowserCallPolicy.decide(pending: false, policy: &legacyPolicy, now: 130.0, disconnected, source: "system", reason: "lost", others: true, restoreReady: false) == .stop(.pageGone))
+
+        // Peer reconnects after 600 s of disconnect: v2Policy must still be alive and able to ask to resume.
+        var resumeAsked = 0
+        let reconnected = BrowserCallPolicy.Observation(
+            page: .present, rowPresent: true, sourceCount: 1, sourceCountKnown: true,
+            heard: true, controlAlive: true, pcmLive: false, transportAlive: false,
+            callGeneration: "call-v2-disconnect", controlConnection: "c2"
+        )
+        let reconnectAction = BrowserCallPolicy.decide(pending: false, policy: &v2Policy, now: 605.0, reconnected, source: "system", reason: "lost", others: true, restoreReady: false) {
+            resumeAsked += 1
+        }
+        #expect(reconnectAction == nil)
+        #expect(resumeAsked == 1, "calls-v2 policy must stay active across >120 s disconnect and still request resume on reconnect")
+    }
+
+    @Test func deletedRecordingBeforeHangupTombstonesAssociationAndSuppressesTrailingCallEnded() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/c2-del-diag-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class Clock: @unchecked Sendable {
+            var wallMs: Int64 = 1_700_000_000_000
+            var monoMs: Int64 = 10_000
+        }
+        let clock = Clock()
+        let diagnostics = CallDiagnosticHistory(storageURL: nil, wallClockMs: { clock.wallMs }, monotonicClockMs: { clock.monoMs })
+        let received = DispatchSemaphore(value: 0)
+        final class PeerBox: @unchecked Sendable {
+            let lock = NSLock()
+            var latestPeer: UUID?
+        }
+        let peerBox = PeerBox()
+        let service = BrowserControlService(
+            changed: { snaps in
+                if let last = snaps.last?.id {
+                    peerBox.lock.withLock { peerBox.latestPeer = last }
+                }
+            },
+            completed: { _, _ in },
+            clock: { UInt64(clock.monoMs) },
+            received: { _ in received.signal() },
+            requireCallsV2: true,
+            diagnostics: diagnostics
+        )
+        try service.start(root: root)
+        defer { service.stop() }
+        service.setAutoRecord(true, microphone: true)
+
+        let client = try PipeEndpoint(root: root, role: .control, browser: "Chrome")
+        func send(_ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read() throws -> JSON {
+            let raw = try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)
+            guard let data = raw else { throw BrowserIPCError.closed }
+            return try JSONParser.parse(data)
+        }
+        func waitFrame() {
+            #expect(received.wait(timeout: .now() + 3) == .success)
+        }
+
+        try send(["type": "hello", "version": 1, "extensionInstance": "ext-del-diag", "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read()["type"]?.string == "configure")
+        waitFrame()
+        try send(["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        try send(["type": "callStarted", "tabId": 16, "callId": "call-del-1"])
+        let startCmd1 = try read()
+        #expect(startCmd1["action"]?.string == "start")
+        let startReqID1 = try #require(startCmd1["requestId"]?.string)
+        waitFrame()
+        try send([
+            "type": "result", "requestId": startReqID1, "ok": true,
+            "status": [
+                "type": "status", "recording": true, "tabId": 16, "path": NSNull(), "message": "Recording",
+                "sessions": [["tabId": 16, "recording": true, "path": NSNull(), "message": "Recording", "captureId": "cap-del-1"]]
+            ]
+        ])
+        waitFrame()
+
+        let peerID = try #require(peerBox.lock.withLock { peerBox.latestPeer })
+        let key = BrowserMeetingKey(peer: peerID, tabID: 16)
+        let recordingID = UUID()
+        let otherRecordingID = UUID()
+        service.associateRecording(recordingID, key: key, sinceMonotonicMs: 0)
+
+        // User stops recording while remaining in the call.
+        clock.monoMs += 1_000
+        service.stopMeeting(key, captureID: "cap-del-1", userInitiated: true, reason: .user, recordingID: recordingID)
+        let stopCmd1 = try read()
+        #expect(stopCmd1["action"]?.string == "stop")
+        let stopReqID1 = try #require(stopCmd1["requestId"]?.string)
+        try send([
+            "type": "result", "requestId": stopReqID1, "ok": true,
+            "status": ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []]
+        ])
+        waitFrame()
+        service.clearRecordingAssociation(recordingID, key: key)
+
+        // User deletes the saved recording BEFORE hanging up.
+        clock.monoMs += 1_000
+        service.recordingDeleted(recordingID)
+
+        // Trailing call events arrive after deletion while user hangs up.
+        clock.monoMs += 2_000
+        try send(["type": "callEnded", "tabId": 16, "callId": "call-del-1", "reason": "peersClosed"])
+        waitFrame()
+
+        #expect(diagnostics.snapshot().isEmpty, "Deleting a stopped recording before hangup must tombstone its association and suppress trailing callEnded")
+        #expect(diagnostics.formatForCopyDetails(recordingID: recordingID).isEmpty)
+        #expect(diagnostics.formatForCopyDetails(recordingID: otherRecordingID).isEmpty)
+
+        // A new call on the same tab starts fresh without being suppressed by the deleted call.
+        clock.monoMs += 1_000
+        try send(["type": "callStarted", "tabId": 16, "callId": "call-del-2"])
+        #expect(try read()["action"]?.string == "start")
+        waitFrame()
+        let nextEvents = Set(diagnostics.snapshot().map(\.event))
+        #expect(nextEvents.contains(.callStarted))
+        #expect(nextEvents.contains(.recordingStarted))
+        #expect(diagnostics.snapshot().allSatisfy { $0.recordingID == nil })
+    }
+
+    @Test func discardTrashingCoordinatesWritersRetainsFailureAndRetriesUntilSuccess() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cassini-discard-trash-" + UUID().uuidString)
+        let id = UUID()
+        let folder = root.appendingPathComponent("Recording-" + id.uuidString.lowercased())
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Hold an exclusive lock on .transcription.lock to trigger real LibraryTrash EBUSY contention.
+        let lockPath = folder.appendingPathComponent(".transcription.lock").path
+        let fd = open(lockPath, O_RDWR | O_CREAT, 0o600)
+        #expect(fd >= 0)
+        #expect(flock(fd, LOCK_EX | LOCK_NB) == 0)
+
+        var order: [String] = []
+        let busyResult = await CallsV2DiscardTrashing.perform(
+            id: id,
+            folder: folder,
+            title: "Busy Discard",
+            userInitiated: true,
+            prepareWriters: { order.append("prepare") },
+            moveToTrash: {
+                order.append("move")
+                return try LibraryTrash.move(folder, roots: [root], trash: { target in
+                    let trashed = root.appendingPathComponent(".trashed-" + target.lastPathComponent)
+                    try FileManager.default.moveItem(at: target, to: trashed)
+                    return trashed
+                })
+            },
+            releaseWriters: { order.append("release") }
+        )
+
+        #expect(order == ["prepare", "move", "release"])
+        guard case let .failed(busyFailure) = busyResult else {
+            Issue.record("Expected EBUSY failure while lock is held")
+            close(fd)
+            return
+        }
+        #expect(busyFailure.id == id)
+        #expect(busyFailure.folder == folder)
+        #expect(!busyFailure.unsupported)
+        #expect(busyFailure.userInitiated)
+        #expect(FileManager.default.fileExists(atPath: folder.path), "Folder must remain untouched when trashing fails")
+
+        // Unsupported Trash destination error is classified as unsupported.
+        let unsupportedResult = await CallsV2DiscardTrashing.perform(
+            id: id,
+            folder: folder,
+            title: "Unsupported Trash",
+            userInitiated: true,
+            prepareWriters: {},
+            moveToTrash: { throw CocoaError(.featureUnsupported) },
+            releaseWriters: {}
+        )
+        guard case let .failed(unsupportedFailure) = unsupportedResult else {
+            Issue.record("Expected unsupported failure")
+            close(fd)
+            return
+        }
+        #expect(unsupportedFailure.unsupported)
+
+        // Release lock contention and retry -> trashing succeeds.
+        flock(fd, LOCK_UN)
+        close(fd)
+
+        order.removeAll()
+        let retryResult = await CallsV2DiscardTrashing.perform(
+            id: id,
+            folder: folder,
+            title: "Busy Discard",
+            userInitiated: true,
+            prepareWriters: { order.append("prepare") },
+            moveToTrash: {
+                order.append("move")
+                return try LibraryTrash.move(folder, roots: [root], trash: { target in
+                    let trashed = root.appendingPathComponent(".trashed-" + target.lastPathComponent)
+                    try FileManager.default.moveItem(at: target, to: trashed)
+                    return trashed
+                })
+            },
+            releaseWriters: { order.append("release") }
+        )
+        #expect(order == ["prepare", "move", "release"])
+        guard case let .trashed(trashedURL) = retryResult else {
+            Issue.record("Expected retry after releasing lock to succeed")
+            return
+        }
+        #expect(trashedURL != nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 }

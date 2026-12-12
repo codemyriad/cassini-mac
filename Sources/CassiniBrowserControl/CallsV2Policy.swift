@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
+import CassiniLibrary
 
 /// `calls-v2` (D-1441) automatic and manual recording policy for macOS.
 ///
@@ -284,5 +285,55 @@ public struct CallsV2DiscardState: Equatable, Sendable {
         if userDiscardRequested { return true }
         guard automaticDiscardRequested else { return false }
         return !finalHasRemoteSpeech && !userStopRequested && !stoppingUserInitiated
+    }
+}
+
+/// Visible failure state when moving a discarded capture folder to Trash fails.
+public struct CallsV2DiscardFailure: Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let folder: URL
+    public let title: String
+    public let unsupported: Bool
+    public let userInitiated: Bool
+
+    public init(id: UUID, folder: URL, title: String, unsupported: Bool, userInitiated: Bool) {
+        self.id = id
+        self.folder = folder
+        self.title = title
+        self.unsupported = unsupported
+        self.userInitiated = userInitiated
+    }
+}
+
+public enum CallsV2DiscardResult: Equatable, Sendable {
+    case trashed(URL?)
+    case failed(CallsV2DiscardFailure)
+}
+
+public enum CallsV2DiscardTrashing {
+    /// Coordinates pending writers before moving a discarded capture to Trash,
+    /// releases writer reservations afterward, and classifies errors without swallowing them.
+    public static func perform(
+        id: UUID,
+        folder: URL,
+        title: String,
+        userInitiated: Bool,
+        prepareWriters: () async -> Void,
+        moveToTrash: () async throws -> URL?,
+        releaseWriters: () -> Void
+    ) async -> CallsV2DiscardResult {
+        await prepareWriters()
+        defer { releaseWriters() }
+        do {
+            return .trashed(try await moveToTrash())
+        } catch {
+            return .failed(CallsV2DiscardFailure(
+                id: id,
+                folder: folder,
+                title: title,
+                unsupported: LibraryTrash.unsupported(error),
+                userInitiated: userInitiated
+            ))
+        }
     }
 }

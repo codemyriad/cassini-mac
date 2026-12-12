@@ -76,6 +76,9 @@ private struct BrowserSourceObservation: Equatable {
     /// Its control peer has been seen. Until then a live browser capture is not judged:
     /// a native Start can precede the control status that binds it to its peer.
     var peerKnown = false
+    /// Negotiated `calls-v2` lifecycle latched from the capture's peer. Persists across
+    /// control disconnects so obsolete D52 termination timeouts never re-engage.
+    var usesCallsV2 = false
     var changingSource = false
     @ObservationIgnored fileprivate var sourceObservation: BrowserSourceObservation?
     @ObservationIgnored var lastNavigationAt: TimeInterval?
@@ -100,11 +103,12 @@ private struct BrowserSourceObservation: Equatable {
     }
     init(owner: OwnedBrowserCapture, input: CaptureInputLifecycle, captureID: String,
          originUptime: TimeInterval, spectrogram: RecordingSpectrogram?, snapshot: OwnedCaptureSnapshot,
-         key: BrowserMeetingKey?, peerKnown: Bool = false) {
+         key: BrowserMeetingKey?, peerKnown: Bool = false, usesCallsV2: Bool = false) {
         self.owner = owner; self.input = input; self.captureID = captureID
         self.originUptime = originUptime; self.spectrogram = spectrogram
         self.snapshot = snapshot; presentation = CapturePresentation(snapshot,input:input)
-        self.key = key; self.peerKnown = peerKnown
+        self.key = key; self.peerKnown = peerKnown; self.usesCallsV2 = usesCallsV2
+        self.callPolicy.suppressLegacyTermination = usesCallsV2
     }
     var elapsedMs: Int64 {
         if let savingSinceMs { return savingSinceMs }
@@ -155,6 +159,8 @@ private final class CaptureFiles: @unchecked Sendable {
     private(set) var recordFailed = false
     private(set) var diskStopped = false
     private(set) var failedMeetings: [BrowserMeetingKey:String] = [:]
+    private(set) var failedDiscards: [UUID:CallsV2DiscardFailure] = [:]
+    @ObservationIgnored private var pendingDiscardSnapshots: [UUID:OwnedCaptureSnapshot] = [:]
     /// D58: the refusals of the current Record attempt when nothing opened (banner only), and
     /// each failed meeting's browser refusal, for the banner captions.
     private(set) var attemptRefusals: [CaptureRefusal] = []
@@ -258,8 +264,8 @@ private final class CaptureFiles: @unchecked Sendable {
     var needsUpdate: Bool { !connected && peers.contains { $0.reconciled && !$0.supportsMultiStream } }
     var hasCalls: Bool { peers.contains { $0.reconciled && $0.independent && $0.supportsMultiStream && $0.browserRecordableMeetings.contains { $0.sourceCount > 0 } } }
     var isRecording: Bool { captures.values.contains { $0.presentation.recording && $0.savingSinceMs == nil } }
-    var hasFailure: Bool { diskStopped || recordFailed || !failedMeetings.isEmpty }
-    var isSaving: Bool { captures.values.contains { $0.presentation.saving || $0.savingSinceMs != nil } || !stopping.isEmpty || !settling.isEmpty }
+    var hasFailure: Bool { diskStopped || recordFailed || !failedMeetings.isEmpty || !failedDiscards.isEmpty }
+    var isSaving: Bool { captures.values.contains { $0.presentation.saving || ($0.savingSinceMs != nil && failedDiscards[$0.snapshot.manifest.id] == nil) } || !stopping.isEmpty || !settling.isEmpty }
     var first: LiveCapture? { captures.values.filter { $0.presentation.recording && $0.savingSinceMs == nil }.min { $0.originUptime < $1.originUptime } }
     func start(root: URL? = nil) async {
         guard !started, !shuttingDown else { return }
@@ -302,6 +308,26 @@ private final class CaptureFiles: @unchecked Sendable {
     }
     func dismissDiskStopped() {
         diskStopped = false
+    }
+    func isRetryingDiscard(_ id: UUID) -> Bool {
+        settling[id] != nil
+    }
+    func retryDiscard(_ id: UUID) {
+        guard !shuttingDown, settling[id] == nil,
+              let failure = failedDiscards[id],
+              let snapshot = pendingDiscardSnapshots[id] ?? captures[id]?.snapshot else { return }
+        trashDiscarded(snapshot, userInitiated: failure.userInitiated)
+    }
+    func dismissDiscardFailure(_ id: UUID) {
+        guard settling[id] == nil else { return }
+        failedDiscards.removeValue(forKey: id)
+        let snapshot = pendingDiscardSnapshots.removeValue(forKey: id) ?? captures[id]?.snapshot
+        discardStates.removeValue(forKey: id)
+        if let snapshot { retire(snapshot) }
+    }
+    func recordingDeleted(_ id: UUID) {
+        CallDiagnosticHistory.shared.purge(recordingID: id)
+        if started { service.recordingDeleted(id) }
     }
     func record() async throws {
         #if DEBUG
@@ -367,7 +393,7 @@ private final class CaptureFiles: @unchecked Sendable {
         service.setAutoRecord(true,microphone:true)
     }
     func discard(_ id: UUID) {
-        guard let value = captures[id] else { return }
+        guard let value = captures[id], value.snapshot.phase != .saved else { return }
         discardStates[id, default: .init()].markUserDiscard()
         if let key = value.key {
             service.discardMeeting(key, captureID: value.captureID, recordingID: id)
@@ -377,7 +403,7 @@ private final class CaptureFiles: @unchecked Sendable {
         stop(id, reason: .user, userInitiated: true)
     }
     func stop(_ id: UUID, reason: CaptureEndReason = .user, userInitiated explicitIntent: Bool? = nil) {
-        guard let value = captures[id] else { return }
+        guard let value = captures[id], value.snapshot.phase != .saved else { return }
         #if DEBUG
         if CaptureFixture.enabled { CaptureFixture.stopRequests += 1 }
         #endif
@@ -494,11 +520,12 @@ private final class CaptureFiles: @unchecked Sendable {
             Task { try? await self.broker.finish(value.owner) }
         })
         let meetingKey = key(for:info.captureID)
+        let meetingPeer = peers.first { $0.id == meetingKey?.peer }
         let spectrogram = RecordingSpectrogram.enabled ? RecordingSpectrogram(originUptime:origin,observers:owner.pcmObservers,me:snapshot.me,others:snapshot.others) : nil
         spectrogram?.update(events:snapshot.manifest.events ?? [])
         captures[id] = .init(owner:owner,input:input,captureID:info.captureID,originUptime:origin,spectrogram:spectrogram,snapshot:snapshot,key:meetingKey,
-                             peerKnown:peers.contains { $0.id == meetingKey?.peer })
-        captures[id]?.peerScope = peers.first { $0.id == meetingKey?.peer }?.peerScope
+                             peerKnown:meetingPeer != nil,usesCallsV2:meetingPeer?.callsV2Configured == true)
+        captures[id]?.peerScope = meetingPeer?.peerScope
         captures[id]?.captureMode = info.mode
         // The call this recording belongs to, as the Start named it (the broker recorded it first).
         if let generation = info.callGeneration ?? ownership.snapshot.binding(id)?.callGeneration {
@@ -566,23 +593,13 @@ private final class CaptureFiles: @unchecked Sendable {
     private func settle(_ snapshot: OwnedCaptureSnapshot) {
         let id = snapshot.manifest.id
         guard snapshot.phase == .saved, captures[id] != nil || CaptureActivityStore.shared.snapshot()[id] != nil else { return }
-        let discardState = discardStates.removeValue(forKey: id)
-        if let discardState, discardState.shouldTrashOnSave(finalHasRemoteSpeech: snapshot.hasRemoteSpeech, stoppingUserInitiated: captures[id]?.stoppingUserInitiated == true) {
-            let wasUserDiscard = discardState.userDiscardRequested
-            guard settling[id] == nil else { return }
-            let folder = snapshot.directory
-            let roots = LibraryLocationModel.shared.roots + [folder.deletingLastPathComponent()]
-            settling[id] = Task { [weak self] in
-                await Task.detached(priority: .utility) {
-                    _ = try? LibraryTrash.move(folder, roots: roots)
-                }.value
-                guard let self else { return }
-                if wasUserDiscard { CallDiagnosticHistory.shared.purge(recordingID: id) }
-                self.retire(snapshot)
-                self.settling.removeValue(forKey: id)
-            }
+        if let discardState = discardStates[id],
+           discardState.shouldTrashOnSave(finalHasRemoteSpeech: snapshot.hasRemoteSpeech, stoppingUserInitiated: captures[id]?.stoppingUserInitiated == true) {
+            guard settling[id] == nil, failedDiscards[id] == nil else { return }
+            trashDiscarded(snapshot, userInitiated: discardState.userDiscardRequested)
             return
         }
+        discardStates.removeValue(forKey: id)
         let browserMeWasLost = !snapshot.browserAlive || snapshot.manifest.events?.last?.reason == CaptureEndReason.pageGone.rawValue
         let keepBrowserMeProblem = captures[id]?.owner.nativeMe == false && snapshot.me && !snapshot.others && browserMeWasLost && snapshot.manifest.problem != nil
         if !snapshot.manifest.tracks.contains(where:{ $0.frames > 0 }), CaptureActivityStore.shared.snapshot()[id] == .preparing, !keepBrowserMeProblem {
@@ -601,12 +618,71 @@ private final class CaptureFiles: @unchecked Sendable {
         }
         retire(snapshot)
     }
+    private func trashDiscarded(_ snapshot: OwnedCaptureSnapshot, userInitiated: Bool) {
+        let id = snapshot.manifest.id
+        guard settling[id] == nil else { return }
+        let folder = snapshot.directory
+        let title = captures[id]?.displayTitle ?? snapshot.manifest.title
+        pendingDiscardSnapshots[id] = snapshot
+        failedDiscards.removeValue(forKey: id)
+        settling[id] = Task { [weak self] in
+            let location = LibraryLocationModel.shared
+            var previousMoves: [LibraryPendingMove]?
+            let result = await CallsV2DiscardTrashing.perform(
+                id: id,
+                folder: folder,
+                title: title,
+                userInitiated: userInitiated,
+                prepareWriters: {
+                    MeetingRenameCoordinator.shared.cancel()
+                    MeetingDateTimeCoordinator.shared.cancel()
+                    if MeetingNavigation.shared.detail?.meeting.folder == folder { MeetingNavigation.shared.back() }
+                    SessionPlaybackController.stopAll()
+                    await MeetingExportCoordinator.shared.discard(folder)
+                    await TranscriptionQueue.shared.cancel(meeting: folder)
+                    await RecordingPageModel.discard(for: folder)
+                },
+                moveToTrash: {
+                    let access = try LibraryAccess(location.location, tolerateMissingPrevious: true)
+                    previousMoves = location.location.pendingMoves
+                    let filtered = location.location.pendingMoves.filter { $0.id != folder.path }
+                    if filtered.count != location.location.pendingMoves.count {
+                        try location.setMovesPreservingRoots(filtered)
+                    }
+                    return try await Task.detached(priority: .userInitiated) { [access] in
+                        defer { withExtendedLifetime(access) {} }
+                        return try LibraryTrash.move(folder, roots: access.roots)
+                    }.value
+                },
+                releaseWriters: {
+                    TranscriptionQueue.shared.releaseTrashed(folder)
+                }
+            )
+            guard let self else { return }
+            switch result {
+            case .trashed:
+                self.failedDiscards.removeValue(forKey: id)
+                self.pendingDiscardSnapshots.removeValue(forKey: id)
+                self.discardStates.removeValue(forKey: id)
+                if userInitiated { self.recordingDeleted(id) }
+                self.retire(snapshot)
+                LibraryMoveCoordinator.shared.maybeRetryDeferred()
+            case .failed(let failure):
+                if let previousMoves { try? location.setMovesPreservingRoots(previousMoves) }
+                self.failedDiscards[id] = failure
+                LibraryStore.shared.refresh(affected: folder)
+            }
+            self.settling.removeValue(forKey: id)
+        }
+    }
     private func retire(_ snapshot: OwnedCaptureSnapshot) {
             let id = snapshot.manifest.id
             if let key = captures[id]?.key {
                 service.clearRecordingAssociation(id, key: key)
             }
             discardStates.removeValue(forKey: id)
+            failedDiscards.removeValue(forKey: id)
+            pendingDiscardSnapshots.removeValue(forKey: id)
             captures[id]?.spectrogram?.stop(atMs:Double(captures[id]?.elapsedMs ?? 0))
             captures.removeValue(forKey:id); announced.remove(id); feedOwnership(id)
             activity.removeValue(forKey:id)
@@ -645,8 +721,16 @@ private final class CaptureFiles: @unchecked Sendable {
                 let previousScope = value.peerScope ?? peers.first { $0.id == value.key?.peer }?.peerScope
                 let key = CallsV2CaptureMatcher.reboundKey(currentKey: value.key, captureID: value.captureID, peerScope: previousScope, peers: peers)
                 captures[id]?.key = key
-                if let resolvedScope = peers.first(where: { $0.id == key?.peer })?.peerScope ?? previousScope {
-                    captures[id]?.peerScope = resolvedScope
+                if let resolvedPeer = peers.first(where: { $0.id == key?.peer }) {
+                    if let resolvedScope = resolvedPeer.peerScope ?? previousScope {
+                        captures[id]?.peerScope = resolvedScope
+                    }
+                    if resolvedPeer.callsV2Configured {
+                        captures[id]?.usesCallsV2 = true
+                        captures[id]?.callPolicy.suppressLegacyTermination = true
+                    }
+                } else if let previousScope {
+                    captures[id]?.peerScope = previousScope
                 }
                 if let key, value.associatedDiagnosticKey != key {
                     captures[id]?.associatedDiagnosticKey = key
@@ -779,6 +863,13 @@ private final class CaptureFiles: @unchecked Sendable {
                     self.captures[id]?.standInAttempt.complete(requestID:nil); return
                 }
                 self.captures[id]?.key = call.key
+                if let resolvedPeer = self.peers.first(where: { $0.id == call.key.peer }) {
+                    if let scope = resolvedPeer.peerScope { self.captures[id]?.peerScope = scope }
+                    if resolvedPeer.callsV2Configured {
+                        self.captures[id]?.usesCallsV2 = true
+                        self.captures[id]?.callPolicy.suppressLegacyTermination = true
+                    }
+                }
                 self.bindStandIn(id,callGeneration:generation)
                 if let value = self.captures[id], let reason = value.stoppingReason {
                     self.service.stopMeeting(call.key,captureID:identity.captureID,userInitiated:value.stoppingUserInitiated,reason:reason)
@@ -891,8 +982,12 @@ private final class CaptureFiles: @unchecked Sendable {
                 // D52 M6: a capture belongs to the call it started in. When the tab's
                 // call generation moves on (seen from any of its browser's peers), this
                 // session ends instead of absorbing B. Whole-tab captures are exempt.
-                let callsV2Peer = peer?.callsV2Configured == true
-                if !pending, !wholeTab, !callsV2Peer, let ended = follow.end,
+                if peer?.callsV2Configured == true {
+                    captures[id]?.usesCallsV2 = true
+                    captures[id]?.callPolicy.suppressLegacyTermination = true
+                }
+                let usesCallsV2 = captures[id]?.usesCallsV2 == true
+                if !pending, !wholeTab, !usesCallsV2, let ended = follow.end,
                    let reason = CaptureEndReason(rawValue:ended.rawValue) {
                     value.owner.requestEnd(reason,atMs:max(0,now-value.originUptime)*1000)
                     stop(id,reason:reason); continue
@@ -911,6 +1006,7 @@ private final class CaptureFiles: @unchecked Sendable {
                 // D57 (R78.1): ask to resume only once the status no longer lists a session for this tab.
                 callObservation.sessionListed = follow.sessionListed
                 var policy = captures[id]?.callPolicy ?? BrowserCallPolicy()
+                policy.suppressLegacyTermination = usesCallsV2
                 let action = BrowserCallPolicy.decide(pending:pending,policy:&policy,now:now,callObservation,
                     source:committed.source,reason:committed.reason,others:source.others,restoreReady:ready,wholeTab:wholeTab) {
                     // D52.5: the policy asked once (per loss and control connection) to resume;
@@ -918,7 +1014,7 @@ private final class CaptureFiles: @unchecked Sendable {
                     if let key = meeting?.key { askResume(value,key) }
                 }
                 captures[id]?.callPolicy = policy
-                if !callsV2Peer, case .stop(let reason) = action, let end = CaptureEndReason(rawValue:reason.rawValue) {
+                if !usesCallsV2, case .stop(let reason) = action, let end = CaptureEndReason(rawValue:reason.rawValue) {
                     value.owner.requestEnd(end,atMs:max(0,now-value.originUptime)*1000)
                     stop(id,reason:end); continue
                 }

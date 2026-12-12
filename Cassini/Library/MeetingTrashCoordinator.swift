@@ -63,7 +63,7 @@ import Observation
                     return try LibraryTrash.move(meeting.folder,roots:access.roots)
                 }.value
                 LibraryStore.shared.removed(meeting)
-                CallDiagnosticHistory.shared.purge(recordingID: meeting.id)
+                CaptureCollection.shared.recordingDeleted(meeting.id)
                 // No promise of Undo if the sandbox cannot access the resulting
                 // Trash URL. Finder's Put Back remains available in either case.
                 #if DEBUG

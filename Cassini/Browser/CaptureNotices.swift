@@ -72,6 +72,21 @@ struct CaptureFailureBanner: View {
                         )
                     }
                 }
+                ForEach(captures.failedDiscards.values.sorted(by: { $0.id.uuidString < $1.id.uuidString })) { failure in
+                    line(
+                        UXText.text(failure.unsupported ? "meeting.trashUnsupported" : "meeting.trashFailed"),
+                        actionLabel: failure.unsupported ? UXText.text("meeting.showInFiles") : UXText.text("common.tryAgain"),
+                        actionDisabled: !failure.unsupported && captures.isRetryingDiscard(failure.id),
+                        retry: {
+                            if failure.unsupported {
+                                NSWorkspace.shared.activateFileViewerSelecting([failure.folder])
+                            } else {
+                                captures.retryDiscard(failure.id)
+                            }
+                        },
+                        dismiss: { captures.dismissDiscardFailure(failure.id) }
+                    )
+                }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("capture-failure-banner")
@@ -86,7 +101,7 @@ struct CaptureFailureBanner: View {
         default: return nil
         }
     }
-    private func line(_ message: String, captions refusals: [CaptureRefusal] = [], retry: (() -> Void)?, dismiss: @escaping () -> Void) -> some View {
+    private func line(_ message: String, captions refusals: [CaptureRefusal] = [], actionLabel: String = UXText.text("common.tryAgain"), actionDisabled: Bool? = nil, retry: (() -> Void)?, dismiss: @escaping () -> Void) -> some View {
         let captions = refusals.compactMap(Self.caption).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         return HStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle")
@@ -104,9 +119,9 @@ struct CaptureFailureBanner: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let retry {
-                Button(UXText.text("common.tryAgain"), action: retry)
+                Button(actionLabel, action: retry)
                     .buttonStyle(PageSecondaryButtonStyle())
-                    .disabled(captures.starting)
+                    .disabled(actionDisabled ?? captures.starting)
                     .accessibilityIdentifier("capture-failure-retry")
             }
             Button(action: dismiss) {
