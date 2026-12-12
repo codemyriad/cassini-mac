@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {spawn, execFileSync} from 'node:child_process';
 import {mkdir, mkdtemp, readFile, writeFile, stat, rm} from 'node:fs/promises';
 import {attachNativeLog} from './extension-native-log.mjs';
+import {enableFixtureSite} from '../browser-protocol/tests/support/enable-fixture-site.mjs';
 import {EventEmitter} from 'node:events';
 import {waitForChange} from './wait-for-change.mjs';
 import http from 'node:http';
@@ -150,6 +151,7 @@ try {
   stderr += 'Extension diagnostics: '+text+'\n';
   await saveExtensionLog();
  };
+ await enableFixtureSite(context,'pcafdaahfhjiolfpfnlhmljfgoabbaij',url);
  const page = await context.newPage();
  page.on('pageerror',error => {stderr+='Page error: '+error.message+'\n';});
  await page.goto(url);

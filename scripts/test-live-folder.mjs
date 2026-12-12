@@ -23,6 +23,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const protocol = path.join(root, 'browser-protocol');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || '../BrowserExtension/tests/node_modules/playwright/index.mjs');
 const { runLiveFolder } = await import(path.join(protocol, 'scenarios/live-folder.mjs'));
+const { enableFixtureSite } = await import(path.join(protocol, 'tests/support/enable-fixture-site.mjs'));
 const { livePids, writeNativeHost } = await import(path.join(protocol, 'scenarios/native-launcher.mjs'));
 
 const source = path.resolve(process.argv[2]), out = path.resolve(process.argv[3]);
@@ -149,6 +150,7 @@ try {
   remoteBrowser = await chromium.launch({ headless: true, args: callArgs });
   const remote = await remoteBrowser.newPage();
   await remote.goto(`${url}/remote`);
+  await enableFixtureSite(context, EXTENSION, url);
   const meeting = await context.newPage();
   await meeting.goto(`${url}/meeting`);
   const browserPid = browserProcess();

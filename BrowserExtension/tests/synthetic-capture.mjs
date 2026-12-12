@@ -71,19 +71,28 @@ try {
     preview.srcObject = output.stream; preview.muted = true; document.body.append(preview); await preview.play();
     window.testAudio = { context, oscillator, output, a };
     window.captureStopped = false;
-    window.addEventListener('message', async event => {
-      if (event.data?.channel !== 'cassini-page') return;
+    const channel = new MessageChannel();
+    window.capturePort = channel.port1;
+    window.dispatchEvent(new MessageEvent('cassini-port', { ports: [channel.port2] }));
+    window.capturePort.onmessage = async event => {
       const message = event.data;
       if (message.type === 'packet') {
+        const packet = { ...message.packet };
+        if (packet.type === 'audio' && packet.pcm instanceof ArrayBuffer) {
+          const bytes = new Uint8Array(packet.pcm);
+          let binary = '';
+          for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          packet.pcm = btoa(binary);
+        }
         let error;
-        try { await window.writeAudio(message.packet); } catch (e) { error = e.message; }
-        window.postMessage({ channel: 'cassini-control', type: 'ack', token: 'test', request: message.request, error }, '*');
+        try { await window.writeAudio(packet); } catch (e) { error = e.message; }
+        window.capturePort.postMessage({ type: 'ack', token: 'test', request: message.request, error });
       } else if (message.type === 'error') window.reportProblem(message.message);
       else if (message.type === 'stopped') window.captureStopped = true;
-    });
+    };
     window.recordingOrigin = Date.now();
-    window.postMessage({ channel: 'cassini-control', type: 'start', token: 'test', origin: window.recordingOrigin,
-      moduleURL: location.origin + '/capture.js', workletURL: location.origin + '/pcm-worklet.js' }, '*');
+    window.capturePort.postMessage({ type: 'start', token: 'test', origin: window.recordingOrigin,
+      moduleURL: location.origin + '/capture.js', workletURL: location.origin + '/pcm-worklet.js' });
     return a.localDescription.toJSON();
   });
   const remote = await browser.newPage();
@@ -135,7 +144,7 @@ try {
   // Removing the sender must not rediscover the same local track through its media preview.
   await page.evaluate(() => testAudio.a.removeTrack(testAudio.a.getSenders()[0]));
   await page.waitForTimeout(800);
-  await page.evaluate(() => window.postMessage({ channel: 'cassini-control', type: 'stop', token: 'test' }, '*'));
+  await page.evaluate(() => window.capturePort.postMessage({ type: 'stop', token: 'test' }));
   await page.waitForFunction(() => window.captureStopped, null, { timeout: 20000 });
   assert.deepEqual(problems, []);
   const stopped = await send({ type: 'stop' });

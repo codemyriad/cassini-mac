@@ -813,12 +813,6 @@ private final class CaptureFiles: @unchecked Sendable {
             guard let value = captures[id] else { continue }
             offerStandIn(id,value)
             refreshLevels(id, value)
-            // Under calls-v2, CallsV2Policy owns all start/stop/reload-hold/discard decisions;
-            // legacy D52 silence/othersGone/browserReturn timers do not apply.
-            if let peer = peers.first(where: { $0.id == value.key?.peer && $0.callsV2Configured }), value.savingSinceMs == nil {
-                _ = peer
-                continue
-            }
             // A native stand-in joins this path once it asked a call to resume it; until the
             // take-over commits it is a plain native recording.
             let standIn = value.snapshot.manifest.source == "macos" && value.key != nil
@@ -865,7 +859,8 @@ private final class CaptureFiles: @unchecked Sendable {
                 // D52 M6: a capture belongs to the call it started in. When the tab's
                 // call generation moves on (seen from any of its browser's peers), this
                 // session ends instead of absorbing B. Whole-tab captures are exempt.
-                if !pending, !wholeTab, let ended = follow.end,
+                let callsV2Peer = peer?.callsV2Configured == true
+                if !pending, !wholeTab, !callsV2Peer, let ended = follow.end,
                    let reason = CaptureEndReason(rawValue:ended.rawValue) {
                     value.owner.requestEnd(reason,atMs:max(0,now-value.originUptime)*1000)
                     stop(id,reason:reason); continue
@@ -891,7 +886,7 @@ private final class CaptureFiles: @unchecked Sendable {
                     if let key = meeting?.key { askResume(value,key) }
                 }
                 captures[id]?.callPolicy = policy
-                if case .stop(let reason) = action, let end = CaptureEndReason(rawValue:reason.rawValue) {
+                if !callsV2Peer, case .stop(let reason) = action, let end = CaptureEndReason(rawValue:reason.rawValue) {
                     value.owner.requestEnd(end,atMs:max(0,now-value.originUptime)*1000)
                     stop(id,reason:end); continue
                 }
