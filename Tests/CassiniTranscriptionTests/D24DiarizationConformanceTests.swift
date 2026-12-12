@@ -901,8 +901,9 @@ import Testing
         let spk2Initial = try #require(speakers1.first { ($0["id"] as? String) == "others~2" })
         let vs1Initial = try #require(D24Diarization.VoiceSource(json: spk1Initial["voiceSource"]))
         let vs2Initial = try #require(D24Diarization.VoiceSource(json: spk2Initial["voiceSource"]))
-        #expect(vs1Initial.inputSHA256 == vs2Initial.inputSHA256)
-        #expect(vs1Initial.turnsSHA256 != vs2Initial.turnsSHA256)
+        // G12/D56: one canonical group-level stamp shared by every `<group>~n` voice in the group.
+        #expect(vs1Initial == vs2Initial)
+        #expect(vs1Initial.turnsSHA256 == "2c548774aa3780edc876b01d223521be13676c7da28ddaf1d6d4071adec8f443")
 
         // 2. User names `others~1` -> "Alice", `others~2` -> "Bob", and adds a merge entry.
         for i in speakers1.indices {
@@ -957,7 +958,45 @@ import Testing
         #expect(meta3["speakerMerges"] == nil)
         let vs1After = try #require(D24Diarization.VoiceSource(json: spk1After["voiceSource"]))
         let vs2After = try #require(D24Diarization.VoiceSource(json: spk2After["voiceSource"]))
+        #expect(vs1After == vs2After)
         #expect(vs1After.turnsSHA256 != vs1Initial.turnsSHA256)
-        #expect(vs2After.turnsSHA256 != vs2Initial.turnsSHA256)
+    }
+
+    @Test func turnsSha256MatchesGnomeG12CanonicalVectors() {
+        // Empty / unusable-only -> SHA-256("[]")
+        #expect(
+            D24Diarization.turnsSha256([]) ==
+            "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        )
+
+        // GNOME test_voice_source.py TURNS_A: [[0,900,1],[1000,2000,2]]
+        let turnsA: [D24Diarization.Turn] = [
+            .init(speaker: 0, startMs: 0, endMs: 900),
+            .init(speaker: 1, startMs: 1000, endMs: 2000),
+        ]
+        let expectedA = "29de4295c72ea7c225f09a61ecd996434268047e94ed10230888510f9c4c01a0"
+        #expect(D24Diarization.turnsSha256(turnsA) == expectedA)
+
+        // Arbitrary native speaker IDs, unsorted input order, and unusable turns must hash identically.
+        let turnsARelabeledNoisy: [D24Diarization.Turn] = [
+            .init(speaker: 3, startMs: 1000, endMs: 2000),
+            .init(speaker: 99, startMs: 0, endMs: 900),
+            .init(speaker: 1, startMs: 500, endMs: 500),
+            .init(speaker: 1, startMs: 600, endMs: 400),
+            .init(speaker: 0, startMs: -5, endMs: 100),
+            .init(speaker: -1, startMs: 100, endMs: 200),
+        ]
+        #expect(D24Diarization.turnsSha256(turnsARelabeledNoisy) == expectedA)
+
+        // Interleaved multi-turn speakers: [[0,1000,1],[1000,2000,2],[2000,3000,1]]
+        let interleaved: [D24Diarization.Turn] = [
+            .init(speaker: 5, startMs: 0, endMs: 1000),
+            .init(speaker: 2, startMs: 1000, endMs: 2000),
+            .init(speaker: 5, startMs: 2000, endMs: 3000),
+        ]
+        #expect(
+            D24Diarization.turnsSha256(interleaved) ==
+            "2c548774aa3780edc876b01d223521be13676c7da28ddaf1d6d4071adec8f443"
+        )
     }
 }

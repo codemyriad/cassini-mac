@@ -768,16 +768,28 @@ public enum D24Diarization {
         }
     }
 
-    /// Computes a deterministic 64-char lowercase hex SHA-256 over the canonical sorted turns
-    /// belonging to `voiceId` (mapped to `nativeSpeaker` in `turns`).
-    public static func voiceTurnsSha256(voiceId: String, turns: [Turn], nativeSpeaker: Int32) -> String {
-        var hasher = SHA256()
-        hasher.update(data: Data(voiceId.utf8))
-        hasher.update(data: Data([0]))
-        for turn in sortTurns(turns) where turn.speaker == nativeSpeaker {
-            hasher.update(data: Data("\(turn.startMs):\(turn.endMs)\n".utf8))
+    /// Computes the canonical G12/D56 64-char lowercase hex SHA-256 over a group's usable turns,
+    /// matching GNOME `turns_sha256` (`cassini_talk/diarization.py`):
+    /// usable turns (`speaker >= 0 && 0 <= startMs < endMs`) sorted by `(startMs, endMs, speaker)`,
+    /// serialized as compact JSON `[[startMs,endMs,ordinal],...]` where `ordinal` is each speaker's
+    /// 1-based first-turn rank (never native speaker IDs or voice IDs).
+    public static func turnsSha256(_ turns: [Turn]) -> String {
+        let usableSorted = sortTurns(turns.filter { $0.speaker >= 0 && $0.startMs >= 0 && $0.endMs > $0.startMs })
+        var ordinals: [Int32: Int] = [:]
+        var rows: [String] = []
+        rows.reserveCapacity(usableSorted.count)
+        for turn in usableSorted {
+            let ordinal: Int
+            if let existing = ordinals[turn.speaker] {
+                ordinal = existing
+            } else {
+                ordinal = ordinals.count + 1
+                ordinals[turn.speaker] = ordinal
+            }
+            rows.append("[\(turn.startMs),\(turn.endMs),\(ordinal)]")
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        let payload = "[\(rows.joined(separator: ","))]"
+        return SHA256.hash(data: Data(payload.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: - Canonical `speaker-turns.json` Persistence (D24.3)

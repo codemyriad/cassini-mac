@@ -879,24 +879,16 @@ public enum MeetingTranscriber {
                                 ordinal: old.ordinal
                             )
                         }
-                        var voiceSourcesById: [String: D24Diarization.VoiceSource] = [:]
+                        let groupVoiceSource = D24Diarization.VoiceSource(
+                            inputSHA256: groupInputSHA256,
+                            turnsSHA256: D24Diarization.turnsSha256(turns)
+                        )
                         for voiceId in applied.voiceIds {
                             separatedSpeakerIDs.insert(voiceId)
-                            let nativeSpeaker = applied.voiceIdToNativeSpeaker[voiceId] ?? 0
-                            let turnsHash = D24Diarization.voiceTurnsSha256(
-                                voiceId: voiceId,
-                                turns: turns,
-                                nativeSpeaker: nativeSpeaker
-                            )
-                            let voiceSource = D24Diarization.VoiceSource(
-                                inputSHA256: groupInputSHA256,
-                                turnsSHA256: turnsHash
-                            )
-                            voiceSourcesById[voiceId] = voiceSource
                             diarizedSpeakerMeta[voiceId] = DiarizedSpeakerMetadata(
                                 name: nil,
                                 provenance: "unnamed",
-                                voiceSource: voiceSource
+                                voiceSource: groupVoiceSource
                             )
                         }
                         if let voiceBackend = diarization.voiceBackend, !currentSavedVoices.isEmpty {
@@ -953,12 +945,11 @@ public enum MeetingTranscriber {
                             if !prints.isEmpty {
                                 let voicesById = Dictionary(uniqueKeysWithValues: currentSavedVoices.map { ($0.id, $0) })
                                 for match in VoiceMatcher.assign(prints, voices: currentSavedVoices) where match.automatic {
-                                    if let voice = voicesById[match.voiceID],
-                                       let voiceSource = voiceSourcesById[match.speaker] {
+                                    if let voice = voicesById[match.voiceID] {
                                         diarizedSpeakerMeta[match.speaker] = DiarizedSpeakerMetadata(
                                             name: voice.name,
                                             provenance: "recognised",
-                                            voiceSource: voiceSource
+                                            voiceSource: groupVoiceSource
                                         )
                                     }
                                 }
