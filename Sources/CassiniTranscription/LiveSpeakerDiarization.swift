@@ -470,6 +470,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         var spans: [LiveDiarizationSpan] = []
         var nextSpeakerOrdinal: Int32 = 1
         var speakersByCluster: [Int32: LiveSpeakerInfo] = [:]
+        var lastActiveSampleByCluster: [Int32: Int] = [:]
         var voiceClipsByCluster: [Int32: [Float]] = [:]
         var lastVoiceMatchClipCount: [Int32: Int] = [:]
         var embeddingsByCluster: [Int32: [Float]] = [:]
@@ -482,22 +483,31 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
     }
 
     private final class SingleSpeakerVoiceState {
-        let trackId: String
+        let speakerId: String
+        var trackIds: Set<String>
         var baseSpeaker: LiveSpeakerInfo
         var currentSpeaker: LiveSpeakerInfo
         var voiceClip: [Float] = []
         var lastVoiceMatchClipCount: Int = 0
         var embedding: [Float]?
 
-        init(trackId: String, speaker: LiveSpeakerInfo) {
-            self.trackId = trackId
+        init(speaker: LiveSpeakerInfo, trackId: String) {
+            self.speakerId = speaker.id
+            self.trackIds = [trackId]
             self.baseSpeaker = speaker
             self.currentSpeaker = speaker
         }
     }
 
+    private struct DiarizerAnchor {
+        let globalCluster: Int32
+        let startSample: Int
+        let endSample: Int
+    }
+
     private static let sameSpeakerMinCosine: Float = 0.72
     private static let sameSpeakerMinRivalMargin: Float = 0.08
+    private static let maxConcurrentDiarizerSpeakers = 4
 
     public let config: LiveDiarizationConfig
     private let diarizer: (any LiveDiarizerBackend)?
@@ -509,7 +519,10 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
     private let uiLanguage: CassiniLanguage
     private let lock = NSLock()
     private var tracks: [String: TrackDiarizationState] = [:]
-    private var singleSpeakerTracks: [String: SingleSpeakerVoiceState] = [:]
+    /// Keyed by logical speaker ID (e.g. `track-<sourceTrackId>`) so resumed Browser
+    /// Companion spans sharing a `sourceTrackId` pool clips and submit one voiceprint.
+    private var singleSpeakerStates: [String: SingleSpeakerVoiceState] = [:]
+    private var singleSpeakerIdByTrackId: [String: String] = [:]
     private var nextNamedColourIndex = 0
 
     public init(
@@ -545,7 +558,13 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         tracks.removeValue(forKey: trackId)
-        singleSpeakerTracks.removeValue(forKey: trackId)
+        if let speakerId = singleSpeakerIdByTrackId.removeValue(forKey: trackId),
+           let state = singleSpeakerStates[speakerId] {
+            state.trackIds.remove(trackId)
+            if state.trackIds.isEmpty {
+                singleSpeakerStates.removeValue(forKey: speakerId)
+            }
+        }
     }
 
     /// Returns and clears any pending returning-speaker merges recorded for `trackId`.
@@ -563,12 +582,17 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
     public func singleSpeaker(for trackId: String) -> LiveSpeakerInfo? {
         lock.lock()
         defer { lock.unlock() }
-        return singleSpeakerTracks[trackId]?.currentSpeaker
+        if let speakerId = singleSpeakerIdByTrackId[trackId] {
+            return singleSpeakerStates[speakerId]?.currentSpeaker
+        }
+        return singleSpeakerStates[trackId]?.currentSpeaker
     }
 
     /// Appends 16 kHz mono speech samples for an unnamed single-speaker non-`me` track
     /// (e.g. a remote participant in a multi-remote SFU call) for opportunistic CAM++
     /// saved-voice matching without invoking Sortformer diarization (HARMONY §3.1).
+    /// Clips and embeddings are pooled by logical speaker identity (`speaker.id`) so
+    /// successive spans sharing a `sourceTrackId` never compete against themselves.
     /// Returns any newly matched, renamed, or retracted speakers across tracked participants.
     public func appendSingleSpeakerVoiceSamples(
         _ samples: [Float],
@@ -580,11 +604,23 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        let state = singleSpeakerTracks[trackId] ?? {
-            let created = SingleSpeakerVoiceState(trackId: trackId, speaker: speaker)
-            singleSpeakerTracks[trackId] = created
+        let speakerId = speaker.id
+        if let previousSpeakerId = singleSpeakerIdByTrackId[trackId],
+           previousSpeakerId != speakerId,
+           let previousState = singleSpeakerStates[previousSpeakerId] {
+            previousState.trackIds.remove(trackId)
+            if previousState.trackIds.isEmpty {
+                singleSpeakerStates.removeValue(forKey: previousSpeakerId)
+            }
+        }
+        singleSpeakerIdByTrackId[trackId] = speakerId
+
+        let state = singleSpeakerStates[speakerId] ?? {
+            let created = SingleSpeakerVoiceState(speaker: speaker, trackId: trackId)
+            singleSpeakerStates[speakerId] = created
             return created
         }()
+        state.trackIds.insert(trackId)
         state.baseSpeaker = speaker
         if state.currentSpeaker.provenance != .auto {
             state.currentSpeaker = speaker
@@ -683,9 +719,8 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
             }
             let slice = Array(state.pcmBuffer[localStart..<localEnd])
             do {
-                let rawSpans = try diarizer.diarize(samples: slice)
-                let created = integrateWindowSpansLocked(
-                    rawSpans,
+                let created = try runWindowDiarizationLocked(
+                    diarizer: diarizer,
                     windowStart: windowStart,
                     windowEnd: windowEnd,
                     windowPCM: slice,
@@ -739,9 +774,8 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         let slice = Array(state.pcmBuffer[localStart..<localEnd])
         var updated: [LiveSpeakerInfo] = refreshSavedVoicesLocked()
         do {
-            let rawSpans = try diarizer.diarize(samples: slice)
-            updated.append(contentsOf: integrateWindowSpansLocked(
-                rawSpans,
+            updated.append(contentsOf: try runWindowDiarizationLocked(
+                diarizer: diarizer,
                 windowStart: windowStart,
                 windowEnd: windowEnd,
                 windowPCM: slice,
@@ -882,7 +916,8 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
                 }
             }
         }
-        for single in singleSpeakerTracks.values {
+        for speakerId in singleSpeakerStates.keys.sorted() {
+            guard let single = singleSpeakerStates[speakerId] else { continue }
             let info = single.currentSpeaker
             if info.provenance == .auto {
                 if let voiceId = info.voiceId,
@@ -924,23 +959,119 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         }
     }
 
-    private func integrateWindowSpansLocked(
-        _ rawSpans: [LiveDiarizationSpan],
+    private func runWindowDiarizationLocked(
+        diarizer: any LiveDiarizerBackend,
         windowStart: Int,
         windowEnd: Int,
         windowPCM: [Float],
         state: TrackDiarizationState,
         sheddingLevel: LiveSheddingLevel
+    ) throws -> [LiveSpeakerInfo] {
+        // Identify global clusters already present in the temporal overlap region
+        // [windowStart, processedUpToSample). Any previously seen speaker absent from
+        // that overlap gets a bounded reference anchor prepended to the diarizer input
+        // so Sortformer preserves returning-speaker identities even without CAM++ or
+        // when voice matching is shed at `.noVoiceMatch`.
+        let overlapEnd = state.processedUpToSample
+        var presentInOverlap = Set<Int32>()
+        if overlapEnd > windowStart && !state.spans.isEmpty {
+            for span in state.spans.reversed() {
+                if span.endSample <= windowStart { break }
+                if span.startSample < overlapEnd {
+                    presentInOverlap.insert(span.speakerCluster)
+                }
+            }
+        }
+
+        let minAnchorSamples = max(1, min(config.sampleRate / 2, config.windowSamples / 8))
+        let anchorSamplesPerSpeaker = min(4 * config.sampleRate, max(config.sampleRate, config.windowSamples / 4))
+        let maxAnchors = max(0, Self.maxConcurrentDiarizerSpeakers - presentInOverlap.count)
+
+        var anchors: [DiarizerAnchor] = []
+        let diarizerInput: [Float]
+        let windowOffset: Int
+
+        if maxAnchors > 0 {
+            let absentCandidates = state.speakersByCluster.keys
+                .filter { global in
+                    !presentInOverlap.contains(global)
+                        && (state.voiceClipsByCluster[global]?.count ?? 0) >= minAnchorSamples
+                }
+                .sorted { lhs, rhs in
+                    let lhsLast = state.lastActiveSampleByCluster[lhs] ?? 0
+                    let rhsLast = state.lastActiveSampleByCluster[rhs] ?? 0
+                    if lhsLast != rhsLast { return lhsLast > rhsLast }
+                    return lhs < rhs
+                }
+                .prefix(maxAnchors)
+                .sorted()
+
+            if absentCandidates.isEmpty {
+                diarizerInput = windowPCM
+                windowOffset = 0
+            } else {
+                var combined: [Float] = []
+                let estimatedAnchorSamples = absentCandidates.reduce(0) { acc, global in
+                    acc + min(state.voiceClipsByCluster[global]?.count ?? 0, anchorSamplesPerSpeaker)
+                }
+                combined.reserveCapacity(estimatedAnchorSamples + windowPCM.count)
+                for global in absentCandidates {
+                    guard let clip = state.voiceClipsByCluster[global] else { continue }
+                    let take = min(clip.count, anchorSamplesPerSpeaker)
+                    guard take >= minAnchorSamples else { continue }
+                    let anchorStart = combined.count
+                    combined.append(contentsOf: clip.prefix(take))
+                    anchors.append(DiarizerAnchor(
+                        globalCluster: global,
+                        startSample: anchorStart,
+                        endSample: anchorStart + take
+                    ))
+                }
+                windowOffset = combined.count
+                combined.append(contentsOf: windowPCM)
+                diarizerInput = combined
+            }
+        } else {
+            diarizerInput = windowPCM
+            windowOffset = 0
+        }
+
+        let rawSpans = try diarizer.diarize(samples: diarizerInput)
+        return integrateWindowSpansLocked(
+            rawSpans,
+            windowStart: windowStart,
+            windowEnd: windowEnd,
+            windowOffset: windowOffset,
+            anchors: anchors,
+            windowPCM: windowPCM,
+            state: state,
+            sheddingLevel: sheddingLevel
+        )
+    }
+
+    private func integrateWindowSpansLocked(
+        _ rawSpans: [LiveDiarizationSpan],
+        windowStart: Int,
+        windowEnd: Int,
+        windowOffset: Int = 0,
+        anchors: [DiarizerAnchor] = [],
+        windowPCM: [Float],
+        state: TrackDiarizationState,
+        sheddingLevel: LiveSheddingLevel
     ) -> [LiveSpeakerInfo] {
         let shifted = rawSpans.compactMap { span -> LiveDiarizationSpan? in
-            let s = max(windowStart, windowStart + span.startSample)
-            let e = min(windowEnd, windowStart + span.endSample)
+            let clippedStart = max(windowOffset, span.startSample)
+            let clippedEnd = span.endSample
+            guard clippedEnd > clippedStart else { return nil }
+            let s = max(windowStart, windowStart + (clippedStart - windowOffset))
+            let e = min(windowEnd, windowStart + (clippedEnd - windowOffset))
             guard e > s else { return nil }
             return LiveDiarizationSpan(startSample: s, endSample: e, speakerCluster: span.speakerCluster)
         }
         guard !shifted.isEmpty else { return [] }
 
-        // Align local window clusters to existing global clusters via overlap in [windowStart, processedUpToSample).
+        // Phase 1: Align local window clusters to existing global clusters via temporal
+        // overlap in [windowStart, processedUpToSample).
         let overlapEnd = state.processedUpToSample
         var overlapTable: [Int32: [Int32: Int]] = [:]
         if overlapEnd > windowStart && !state.spans.isEmpty {
@@ -976,6 +1107,53 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
             if localToGlobal[pair.local] == nil && !usedGlobals.contains(pair.global) {
                 localToGlobal[pair.local] = pair.global
                 usedGlobals.insert(pair.global)
+            }
+        }
+
+        // Phase 2: Align remaining unmatched local clusters via diarizer anchor overlap
+        // (independent of CAM++ and `.noVoiceMatch`).
+        if !anchors.isEmpty {
+            var anchorOverlap: [Int32: [Int32: Int]] = [:]
+            for span in rawSpans {
+                guard span.startSample < windowOffset else { continue }
+                let spanEnd = min(span.endSample, windowOffset)
+                guard spanEnd > span.startSample else { continue }
+                for anchor in anchors {
+                    if anchor.endSample <= span.startSample { continue }
+                    if anchor.startSample >= spanEnd { break }
+                    let ov = min(spanEnd, anchor.endSample) - max(span.startSample, anchor.startSample)
+                    if ov > 0 {
+                        anchorOverlap[span.speakerCluster, default: [:]][anchor.globalCluster, default: 0] += ov
+                    }
+                }
+            }
+            let anchorLengths = Dictionary(uniqueKeysWithValues: anchors.map { ($0.globalCluster, $0.endSample - $0.startSample) })
+            struct AnchorPair { let local: Int32; let global: Int32; let overlap: Int; let fraction: Double }
+            var candidates: [AnchorPair] = []
+            var ownedAnchorsByLocal: [Int32: Int] = [:]
+            for (local, globals) in anchorOverlap where localToGlobal[local] == nil {
+                for (global, ov) in globals where !usedGlobals.contains(global) {
+                    guard let len = anchorLengths[global], len > 0 else { continue }
+                    let fraction = Double(ov) / Double(len)
+                    if fraction >= 0.5 {
+                        ownedAnchorsByLocal[local, default: 0] += 1
+                        candidates.append(AnchorPair(local: local, global: global, overlap: ov, fraction: fraction))
+                    }
+                }
+            }
+            // Reject any local cluster that collapsed two distinct speaker anchors.
+            let unambiguous = candidates.filter { (ownedAnchorsByLocal[$0.local] ?? 0) == 1 }
+                .sorted {
+                    if $0.fraction != $1.fraction { return $0.fraction > $1.fraction }
+                    if $0.overlap != $1.overlap { return $0.overlap > $1.overlap }
+                    if $0.local != $1.local { return $0.local < $1.local }
+                    return $0.global < $1.global
+                }
+            for pair in unambiguous {
+                if localToGlobal[pair.local] == nil && !usedGlobals.contains(pair.global) {
+                    localToGlobal[pair.local] = pair.global
+                    usedGlobals.insert(pair.global)
+                }
             }
         }
 
@@ -1051,6 +1229,10 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         }
 
         for span in committed {
+            state.lastActiveSampleByCluster[span.speakerCluster] = max(
+                state.lastActiveSampleByCluster[span.speakerCluster] ?? 0,
+                span.endSample
+            )
             if let last = state.spans.last,
                last.speakerCluster == span.speakerCluster,
                last.endSample >= span.startSample {
@@ -1248,6 +1430,9 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
                 }
             }
             state.speakersByCluster.removeValue(forKey: newer)
+            if let newerLast = state.lastActiveSampleByCluster.removeValue(forKey: newer) {
+                state.lastActiveSampleByCluster[target] = max(state.lastActiveSampleByCluster[target] ?? 0, newerLast)
+            }
             state.embeddingsByCluster.removeValue(forKey: newer)
             state.lastVoiceMatchClipCount.removeValue(forKey: newer)
             if newer == state.nextSpeakerOrdinal - 1 {
@@ -1276,10 +1461,10 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
                 allPrints.append(VoiceMatcher.Print(speaker: info.id, embedding: embedding))
             }
         }
-        for trackId in singleSpeakerTracks.keys.sorted() {
-            guard let single = singleSpeakerTracks[trackId],
+        for speakerId in singleSpeakerStates.keys.sorted() {
+            guard let single = singleSpeakerStates[speakerId],
                   let embedding = single.embedding else { continue }
-            allPrints.append(VoiceMatcher.Print(speaker: single.currentSpeaker.id, embedding: embedding))
+            allPrints.append(VoiceMatcher.Print(speaker: speakerId, embedding: embedding))
         }
         guard !allPrints.isEmpty else { return [] }
 
@@ -1348,11 +1533,11 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
             }
         }
 
-        for trackId in singleSpeakerTracks.keys.sorted() {
-            guard let single = singleSpeakerTracks[trackId],
+        for speakerId in singleSpeakerStates.keys.sorted() {
+            guard let single = singleSpeakerStates[speakerId],
                   single.embedding != nil else { continue }
             let info = single.currentSpeaker
-            if let match = automaticBySpeakerId[info.id],
+            if let match = automaticBySpeakerId[speakerId],
                let voice = voicesById[match.voiceID] {
                 if info.provenance != .auto || info.voiceId != voice.id || info.name != voice.name {
                     let upgraded = LiveSpeakerInfo(

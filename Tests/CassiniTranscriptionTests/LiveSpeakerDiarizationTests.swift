@@ -1602,10 +1602,10 @@ struct LiveSpeakerDiarizationTests {
         //  40..50 s:  Speaker A returns (amplitude +0.25 -> axis 0)
         //  50..80 s:  Speaker B (amplitude -0.25 -> axis 1)
         //  80..90 s:  Speaker A returns again (amplitude +0.25 -> axis 0)
-        // With 28 s windows and 14 s step:
-        //   W1 [0, 28]:  A [0, 10], B [10, 28]
-        //   W2 [14, 42]: B [14, 40], A [40, 42] (no temporal overlap with A; only 2 s so far)
-        //   W3 [28, 56]: B [28, 40], A [40, 50] (A reaches 10 s >= 4 s -> reconciles to Speaker 1!)
+        // Must preserve Speaker A's identity across all three modes:
+        //   1. Full mode with CAM++ backend (savedVoices empty)
+        //   2. Missing optional CAM++ voice backend (voiceBackend == nil)
+        //   3. Shedding level `.noVoiceMatch` (CAM++ disabled while Sortformer continues)
         let sr = 16_000
         let config = LiveDiarizationConfig(
             sampleRate: sr,
@@ -1613,47 +1613,6 @@ struct LiveSpeakerDiarizationTests {
             stepSamples: 14 * sr,
             minCleanSpeechSamplesForVoiceMatch: 4 * sr,
             maxVoiceClipSamples: 45 * sr
-        )
-        // Independent stateless window diarizer: assigns local cluster IDs per window
-        // based on the sign of samples (0 for first-seen speaker in window, 1 for second).
-        let diarizer = MockDiarizerBackend { slice in
-            var spans: [LiveDiarizationSpan] = []
-            var localMap: [Int: Int32] = [:]
-            var nextLocal: Int32 = 0
-            let chunk = sr // 1 s resolution
-            var offset = 0
-            while offset < slice.count {
-                let end = min(slice.count, offset + chunk)
-                let avg = slice[offset..<end].reduce(Float(0), +) / Float(end - offset)
-                let key = avg >= 0 ? 1 : -1
-                let cluster: Int32
-                if let existing = localMap[key] {
-                    cluster = existing
-                } else {
-                    cluster = nextLocal
-                    nextLocal += 1
-                    localMap[key] = cluster
-                }
-                if let last = spans.last, last.speakerCluster == cluster, last.endSample == offset {
-                    spans[spans.count - 1] = LiveDiarizationSpan(startSample: last.startSample, endSample: end, speakerCluster: cluster)
-                } else {
-                    spans.append(LiveDiarizationSpan(startSample: offset, endSample: end, speakerCluster: cluster))
-                }
-                offset = end
-            }
-            return spans
-        }
-        let voiceBackend = MockVoiceEmbeddingBackend { samples in
-            let avg = samples.reduce(Float(0), +) / Float(max(1, samples.count))
-            return avg >= 0 ? Self.unitVector(axis: 0) : Self.unitVector(axis: 1)
-        }
-        // Note: savedVoices is empty — returning-speaker reconciliation must work even without saved voices.
-        let coordinator = LiveDiarizationCoordinator(
-            config: config,
-            diarizer: diarizer,
-            voiceBackend: voiceBackend,
-            savedVoices: [],
-            uiLanguage: .en
         )
 
         var timeline: [Float] = []
@@ -1663,38 +1622,97 @@ struct LiveSpeakerDiarizationTests {
         timeline.append(contentsOf: [Float](repeating: -0.25, count: 30 * sr)) // 50..80 B
         timeline.append(contentsOf: [Float](repeating: 0.25, count: 10 * sr))  // 80..90 A
 
-        // Feed in 14 s increments so each rolling window triggers sequentially.
-        var allMerges: [LiveSpeakerMerge] = []
-        var offset = 0
-        while offset < timeline.count {
-            let end = min(timeline.count, offset + 14 * sr)
-            _ = coordinator.appendSamples(Array(timeline[offset..<end]), for: "sys", sheddingLevel: .full)
-            allMerges.append(contentsOf: coordinator.drainSpeakerMerges(for: "sys"))
-            offset = end
+        struct Mode {
+            let label: String
+            let withVoiceBackend: Bool
+            let sheddingLevel: LiveSheddingLevel
         }
-        _ = coordinator.flushTrack("sys", sheddingLevel: .full)
-        allMerges.append(contentsOf: coordinator.drainSpeakerMerges(for: "sys"))
+        let modes: [Mode] = [
+            Mode(label: "full-with-campp", withVoiceBackend: true, sheddingLevel: .full),
+            Mode(label: "missing-voice-backend", withVoiceBackend: false, sheddingLevel: .full),
+            Mode(label: "shed-no-voice-match", withVoiceBackend: true, sheddingLevel: .noVoiceMatch),
+        ]
 
-        let spkAFirst = try #require(coordinator.speakerForSegment(trackId: "sys", startSample: 2 * sr, endSample: 6 * sr))
-        let spkB = try #require(coordinator.speakerForSegment(trackId: "sys", startSample: 20 * sr, endSample: 24 * sr))
-        let spkAReturn1 = try #require(coordinator.speakerForSegment(trackId: "sys", startSample: 42 * sr, endSample: 48 * sr))
-        let spkAReturn2 = try #require(coordinator.speakerForSegment(trackId: "sys", startSample: 82 * sr, endSample: 88 * sr))
+        for mode in modes {
+            // Independent stateless window diarizer: assigns local cluster IDs per invocation
+            // based on the sign of samples (0 for first-seen speaker in input, 1 for second).
+            let diarizer = MockDiarizerBackend { slice in
+                var spans: [LiveDiarizationSpan] = []
+                var localMap: [Int: Int32] = [:]
+                var nextLocal: Int32 = 0
+                let chunk = sr // 1 s resolution
+                var offset = 0
+                while offset < slice.count {
+                    let end = min(slice.count, offset + chunk)
+                    let avg = slice[offset..<end].reduce(Float(0), +) / Float(end - offset)
+                    let key = avg >= 0 ? 1 : -1
+                    let cluster: Int32
+                    if let existing = localMap[key] {
+                        cluster = existing
+                    } else {
+                        cluster = nextLocal
+                        nextLocal += 1
+                        localMap[key] = cluster
+                    }
+                    if let last = spans.last, last.speakerCluster == cluster, last.endSample == offset {
+                        spans[spans.count - 1] = LiveDiarizationSpan(startSample: last.startSample, endSample: end, speakerCluster: cluster)
+                    } else {
+                        spans.append(LiveDiarizationSpan(startSample: offset, endSample: end, speakerCluster: cluster))
+                    }
+                    offset = end
+                }
+                return spans
+            }
+            let voiceBackend: MockVoiceEmbeddingBackend? = mode.withVoiceBackend ? MockVoiceEmbeddingBackend { samples in
+                if mode.sheddingLevel == .noVoiceMatch {
+                    Issue.record("CAM++ must not run at .noVoiceMatch")
+                }
+                let avg = samples.reduce(Float(0), +) / Float(max(1, samples.count))
+                return avg >= 0 ? Self.unitVector(axis: 0) : Self.unitVector(axis: 1)
+            } : nil
 
-        #expect(spkAFirst.id == "live-sys-spk-1")
-        #expect(spkAFirst.name == "Speaker 1")
-        #expect(spkB.id == "live-sys-spk-2")
-        #expect(spkB.name == "Speaker 2")
-        #expect(spkAReturn1.id == spkAFirst.id)
-        #expect(spkAReturn1.name == "Speaker 1")
-        #expect(spkAReturn2.id == spkAFirst.id)
-        #expect(spkAReturn2.name == "Speaker 1")
+            let coordinator = LiveDiarizationCoordinator(
+                config: config,
+                diarizer: diarizer,
+                voiceBackend: voiceBackend,
+                savedVoices: [],
+                uiLanguage: .en
+            )
 
-        // Snapshot must retain only the 2 distinct speakers (no duplicate Speaker 3/4 caches).
-        let snap = try #require(coordinator.snapshot(for: "sys"))
-        #expect(Set(snap.spans.map(\.speakerCluster)) == [1, 2])
-        #expect(Set(snap.speakerEmbeddings.keys) == [1, 2])
-        // The tentative Speaker 3 created at 40..42 s was merged back into Speaker 1.
-        #expect(allMerges.contains { $0.fromSpeakerId == "live-sys-spk-3" && $0.to.id == "live-sys-spk-1" })
+            // Feed in 14 s increments so each rolling window triggers sequentially.
+            var offset = 0
+            while offset < timeline.count {
+                let end = min(timeline.count, offset + 14 * sr)
+                _ = coordinator.appendSamples(Array(timeline[offset..<end]), for: "sys", sheddingLevel: mode.sheddingLevel)
+                _ = coordinator.drainSpeakerMerges(for: "sys")
+                offset = end
+            }
+            _ = coordinator.flushTrack("sys", sheddingLevel: mode.sheddingLevel)
+            _ = coordinator.drainSpeakerMerges(for: "sys")
+
+            let spkAFirst = try #require(coordinator.speakerForSegment(trackId: "sys", startSample: 2 * sr, endSample: 6 * sr))
+            let spkB = try #require(coordinator.speakerForSegment(trackId: "sys", startSample: 20 * sr, endSample: 24 * sr))
+            let spkAReturn1 = try #require(coordinator.speakerForSegment(trackId: "sys", startSample: 42 * sr, endSample: 48 * sr))
+            let spkAReturn2 = try #require(coordinator.speakerForSegment(trackId: "sys", startSample: 82 * sr, endSample: 88 * sr))
+
+            #expect(spkAFirst.id == "live-sys-spk-1", "mode=\(mode.label)")
+            #expect(spkAFirst.name == "Speaker 1", "mode=\(mode.label)")
+            #expect(spkB.id == "live-sys-spk-2", "mode=\(mode.label)")
+            #expect(spkB.name == "Speaker 2", "mode=\(mode.label)")
+            #expect(spkAReturn1.id == spkAFirst.id, "mode=\(mode.label)")
+            #expect(spkAReturn1.name == "Speaker 1", "mode=\(mode.label)")
+            #expect(spkAReturn2.id == spkAFirst.id, "mode=\(mode.label)")
+            #expect(spkAReturn2.name == "Speaker 1", "mode=\(mode.label)")
+
+            // Snapshot must retain only the 2 distinct speakers (no duplicate Speaker 3/4 caches).
+            let snap = try #require(coordinator.snapshot(for: "sys"))
+            #expect(Set(snap.spans.map(\.speakerCluster)) == [1, 2], "mode=\(mode.label)")
+            if mode.withVoiceBackend && mode.sheddingLevel.allowsVoiceMatching {
+                #expect(Set(snap.speakerEmbeddings.keys) == [1, 2], "mode=\(mode.label)")
+            } else {
+                #expect(snap.speakerEmbeddings.isEmpty, "mode=\(mode.label)")
+            }
+        }
     }
 
     @Test func staggeredArrivalsRecomputeGlobalRivalMarginAndRetractAmbiguousAutoLabel() throws {
@@ -1881,6 +1899,105 @@ struct LiveSpeakerDiarizationTests {
         #expect(micSeg.speaker?.id == "me")
         #expect(micSeg.speaker?.name == "You")
         #expect(micSeg.speaker?.provenance == .track)
+    }
+
+    @Test func multiRemoteResumedSpansSharingSourceTrackIdPoolVoiceprintWithoutSelfRivalry() throws {
+        // Two disjoint Browser Companion spans (`r1a` at 0 s and `r1b` at 10 s) share
+        // `sourceTrackId == "sfu-1"` (logical speaker `track-sfu-1`), alongside a second
+        // remote participant (`r2`, `sourceTrackId == "sfu-2"`).
+        // `r1a` and `r1b` must pool clips under `track-sfu-1` and submit ONE voiceprint to
+        // `VoiceMatcher.assign` so Alice's saved name is never retracted to "Others" by
+        // zero-margin self-rivalry.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cassini-sfu-resumed-span-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sr = 16_000
+        var r1aSamples = [Float](repeating: 0.25, count: 5 * sr)
+        r1aSamples.append(contentsOf: [Float](repeating: 0, count: sr))
+        var r1bSamples = [Float](repeating: 0.25, count: 5 * sr)
+        r1bSamples.append(contentsOf: [Float](repeating: 0, count: sr))
+        var r2Samples = [Float](repeating: -0.25, count: 5 * sr)
+        r2Samples.append(contentsOf: [Float](repeating: 0, count: sr))
+        var micSamples = [Float](repeating: 0.5, count: 2 * sr)
+        micSamples.append(contentsOf: [Float](repeating: 0, count: sr))
+
+        try Self.writeWAV(url: dir.appendingPathComponent("track-mic.wav"), samples: micSamples, sampleRate: sr)
+        try Self.writeWAV(url: dir.appendingPathComponent("track-r1a.wav"), samples: r1aSamples, sampleRate: sr)
+        try Self.writeWAV(url: dir.appendingPathComponent("track-r1b.wav"), samples: r1bSamples, sampleRate: sr)
+        try Self.writeWAV(url: dir.appendingPathComponent("track-r2.wav"), samples: r2Samples, sampleRate: sr)
+
+        let id = UUID()
+        let tracks: [RecordingTrack] = [
+            RecordingTrack(id: "mic", label: "Microphone", kind: "microphone", file: "track-mic.wav", sampleRate: sr, channels: 1, startOffsetMs: 0, frames: UInt64(micSamples.count)),
+            RecordingTrack(id: "r1a", label: "Remote 1", kind: "remote", file: "track-r1a.wav", sampleRate: sr, channels: 1, startOffsetMs: 0, frames: UInt64(r1aSamples.count), sourceTrackId: "sfu-1"),
+            RecordingTrack(id: "r1b", label: "Remote 1", kind: "remote", file: "track-r1b.wav", sampleRate: sr, channels: 1, startOffsetMs: 10_000, frames: UInt64(r1bSamples.count), sourceTrackId: "sfu-1"),
+            RecordingTrack(id: "r2", label: "Remote 2", kind: "remote", file: "track-r2.wav", sampleRate: sr, channels: 1, startOffsetMs: 0, frames: UInt64(r2Samples.count), sourceTrackId: "sfu-2"),
+        ]
+        try Self.writeSessionJSON(directory: dir, id: id, tracks: tracks)
+
+        let diarizer = MockDiarizerBackend { _ in
+            Issue.record("Sortformer must be skipped on multi-remote SFU tracks")
+            return []
+        }
+        let alice = Self.savedVoice(id: "v-alice", name: "Alice", axis: 0, slot: 0)
+        let bob = Self.savedVoice(id: "v-bob", name: "Bob", axis: 1, slot: 1)
+        let voiceBackend = MockVoiceEmbeddingBackend { samples in
+            let avg = samples.reduce(Float(0), +) / Float(max(1, samples.count))
+            return avg >= 0 ? Self.unitVector(axis: 0) : Self.unitVector(axis: 1)
+        }
+        let coordinator = LiveDiarizationCoordinator(
+            config: LiveDiarizationConfig(
+                sampleRate: sr,
+                windowSamples: 6 * sr,
+                stepSamples: 3 * sr,
+                minCleanSpeechSamplesForVoiceMatch: 4 * sr,
+                maxVoiceClipSamples: 16 * sr
+            ),
+            diarizer: diarizer,
+            voiceBackend: voiceBackend,
+            savedVoices: [alice, bob],
+            uiLanguage: .en
+        )
+
+        let store = LiveTranscriptStore()
+        let folderKey = dir.path
+        let follower = try SessionFollower(
+            directory: dir,
+            modelIdentity: "test-asr@sfu-resumed",
+            youLabel: "You",
+            othersLabel: "Others",
+            diarizationCoordinator: coordinator,
+            makeDetector: { ConstantSpeechDetector() },
+            recognize: { samples in
+                let dur = Double(samples.count) / Double(sr)
+                return WhistleTranscript(text: "Hello", language: "en", words: [.init(word: "Hello", start: 0, end: dur, probability: 0.99)])
+            },
+            onSegment: { seg in store.append(seg, for: folderKey) },
+            onSpeakerUpdate: { info in store.updateSpeaker(info, for: folderKey) }
+        )
+        while try follower.step() {}
+
+        #expect(diarizer.callCount == 0)
+        let snap = store.snapshot(for: folderKey)
+        let r1aSeg = try #require(snap.first { $0.trackId == "r1a" })
+        let r1bSeg = try #require(snap.first { $0.trackId == "r1b" })
+        let r2Seg = try #require(snap.first { $0.trackId == "r2" })
+
+        let r1aResolved = try #require(store.resolvedSpeaker(for: r1aSeg, in: folderKey))
+        let r1bResolved = try #require(store.resolvedSpeaker(for: r1bSeg, in: folderKey))
+        let r2Resolved = try #require(store.resolvedSpeaker(for: r2Seg, in: folderKey))
+
+        #expect(r1aResolved.id == "track-sfu-1")
+        #expect(r1aResolved.provenance == .auto)
+        #expect(r1aResolved.name == "Alice")
+        #expect(r1bResolved.id == "track-sfu-1")
+        #expect(r1bResolved.provenance == .auto)
+        #expect(r1bResolved.name == "Alice")
+        #expect(r2Resolved.id == "track-sfu-2")
+        #expect(r2Resolved.provenance == .auto)
+        #expect(r2Resolved.name == "Bob")
     }
 
     @Test func finalAutomaticNamingUsesCanonicalD25VoiceSelectionAndRejectsShortTurns() throws {
