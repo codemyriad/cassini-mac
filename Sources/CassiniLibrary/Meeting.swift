@@ -242,6 +242,18 @@ public struct LibraryMeeting: Sendable {
     public var transcribedOnAnotherDevice = false
     /// Explicit user Stop paused transcription at status `none`; do not auto-restart it.
     public var transcriptPaused = false
+    /// D121 (D-1408): folder holds a valid `cassini.recognition-cache.v2` with cached segments.
+    public var hasRecognitionCache = false
+    /// D121 (D-1408): maximum end timestamp (ms) across retained transcript words, computed off-main.
+    public var retainedAudioDoneMs: Int64 = 0
+    /// D121 (D-1408): partial words or cached recognition segments exist for an incomplete transcript.
+    public var hasPartialTranscriptProgress: Bool {
+        !transcriptItems.isEmpty || hasRecognitionCache
+    }
+    /// D121 (D-1408): stopped/partial meeting that should offer `Resume` rather than fresh `Transcribe`.
+    public var isStoppedPartialTranscript: Bool {
+        state.transcript == .none && hasPartialTranscriptProgress
+    }
     public var wordEndsBoundedByAudio = false { didSet { transcriptTurns = [] } }
     /// Original capture source; never infer browser capture from a live badge.
     public var captureSource: String? = nil

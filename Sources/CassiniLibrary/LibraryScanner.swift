@@ -270,6 +270,16 @@ public struct LibraryScanner: Sendable {
         let resolved = SpeakerMerges.apply(sorted, meeting.mergedInto)
         meeting.writtenTranscriptItems = sorted
         meeting.transcriptItems = resolved
+        meeting.retainedAudioDoneMs = resolved.reduce(Int64(0)) { max($0, $1.endMs) }
+        if meeting.state.transcript != .done,
+           let cacheURL = try? safeFile(".recognition-cache.json", in: folder) {
+            seen.insert(cacheURL)
+            if (try? pathInfo(cacheURL)) != nil {
+                meeting.hasRecognitionCache = (try? cache.read(cacheURL) { fd in
+                    Self.isValidRecognitionCacheData(try regularData(fd, limit: 16 * 1024 * 1024))
+                }) ?? false
+            }
+        }
         // R3 first-speaking roster and stored pull-quote selection keep their chronological
         // semantics. D84 display grouping consumes canonical word order instead.
         // HARMONY 10.11 / L-41: colourIndex is fixed at first speech in unmerged transcript
@@ -440,6 +450,29 @@ extension LibraryScanner {
         guard let data = try? regularData(fd, limit: 64 * 1024 * 1024),
               let body = try? decodeJSON(LibraryWords.self, data: data), (try? body.validate()) != nil else { return 0 }
         return body.items.count
+    }
+
+    /// D121 (D-1408): true when `.recognition-cache.json` is a regular file (<= 16 MiB)
+    /// containing a valid `cassini.recognition-cache.v2` envelope with at least one cached segment.
+    public static func hasValidRecognitionCache(in folder: URL) -> Bool {
+        guard let url = try? safeFile(".recognition-cache.json", in: folder),
+              let (fd, _) = try? openRegular(url) else { return false }
+        defer { Darwin.close(fd) }
+        guard let data = try? regularData(fd, limit: 16 * 1024 * 1024) else { return false }
+        return isValidRecognitionCacheData(data)
+    }
+
+    private static func isValidRecognitionCacheData(_ data: Data) -> Bool {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              (root["format"] as? String) == "cassini.recognition-cache.v2",
+              let model = root["model"] as? String, !model.isEmpty,
+              let segments = root["segments"] as? [String: Any],
+              !segments.isEmpty else { return false }
+        return segments.contains { key, value in
+            key.utf8.count == 64 &&
+            key.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) }) &&
+            (value as? [String: Any]) != nil
+        }
     }
 }
 struct LibraryWords: Decodable {

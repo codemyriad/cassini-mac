@@ -83,6 +83,44 @@ import CassiniLibrary
         NotificationCenter.default.post(name:NSMenu.didBeginTrackingNotification,object:menu)
         report["menuKeepsKeys"] = AppDelegate.handleListeningSelfTest(key(125)) != nil && detail.listen.index == 0
         NotificationCenter.default.post(name:NSMenu.didEndTrackingNotification,object:menu)
+
+        // D121 (D-1413): Popover and stopped-header Space focus safety.
+        final class ClickCounter: NSObject {
+            var count = 0
+            @objc func hit(_ sender: Any?) { count += 1 }
+        }
+        let stopClicks = ClickCounter()
+        let popover = NSWindow(contentRect:.init(x:0,y:0,width:300,height:180),styleMask:[.borderless],backing:.buffered,defer:false)
+        let popoverHost = NSView(frame:popover.contentLayoutRect)
+        let stopButton = NSButton(title:"Stop and keep progress",target:stopClicks,action:#selector(ClickCounter.hit(_:)))
+        stopButton.setAccessibilityIdentifier("transcribing-stop-keep-progress")
+        popoverHost.addSubview(stopButton)
+        popover.contentView = popoverHost
+        window.addChildWindow(popover,ordered:.above)
+        popover.initialFirstResponder = stopButton
+        popover.makeFirstResponder(stopButton)
+        TranscribingFocusSafety.clearPopoverInitialFocus(in:popover)
+        func popoverKey(_ code: UInt16) -> NSEvent {
+            NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:popover.windowNumber,context:nil,characters:" ",charactersIgnoringModifiers:" ",isARepeat:false,keyCode:code)!
+        }
+        report["popoverClearsAutoFocus"] = popover.accessibilityIdentifier() == TranscribingFocusSafety.popoverWindowIdentifier && popover.firstResponder !== stopButton
+        report["popoverSpaceDoesNotStop"] = AppDelegate.handleListeningSelfTest(popoverKey(49)) == nil && stopClicks.count == 0
+        popover.makeFirstResponder(stopButton)
+        report["popoverTabbedSpaceStops"] = AppDelegate.handleListeningSelfTest(popoverKey(49)) == nil && stopClicks.count == 1
+        window.removeChildWindow(popover)
+        popover.orderOut(nil)
+
+        let resumeClicks = ClickCounter()
+        let resumeButton = NSButton(title:"Resume",target:resumeClicks,action:#selector(ClickCounter.hit(_:)))
+        resumeButton.setAccessibilityIdentifier("meeting-write-down")
+        host.addSubview(resumeButton)
+        window.makeFirstResponder(resumeButton)
+        TranscribingFocusSafety.clearFallbackActionFocus(in:window)
+        report["hideClearsFallbackResumeFocus"] = window.firstResponder !== resumeButton && AppDelegate.handleListeningSelfTest(key(49,[])) == nil && resumeClicks.count == 0
+        window.makeFirstResponder(editor)
+        TranscribingFocusSafety.clearFallbackActionFocus(in:window)
+        report["hidePreservesEditorFocus"] = window.firstResponder === editor
+
         detail.close(); MeetingNavigation.shared.detail = nil
         MeetingDetailModel.announcementForSelfTest = nil; timeout.cancel()
         FileHandle.standardOutput.write((try! JSONSerialization.data(withJSONObject:report,options:[.sortedKeys])) + Data([10])); exit(0)

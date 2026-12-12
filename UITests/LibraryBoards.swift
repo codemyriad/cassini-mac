@@ -244,7 +244,8 @@ final class LibraryBoards: XCTestCase {
             }
             let resume = window.buttons["meeting-write-down"].firstMatch
             XCTAssertTrue(resume.waitForExistence(timeout:10),app.debugDescription)
-            XCTAssertEqual(resume.label,"Transcribe")
+            XCTAssertEqual(resume.label,"Resume")
+            XCTAssertTrue(window.staticTexts["transcript-stopped-partial"].exists,app.debugDescription)
             XCTAssertFalse(status.exists)
             XCTAssertTrue(window.buttons["meeting-play"].isEnabled)
             app.terminate()

@@ -436,7 +436,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             editor.keyDown(with: event)
             return nil
         }
-        if window.accessibilityIdentifier() == "cassini-library-window", let detail = MeetingNavigation.shared.savedDetail {
+        let isLibraryOrTranscribingPopover =
+            window.accessibilityIdentifier() == "cassini-library-window" ||
+            (window.accessibilityIdentifier() == TranscribingFocusSafety.popoverWindowIdentifier &&
+             window.parent?.accessibilityIdentifier() == "cassini-library-window")
+        if isLibraryOrTranscribingPopover, let detail = MeetingNavigation.shared.savedDetail {
             if event.keyCode == 49, event.modifierFlags.intersection([.shift,.command,.option,.control]).isEmpty {
                 if let button = window.firstResponder as? NSButton, button.isEnabled {
                     button.performClick(nil); return nil
