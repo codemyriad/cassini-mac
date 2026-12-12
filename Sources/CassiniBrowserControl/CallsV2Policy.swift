@@ -88,6 +88,15 @@ public struct CallsV2Policy: Sendable {
         suppressed.insert(.init(tabId: tabId, callId: callId))
     }
 
+    /// Adopts retained recording and suppression state from a replaced policy scope
+    /// (for example, after an extension reload/update changes `extensionInstance`).
+    public mutating func adopt(from previous: CallsV2Policy) {
+        for (tabId, rec) in previous.recordings where recordings[tabId] == nil {
+            recordings[tabId] = rec
+        }
+        suppressed.formUnion(previous.suppressed)
+    }
+
     public func nextDeadlineMs() -> Int64? {
         recordings.values.compactMap(\.holdDeadlineMs).min()
     }

@@ -42,6 +42,7 @@ public final class BrowserControlService: @unchecked Sendable {
     private var callsPolicies: [PolicyScope:CallsV2Policy] = [:]
     private var peerScopes: [UUID:PolicyScope] = [:]
     private var latestPeerForScope: [PolicyScope:UUID] = [:]
+    private var observedTabsByScope: [PolicyScope:Set<Int>] = [:]
     private var pendingMeetingsReconcile: [UUID:[CallsV2Policy.MeetingRow]] = [:]
     private var needsCallsV2AutoReconcile = false
     private var activeRecordingIDs: [TabScopeKey:UUID] = [:]
@@ -106,6 +107,126 @@ public final class BrowserControlService: @unchecked Sendable {
         }
     }
 
+    private func migrateScope(from oldScope: PolicyScope, to newScope: PolicyScope) {
+        guard oldScope != newScope else { return }
+        if let oldPolicy = callsPolicies.removeValue(forKey: oldScope) {
+            if callsPolicies[newScope] != nil {
+                callsPolicies[newScope]!.adopt(from: oldPolicy)
+            } else {
+                var adopted = oldPolicy
+                adopted.autoRecord = autoRecord
+                callsPolicies[newScope] = adopted
+            }
+        }
+        latestPeerForScope.removeValue(forKey: oldScope)
+        for (peerID, mappedScope) in Array(peerScopes) where mappedScope == oldScope {
+            peerScopes[peerID] = newScope
+        }
+        for (tabKey, recID) in Array(activeRecordingIDs) where tabKey.scope == oldScope {
+            activeRecordingIDs.removeValue(forKey: tabKey)
+            let migrated = TabScopeKey(scope: newScope, tabID: tabKey.tabID)
+            if activeRecordingIDs[migrated] == nil { activeRecordingIDs[migrated] = recID }
+        }
+        for (tabKey, callID) in Array(activeCallIDs) where tabKey.scope == oldScope {
+            activeCallIDs.removeValue(forKey: tabKey)
+            let migrated = TabScopeKey(scope: newScope, tabID: tabKey.tabID)
+            if activeCallIDs[migrated] == nil { activeCallIDs[migrated] = callID }
+        }
+        for (callKey, state) in Array(callDiagnosticStates) where callKey.scope == oldScope {
+            callDiagnosticStates.removeValue(forKey: callKey)
+            let migrated = CallScopeKey(scope: newScope, tabID: callKey.tabID, callID: callKey.callID)
+            if callDiagnosticStates[migrated] == nil { callDiagnosticStates[migrated] = state }
+        }
+        if let oldTabs = observedTabsByScope.removeValue(forKey: oldScope) {
+            observedTabsByScope[newScope, default: []].formUnion(oldTabs)
+        }
+    }
+
+    private func hasActiveReferences(scope s: PolicyScope) -> Bool {
+        if let policy = callsPolicies[s], !policy.recordings.isEmpty { return true }
+        if activeRecordingIDs.keys.contains(where: { $0.scope == s }) { return true }
+        if activeCallIDs.keys.contains(where: { $0.scope == s }) { return true }
+        if callDiagnosticStates.keys.contains(where: { $0.scope == s }) { return true }
+        return false
+    }
+
+    private func hasConnectedPeer(for scope: PolicyScope) -> Bool {
+        if let latest = latestPeerForScope[scope], connections[latest] != nil { return true }
+        return peerScopes.contains { $0.value == scope && connections[$0.key] != nil }
+    }
+
+    private func pruneDisconnectedPeerScopes(for targetScope: PolicyScope? = nil) {
+        let scopesToCheck: Set<PolicyScope> = if let targetScope {
+            [targetScope]
+        } else {
+            Set(peerScopes.values)
+        }
+        for s in scopesToCheck {
+            guard !hasActiveReferences(scope: s) else { continue }
+            for (peerID, mapped) in Array(peerScopes) where mapped == s && connections[peerID] == nil {
+                peerScopes.removeValue(forKey: peerID)
+            }
+            if let latest = latestPeerForScope[s], connections[latest] == nil {
+                latestPeerForScope.removeValue(forKey: s)
+            }
+        }
+    }
+
+    private func tabsForScope(_ s: PolicyScope) -> Set<Int> {
+        var tabs = observedTabsByScope[s] ?? []
+        if let policy = callsPolicies[s] {
+            tabs.formUnion(policy.recordings.keys)
+        }
+        for tabKey in activeRecordingIDs.keys where tabKey.scope == s {
+            tabs.insert(tabKey.tabID)
+        }
+        for tabKey in activeCallIDs.keys where tabKey.scope == s {
+            tabs.insert(tabKey.tabID)
+        }
+        return tabs
+    }
+
+    private func callIDsForScope(_ s: PolicyScope) -> Set<String> {
+        var ids: Set<String> = []
+        if let policy = callsPolicies[s] {
+            for rec in policy.recordings.values {
+                if let callID = rec.callId { ids.insert(callID) }
+            }
+        }
+        for (tabKey, callID) in activeCallIDs where tabKey.scope == s {
+            ids.insert(callID)
+        }
+        return ids
+    }
+
+    /// Reconciles a replacement extension connection (new `extensionInstance` after reload/update)
+    /// against any earlier scope proven to represent the same browser profile, while preserving
+    /// isolation between disjoint profiles in the same browser process.
+    private func adoptReplacedScopes(for peerID: UUID, scope s: PolicyScope, tabs: Set<Int>, callIDs: Set<String> = []) {
+        if !tabs.isEmpty {
+            observedTabsByScope[s, default: []].formUnion(tabs)
+        }
+        let instance = browserInstance(for: peerID, scope: s)
+        let candidateScopes = Set(callsPolicies.keys)
+            .union(observedTabsByScope.keys)
+            .union(activeRecordingIDs.keys.map(\.scope))
+            .union(activeCallIDs.keys.map(\.scope))
+        for otherScope in candidateScopes where otherScope != s {
+            if let instance {
+                guard otherScope.browserInstance == instance,
+                      !tabs.isEmpty,
+                      !tabsForScope(otherScope).isDisjoint(with: tabs) else { continue }
+                migrateScope(from: otherScope, to: s)
+            } else {
+                guard otherScope.browserInstance == nil,
+                      !hasConnectedPeer(for: otherScope),
+                      !callIDs.isEmpty,
+                      !callIDsForScope(otherScope).isDisjoint(with: callIDs) else { continue }
+                migrateScope(from: otherScope, to: s)
+            }
+        }
+    }
+
     private func scope(for peerID: UUID) -> PolicyScope {
         let snapshot = registry.snapshots.first(where: { $0.id == peerID })
         let extensionInstance = snapshot?.diagnostics.extensionInstance
@@ -114,25 +235,7 @@ public final class BrowserControlService: @unchecked Sendable {
             let desired: PolicyScope = browserInstance.map { .profile($0, extensionInstance) } ?? .extensionInstance(extensionInstance)
             if let previous = peerScopes[peerID], previous != desired {
                 if case .peer = previous {
-                    if let oldPolicy = callsPolicies.removeValue(forKey: previous), callsPolicies[desired] == nil {
-                        callsPolicies[desired] = oldPolicy
-                    }
-                    latestPeerForScope.removeValue(forKey: previous)
-                    for (tabKey, recID) in Array(activeRecordingIDs) where tabKey.scope == previous {
-                        activeRecordingIDs.removeValue(forKey: tabKey)
-                        let migrated = TabScopeKey(scope: desired, tabID: tabKey.tabID)
-                        if activeRecordingIDs[migrated] == nil { activeRecordingIDs[migrated] = recID }
-                    }
-                    for (tabKey, callID) in Array(activeCallIDs) where tabKey.scope == previous {
-                        activeCallIDs.removeValue(forKey: tabKey)
-                        let migrated = TabScopeKey(scope: desired, tabID: tabKey.tabID)
-                        if activeCallIDs[migrated] == nil { activeCallIDs[migrated] = callID }
-                    }
-                    for (callKey, state) in Array(callDiagnosticStates) where callKey.scope == previous {
-                        callDiagnosticStates.removeValue(forKey: callKey)
-                        let migrated = CallScopeKey(scope: desired, tabID: callKey.tabID, callID: callKey.callID)
-                        if callDiagnosticStates[migrated] == nil { callDiagnosticStates[migrated] = state }
-                    }
+                    migrateScope(from: previous, to: desired)
                 } else {
                     return previous
                 }
@@ -143,8 +246,10 @@ public final class BrowserControlService: @unchecked Sendable {
         }
         if let existing = peerScopes[peerID] { return existing }
         let s = PolicyScope.peer(peerID)
-        peerScopes[peerID] = s
-        if connections[peerID] != nil { latestPeerForScope[s] = peerID }
+        if connections[peerID] != nil {
+            peerScopes[peerID] = s
+            latestPeerForScope[s] = peerID
+        }
         return s
     }
 
@@ -251,6 +356,7 @@ public final class BrowserControlService: @unchecked Sendable {
                 return
             }
             let s = scope(for: key.peer)
+            observedTabsByScope[s, default: []].insert(key.tabID)
             activeRecordingIDs[TabScopeKey(scope: s, tabID: key.tabID)] = recordingID
             let since = sinceMonotonicMs ?? max(0, diagnostics.currentMonotonicMs() - 5_000)
             diagnostics.attach(recordingID: recordingID, peer: key.peer, tabID: key.tabID, sinceMonotonicMs: since)
@@ -310,6 +416,7 @@ public final class BrowserControlService: @unchecked Sendable {
             let requests = registry.startAll(microphone:microphone,choices:choices)
             for req in requests {
                 let s = scope(for: req.key.peer)
+                observedTabsByScope[s, default: []].insert(req.key.tabID)
                 if callsPolicies[s] != nil {
                     let callID = registry.snapshots.first(where:{ $0.id == req.key.peer })?.meetings.first(where:{ $0.key == req.key })?.callID ?? activeCallIDs[TabScopeKey(scope: s, tabID: req.key.tabID)]
                     if let callID {
@@ -342,6 +449,7 @@ public final class BrowserControlService: @unchecked Sendable {
                 refreshLostCalls()
                 let request = try registry.start(key,microphone:microphone)
                 let s = scope(for: key.peer)
+                observedTabsByScope[s, default: []].insert(key.tabID)
                 if callsPolicies[s] != nil {
                     let callID = registry.snapshots.first(where:{ $0.id == key.peer })?.meetings.first(where:{ $0.key == key })?.callID ?? activeCallIDs[TabScopeKey(scope: s, tabID: key.tabID)]
                     if let callID {
@@ -533,11 +641,17 @@ public final class BrowserControlService: @unchecked Sendable {
             // D57: each status (alone or in a result) confirms its sessions' documents to the
             // stale watchdog as it arrives, not on the policy's poll.
             if message["type"]?.string == "status" || (message["type"]?.string == "result" && message["status"].map { !$0.isNull } == true) {
-                _ = scope(for: connection.peer.id)
-                if let audio, let peer = registry.snapshots.first(where:{ $0.id == connection.peer.id }) {
-                    for session in peer.captures + peer.interrupted {
-                        guard let id = session.captureID else { continue }
-                        audio.documentChanged(captureID:id,page:session.pageState,documentGeneration:session.documentGeneration)
+                let s = scope(for: connection.peer.id)
+                if let peer = registry.snapshots.first(where:{ $0.id == connection.peer.id }) {
+                    let sessionTabs = Set((peer.captures + peer.interrupted).map(\.key.tabID))
+                    if !sessionTabs.isEmpty {
+                        adoptReplacedScopes(for: connection.peer.id, scope: s, tabs: sessionTabs)
+                    }
+                    if let audio {
+                        for session in peer.captures + peer.interrupted {
+                            guard let id = session.captureID else { continue }
+                            audio.documentChanged(captureID:id,page:session.pageState,documentGeneration:session.documentGeneration)
+                        }
                     }
                 }
             }
@@ -563,6 +677,7 @@ public final class BrowserControlService: @unchecked Sendable {
             switch event {
             case let .hookStateChanged(key, hook):
                 let s = scope(for: key.peer)
+                adoptReplacedScopes(for: key.peer, scope: s, tabs: [key.tabID])
                 let callID = activeCallIDs[TabScopeKey(scope: s, tabID: key.tabID)]
                 if !isDiscarded(scope: s, tabID: key.tabID, callID: callID, recordingID: nil) {
                     let recID = recordingID(for: key.peer, tabID: key.tabID, callID: callID)
@@ -570,6 +685,7 @@ public final class BrowserControlService: @unchecked Sendable {
                 }
             case let .callStarted(key, callID):
                 let s = scope(for: key.peer)
+                adoptReplacedScopes(for: key.peer, scope: s, tabs: [key.tabID], callIDs: [callID])
                 activeCallIDs[TabScopeKey(scope: s, tabID: key.tabID)] = callID
                 let suppressed = isDiscarded(scope: s, tabID: key.tabID, callID: callID, recordingID: nil)
                 let recID = recordingID(for: key.peer, tabID: key.tabID, callID: callID)
@@ -587,6 +703,7 @@ public final class BrowserControlService: @unchecked Sendable {
                 applyCallsV2Actions(actions, peer: key.peer, recordingIDOverride: recID, suppressDiagnostics: suppressed)
             case let .callEnded(key, callID, reason):
                 let s = scope(for: key.peer)
+                adoptReplacedScopes(for: key.peer, scope: s, tabs: [key.tabID], callIDs: [callID])
                 let callKey = CallScopeKey(scope: s, tabID: key.tabID, callID: callID)
                 let suppressed = isDiscarded(scope: s, tabID: key.tabID, callID: callID, recordingID: nil)
                 let recID = recordingID(for: key.peer, tabID: key.tabID, callID: callID)
@@ -607,6 +724,7 @@ public final class BrowserControlService: @unchecked Sendable {
                 }
             case let .meetingsUpdated(peer, rows):
                 let s = scope(for: peer)
+                adoptReplacedScopes(for: peer, scope: s, tabs: Set(rows.map(\.tabId)), callIDs: Set(rows.compactMap(\.callId)))
                 updateActiveCalls(scope: s, meetings: rows)
                 guard callsPolicies[s] != nil else { continue }
                 if registry.snapshots.first(where: { $0.id == peer })?.reconciled == true {
@@ -647,6 +765,7 @@ public final class BrowserControlService: @unchecked Sendable {
                 refreshLostCalls()
                 let cmd = try registry.startCallsV2(request.key, callID: callID, microphone: microphone, automatic: false)
                 let s = scope(for: request.key.peer)
+                adoptReplacedScopes(for: request.key.peer, scope: s, tabs: [request.key.tabID], callIDs: callID.map { [$0] } ?? [])
                 if let resolvedCallID = callID ?? activeCallIDs[TabScopeKey(scope: s, tabID: request.key.tabID)] {
                     callDiagnosticStates.removeValue(forKey: CallScopeKey(scope: s, tabID: request.key.tabID, callID: resolvedCallID))
                 }
@@ -659,6 +778,7 @@ public final class BrowserControlService: @unchecked Sendable {
             }
         case let .stop(captureID):
             let s = scope(for: request.key.peer)
+            adoptReplacedScopes(for: request.key.peer, scope: s, tabs: [request.key.tabID])
             let tabKey = TabScopeKey(scope: s, tabID: request.key.tabID)
             let callID = callsPolicies[s]?.recordings[request.key.tabID]?.callId ?? activeCallIDs[tabKey]
             let recID = recordingID(for: request.key.peer, tabID: request.key.tabID, callID: callID)
@@ -829,10 +949,11 @@ public final class BrowserControlService: @unchecked Sendable {
             let targetPeer = peerID(for: s) ?? id
             let actions = callsPolicies[s]!.disconnected(atMs: Int64(clock()))
             applyCallsV2Actions(actions, peer: targetPeer)
-            peerScopes.removeValue(forKey: id)
             if case .peer = s {
+                peerScopes.removeValue(forKey: id)
                 callsPolicies.removeValue(forKey: s)
                 latestPeerForScope.removeValue(forKey: s)
+                observedTabsByScope.removeValue(forKey: s)
                 for tabKey in Array(activeRecordingIDs.keys) where tabKey.scope == s {
                     activeRecordingIDs.removeValue(forKey: tabKey)
                 }
@@ -842,6 +963,8 @@ public final class BrowserControlService: @unchecked Sendable {
                 for callKey in Array(callDiagnosticStates.keys) where callKey.scope == s {
                     callDiagnosticStates.removeValue(forKey: callKey)
                 }
+            } else {
+                pruneDisconnectedPeerScopes(for: s)
             }
         } else {
             peerScopes.removeValue(forKey: id)
@@ -858,7 +981,7 @@ public final class BrowserControlService: @unchecked Sendable {
     }
 
     /// Runs the heartbeat now, as the 1 s timer does (tests drive it with an injected clock).
-    func tickHeartbeats() { sync { beat(); advancePolicies() } }
+    func tickHeartbeats() { sync { beat(); advancePolicies(); diagnostics.pruneExpired() } }
     /// The latest inbound frame time across control connections (tests wait on it).
     func lastHeartbeatInbound() -> UInt64? { sync { heartbeats.values.map(\.lastInboundAt).max() } }
 
@@ -890,6 +1013,8 @@ public final class BrowserControlService: @unchecked Sendable {
     private func expire() {
         beat()
         advancePolicies()
+        diagnostics.pruneExpired()
+        pruneDisconnectedPeerScopes()
         registry.expireRememberedStops()
         userStoppedCallsV2 = userStoppedCallsV2.filter { key, _ in key.browserInstance?.isAlive != false }
         let now = DispatchTime.now().uptimeNanoseconds

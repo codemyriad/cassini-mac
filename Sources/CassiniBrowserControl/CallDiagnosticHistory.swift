@@ -68,6 +68,7 @@ public final class CallDiagnosticHistory: @unchecked Sendable {
     private var nextTabAlias: Int = 1
     private var revision: UInt64 = 0
     private var lastPersistedRevision: UInt64 = 0
+    private var idleTimer: DispatchSourceTimer?
     /// Internal test hook invoked after releasing `lock` and before enqueuing persistence on `ioQueue`.
     var beforePersistEnqueue: (@Sendable (UInt64) -> Void)?
 
@@ -85,7 +86,16 @@ public final class CallDiagnosticHistory: @unchecked Sendable {
         self.monotonicClockMs = monotonicClockMs
         if let storageURL {
             load(from: storageURL)
+            let timer = DispatchSource.makeTimerSource(queue: ioQueue)
+            timer.schedule(deadline: .now() + .seconds(3600), repeating: .seconds(3600), leeway: .seconds(60))
+            timer.setEventHandler { [weak self] in self?.pruneExpired() }
+            idleTimer = timer
+            timer.resume()
         }
+    }
+
+    deinit {
+        idleTimer?.cancel()
     }
 
     /// Returns a stable per-session alias (1, 2, ...) for `(peer, tabID)` without exposing raw tabIds.
@@ -205,6 +215,22 @@ public final class CallDiagnosticHistory: @unchecked Sendable {
         }.joined(separator: "\n")
     }
 
+    /// Prunes entries older than the 7-day retention window and persists cleanup if any were removed.
+    public func pruneExpired() {
+        let nowWall = wallClockMs()
+        let pruned: ([Entry], UInt64)? = lock.withLock {
+            guard !entries.isEmpty else { return nil }
+            let before = entries.count
+            pruneLocked(nowWallMs: nowWall)
+            guard entries.count != before else { return nil }
+            revision &+= 1
+            return (entries, revision)
+        }
+        if let pruned {
+            persistAsync(pruned.0, revision: pruned.1)
+        }
+    }
+
     /// Synchronously flushes pending persistence (for tests).
     public func flush() {
         ioQueue.sync {}
@@ -222,9 +248,16 @@ public final class CallDiagnosticHistory: @unchecked Sendable {
         guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(Stored.self, from: data) else { return }
         let nowWall = wallClockMs()
-        lock.withLock {
+        let pruned: ([Entry], UInt64)? = lock.withLock {
             entries = decoded.entries
+            let before = entries.count
             pruneLocked(nowWallMs: nowWall)
+            guard entries.count != before else { return nil }
+            revision &+= 1
+            return (entries, revision)
+        }
+        if let pruned {
+            persistAsync(pruned.0, revision: pruned.1)
         }
     }
 

@@ -81,8 +81,16 @@ public enum CallsV2CaptureMatcher {
             return reported
         }
         if let currentKey, !peers.contains(where: { $0.id == currentKey.peer }),
-           let peerScope, let replacement = peers.first(where: { $0.peerScope == peerScope }) {
-            return BrowserMeetingKey(peer: replacement.id, tabID: currentKey.tabID)
+           let peerScope {
+            if let replacement = peers.first(where: { $0.peerScope == peerScope }) {
+                return BrowserMeetingKey(peer: replacement.id, tabID: currentKey.tabID)
+            }
+            if case let .profile(instance, _) = peerScope,
+               let replacement = peers.first(where: {
+                   $0.browserInstance == instance && $0.meetings.contains(where: { $0.key.tabID == currentKey.tabID })
+               }) {
+                return BrowserMeetingKey(peer: replacement.id, tabID: currentKey.tabID)
+            }
         }
         return currentKey
     }
