@@ -376,13 +376,14 @@ struct D84InterjectionFixtureTests {
         #expect(result.rows.flatMap(\.members).flatMap(\.wordIndices).sorted() == Array(input.indices))
     }
 
-    @Test func briefTwoWordAcknowledgementSpanningTwoHostFragmentsFoldsInline() throws {
+    @Test(arguments: [Int64(1637), Int64(2010)])
+    func briefTwoWordAcknowledgementSpanningTwoHostFragmentsFoldsInline(_ middleEnd: Int64) throws {
         let input = [
             w("A", 287, 367, "it"),
             w("A", 617, 927, "and,"),
             w("B", 1019, 1289, "Ja,"),
             w("A", 1087, 1337, "uh,"),
-            w("A", 1417, 1637, "because"),
+            w("A", 1417, middleEnd, "because"),
             w("B", 1519, 1979, "oké."),
             w("A", 1637, 1747, "of"),
             w("A", 1997, 2457, "conflicts."),
