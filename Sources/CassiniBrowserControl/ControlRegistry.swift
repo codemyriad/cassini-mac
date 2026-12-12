@@ -241,7 +241,7 @@ public struct BrowserControlRegistry: Sendable {
         let owners = stoppedCalls.retirementConnections
         disconnectedLineages = disconnectedLineages.filter { owners.contains($0.key) }
     }
-    private struct CallContext: Sendable { let call: BrowserCallIdentity; var touched: TimeInterval }
+    private struct CallContext: Sendable { let call: BrowserCallIdentity; var callGeneration: String? = nil; var touched: TimeInterval }
     private var stoppedCalls = UserStoppedCalls()
     private var knownCalls: [BrowserMeetingKey:CallContext] = [:]
     private var captureCalls: [Data:CallContext] = [:]
@@ -389,7 +389,12 @@ public struct BrowserControlRegistry: Sendable {
             }
             if unretiredCaptures.count > UserStoppedCalls.limit, let oldest = unretiredCaptures.min(by:{ $0.value < $1.value })?.key { unretiredCaptures.removeValue(forKey:oldest) }
             captureAuthority[id] = max(captureAuthority[id] ?? 0,peer.connectionOrder)
-            if var original = captureCalls[id] { original.touched = clock(); captureCalls[id] = original; continue }
+            if var original = captureCalls[id] {
+                original.touched = clock()
+                if original.callGeneration == nil { original.callGeneration = capture.callGeneration }
+                captureCalls[id] = original
+                continue
+            }
             let candidates = unboundStarts.filter { $0.value.context.call.instance == peer.peer.browserInstance && $0.value.key.tabID == capture.key.tabID }
             let pending = peer.pending.values.first { $0.request.action == .start && $0.request.key == capture.key }
             let reportedURL = peer.meetings.first(where:{ $0.key == capture.key })?.url
@@ -403,7 +408,8 @@ public struct BrowserControlRegistry: Sendable {
             let requestedURL = pending?.url ?? reportedURL
             if let instance = peer.peer.browserInstance,
                let url = requestedURL ?? peer.meetings.first(where:{ $0.key == capture.key })?.url {
-                bind(id,to:.init(call:.init(instance:instance,tabID:capture.key.tabID,url:url),touched:clock()))
+                let generation = capture.callGeneration ?? pending?.callGeneration ?? peer.meetings.first(where:{ $0.key == capture.key })?.callGeneration ?? knownCalls[capture.key]?.callGeneration
+                bind(id,to:.init(call:.init(instance:instance,tabID:capture.key.tabID,url:url),callGeneration:generation,touched:clock()))
             } else if let context = knownCalls[capture.key] { bind(id,to:context) }
             if captureCalls[id] != nil {
                 if let pending { unboundStarts.removeValue(forKey:pending.request.id) }
@@ -414,7 +420,7 @@ public struct BrowserControlRegistry: Sendable {
     private mutating func bind(_ id: Data, to context: CallContext) {
         guard captureCalls[id] == nil else { return }
         captureCalls[id] = context
-        if captureStops[id] != nil { stoppedCalls.remember(context.call,now:clock()) }
+        if captureStops[id] != nil { stoppedCalls.remember(context.call,callGeneration:context.callGeneration,now:clock()) }
         if captureCalls.count > UserStoppedCalls.limit {
             let candidates = captureCalls.filter { !retainedCaptureIDs.contains($0.key) }
             if let oldest = (candidates.isEmpty ? captureCalls : candidates).min(by:{ $0.value.touched < $1.value.touched })?.key {
@@ -435,11 +441,17 @@ public struct BrowserControlRegistry: Sendable {
             if context == nil, let key {
                 // An issued Start has an immutable URL even if discovery
                 // navigated or its control peer disconnected meanwhile.
-                for start in unboundStarts.values where start.key == key { stoppedCalls.remember(start.context.call,now:clock()) }
+                for start in unboundStarts.values where start.key == key { stoppedCalls.remember(start.context.call,callGeneration:start.context.callGeneration,now:clock()) }
             }
         }
         else { context = key.flatMap { knownCalls[$0] } }
-        if let context { stoppedCalls.remember(context.call,now:clock()) }
+        if let context {
+            let fallbackGeneration = context.callGeneration ?? key.flatMap { key in
+                unboundStarts.values.first(where: { $0.key == key && $0.context.call == context.call })?.context.callGeneration
+                    ?? peers[key.peer]?.pending.values.first(where: { $0.request.key == key && $0.request.action == .start })?.callGeneration
+            }
+            stoppedCalls.remember(context.call,callGeneration:fallbackGeneration,now:clock())
+        }
     }
     private mutating func retireMissing(_ previous: [BrowserCaptureStatus], current: [BrowserCaptureStatus], peer: PeerState) {
         let active = Set(current.compactMap { $0.captureID.map { Data($0.utf8) } })
@@ -527,7 +539,7 @@ public struct BrowserControlRegistry: Sendable {
                     capture.key.tabID == held.request.key.tabID && (capture.recording || capture.stopping) && capture.captureID != nil &&
                     capture.callGeneration.map { Data($0.utf8) == Data(held.callGeneration.utf8) } == true
                 } }.first
-            if !shutdown, let call = held.call, stoppedCalls.contains(call) {
+            if !shutdown, let call = held.call, stoppedCalls.contains(call,callGeneration:held.callGeneration) {
                 heldStarts.removeValue(forKey:id)
                 var outcome = BrowserControlOutcome(requestID:id,key:held.request.key,action:.start,ok:true,error:nil)
                 outcome.userStopped = true
@@ -686,9 +698,10 @@ public struct BrowserControlRegistry: Sendable {
                         // The user stopped the previous call, not this one.
                         if callChanged { stoppedCalls.forget(identity) }
                         let fence = replacementFence(peer)
-                        stoppedCalls.update(identity,absentSince:peer.absentSince[meeting.key.tabID],mayRemove:mayRemoveStops(peer),now:clock(),retiredBy:fence.map { _ in .init(connection:peer.peer.id,lineage:peer.lineage ?? peer.peer.id) },maximumReplacementOrder:fence ?? 0)
+                        stoppedCalls.update(identity,callGeneration:meeting.callGeneration,absentSince:peer.absentSince[meeting.key.tabID],mayRemove:mayRemoveStops(peer),now:clock(),retiredBy:fence.map { _ in .init(connection:peer.peer.id,lineage:peer.lineage ?? peer.peer.id) },maximumReplacementOrder:fence ?? 0)
+                        pruneDisconnectedLineages()
                     }
-                    rememberContext(.init(call:identity,touched:clock()),key:meeting.key)
+                    rememberContext(.init(call:identity,callGeneration:meeting.callGeneration,touched:clock()),key:meeting.key)
                 }
             }
             for tab in incomingTabs { peer.absentSince.removeValue(forKey:tab) }
@@ -728,7 +741,8 @@ public struct BrowserControlRegistry: Sendable {
                 let reports = try Self.pageReports(status,inventory:inventory,interrupted:interrupted,enabled:peer.supportsPageState)
                 if pending.request.action == .start, ok, let instance = peer.peer.browserInstance,
                    let url = pending.url, let capture = captures.first(where:{ $0.key == pending.request.key }), let identity = capture.captureID {
-                    bind(Data(identity.utf8),to:.init(call:.init(instance:instance,tabID:capture.key.tabID,url:url),touched:clock()))
+                    let generation = capture.callGeneration ?? pending.callGeneration ?? peer.meetings.first(where:{ $0.key == pending.request.key })?.callGeneration
+                    bind(Data(identity.utf8),to:.init(call:.init(instance:instance,tabID:capture.key.tabID,url:url),callGeneration:generation,touched:clock()))
                     unboundStarts.removeValue(forKey:requestID)
                 }
                 if pending.request.action == .start, ok,
@@ -850,7 +864,7 @@ public struct BrowserControlRegistry: Sendable {
         // D52.5: the call already has a recording on a lost transport; it is resumed, not started.
         guard !hasLostRecording(meeting) else { throw BrowserControlStateError.busy }
         guard !holdsStart(meeting,peer:peer) else { throw BrowserControlStateError.busy }
-        if automatic, let identity = call(meeting,peer:peer), stoppedCalls.contains(identity) { throw BrowserControlStateError.busy }
+        if automatic, let identity = call(meeting,peer:peer), stoppedCalls.contains(identity,callGeneration:meeting.callGeneration) { throw BrowserControlStateError.busy }
         guard !peer.captures.contains(where:{ $0.key == key }), !peer.pending.values.contains(where:{ $0.request.key == key }) else { throw BrowserControlStateError.busy }
         let request = try Self.command(key,action:.start,independent:true,microphone:microphone,captureLocal:peer.supportsSenderMe,keepOnNavigation:peer.supportsPageState,
                                        callGeneration:peer.supportsMultiStream ? meeting.callGeneration : nil)
@@ -864,7 +878,7 @@ public struct BrowserControlRegistry: Sendable {
                 stoppedCalls.forget(identity) // Only explicit Record can override Stop.
                 pruneDisconnectedLineages()
             }
-            unboundStarts[request.id] = .init(key:key,context:.init(call:identity,touched:clock()))
+            unboundStarts[request.id] = .init(key:key,context:.init(call:identity,callGeneration:meeting.callGeneration,touched:clock()))
             if unboundStarts.count > UserStoppedCalls.limit, let oldest = unboundStarts.min(by:{ $0.value.context.touched < $1.value.context.touched })?.key { unboundStarts.removeValue(forKey:oldest) }
         }
         peers[key.peer] = peer
@@ -884,10 +898,11 @@ public struct BrowserControlRegistry: Sendable {
         if let meeting {
             guard !hasLostRecording(meeting), !holdsStart(meeting,peer:peer) else { throw BrowserControlStateError.busy }
             if automatic, let identity = call(meeting, peer: peer), stoppedCalls.contains(identity) {
-                let callChanged = callID.flatMap { incoming in
+                let generationChanged = stoppedCalls.generationDiffers(for: identity, from: generation)
+                let meetingCallChanged = callID.flatMap { incoming in
                     (meeting.callID ?? meeting.callGeneration).map { Data(incoming.utf8) != Data($0.utf8) }
                 } ?? false
-                if callChanged {
+                if generationChanged || meetingCallChanged {
                     stoppedCalls.forget(identity)
                     pruneDisconnectedLineages()
                 } else {
@@ -908,7 +923,7 @@ public struct BrowserControlRegistry: Sendable {
                 stoppedCalls.forget(identity)
                 pruneDisconnectedLineages()
             }
-            unboundStarts[request.id] = .init(key:key,context:.init(call:identity,touched:clock()))
+            unboundStarts[request.id] = .init(key:key,context:.init(call:identity,callGeneration:generation,touched:clock()))
             if unboundStarts.count > UserStoppedCalls.limit, let oldest = unboundStarts.min(by:{ $0.value.context.touched < $1.value.context.touched })?.key { unboundStarts.removeValue(forKey:oldest) }
         }
         peers[key.peer] = peer
@@ -940,7 +955,10 @@ public struct BrowserControlRegistry: Sendable {
         let originalURL = target.flatMap { captureCalls[Data($0.utf8)]?.call.url }
             ?? peer.pending.values.first(where:{ $0.request.key == key && $0.request.action == .start })?.url
             ?? peer.meetings.first(where:{ $0.key == key })?.url
-        peer.pending[request.id] = .init(request:request,statusRevision:peer.statusRevision,order:peer.commandOrder,stopCaptureID:target,url:originalURL)
+        let stopGeneration = target.flatMap { captureCalls[Data($0.utf8)]?.callGeneration }
+            ?? peer.pending.values.first(where:{ $0.request.key == key && $0.request.action == .start })?.callGeneration
+            ?? peer.meetings.first(where:{ $0.key == key })?.callGeneration
+        peer.pending[request.id] = .init(request:request,statusRevision:peer.statusRevision,order:peer.commandOrder,stopCaptureID:target,url:originalURL,callGeneration:stopGeneration)
         peers[key.peer] = peer
         return request
     }
@@ -953,7 +971,7 @@ public struct BrowserControlRegistry: Sendable {
         for peer in peers.values where peer.reconciled && peer.independent && !peer.callsV2Configured {
             for meeting in peer.meetings where meeting.sourceCount > 0 && (!peer.callEvidence || meeting.heard) && !peer.autoAttempted.contains(meeting.key.tabID) && !peer.requestedStops.contains(meeting.key.tabID) {
                 guard newestOwner(peer,tab:meeting.key.tabID), !hasLostRecording(meeting), !holdsStart(meeting,peer:peer) else { continue }
-                if let identity = call(meeting,peer:peer), stoppedCalls.contains(identity) { continue }
+                if let identity = call(meeting,peer:peer), stoppedCalls.contains(identity,callGeneration:meeting.callGeneration) { continue }
                 keys.append(meeting.key)
             }
         }
@@ -971,11 +989,11 @@ public struct BrowserControlRegistry: Sendable {
         let userInitiated = explicitIntent ?? (reason == .user || reason == .appQuit)
         if userInitiated {
             for id in Set(unretiredCaptures.keys).union(retainedCaptureIDs) { rememberUserStop(captureID:String(data:id,encoding:.utf8)) }
-            for start in unboundStarts.values { stoppedCalls.remember(start.context.call,now:clock()) }
+            for start in unboundStarts.values { stoppedCalls.remember(start.context.call,callGeneration:start.context.callGeneration,now:clock()) }
             for peer in peers.values {
                 guard let instance = peer.peer.browserInstance else { continue }
                 for pending in peer.pending.values where pending.request.action != .reloadTab {
-                    if let url = pending.url { stoppedCalls.remember(.init(instance:instance,tabID:pending.request.key.tabID,url:url),now:clock()) }
+                    if let url = pending.url { stoppedCalls.remember(.init(instance:instance,tabID:pending.request.key.tabID,url:url),callGeneration:pending.callGeneration,now:clock()) }
                 }
             }
         }

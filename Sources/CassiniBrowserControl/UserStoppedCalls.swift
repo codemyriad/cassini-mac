@@ -19,7 +19,7 @@ struct UserStoppedCalls: Sendable {
     static let limit = 256
     static let retention: TimeInterval = 600
     static let reportWindow: TimeInterval = 10
-    private struct Entry: Sendable { let call: BrowserCallIdentity; var touched: TimeInterval; let order: UInt64 }
+    private struct Entry: Sendable { let call: BrowserCallIdentity; let callGeneration: String?; var touched: TimeInterval; let order: UInt64 }
     struct RetirementOwner: Hashable, Sendable { let connection: UUID; let lineage: UUID }
     private struct Retirement: Sendable {
         let entry: Entry
@@ -43,16 +43,17 @@ struct UserStoppedCalls: Sendable {
         }
         for (slot,var value) in retired where priorLive.contains(value.entry.call) {
             let entry = value.entry
-            value = .init(entry:.init(call:entry.call,touched:now,order:entry.order),owner:value.owner,maximumReplacementOrder:value.maximumReplacementOrder)
+            value = .init(entry:.init(call:entry.call,callGeneration:entry.callGeneration,touched:now,order:entry.order),owner:value.owner,maximumReplacementOrder:value.maximumReplacementOrder)
             retired[slot] = value
         }
         for (slot,var entry) in entries where priorLive.contains(entry.call) {
             entry.touched = now; entries[slot] = entry
         }
     }
-    mutating func remember(_ call: BrowserCallIdentity, now: TimeInterval) {
+    mutating func remember(_ call: BrowserCallIdentity, callGeneration: String? = nil, now: TimeInterval) {
         order &+= 1
-        entries[call] = .init(call:call,touched:now,order:order)
+        let effectiveGeneration = callGeneration ?? entries[call]?.callGeneration
+        entries[call] = .init(call:call,callGeneration:effectiveGeneration,touched:now,order:order)
         retired.removeValue(forKey:call)
         bound()
     }
@@ -86,16 +87,29 @@ struct UserStoppedCalls: Sendable {
         guard let entry = entries.removeValue(forKey:call), let owner else { return }
         retired[call] = .init(entry:entry,owner:owner,maximumReplacementOrder:maximumReplacementOrder)
     }
-    func contains(_ call: BrowserCallIdentity) -> Bool {
-        entries[call] != nil
+    func generationDiffers(for call: BrowserCallIdentity, from callGeneration: String?) -> Bool {
+        guard let stopped = entries[call]?.callGeneration, let incoming = callGeneration else { return false }
+        return Data(stopped.utf8) != Data(incoming.utf8)
     }
-    mutating func update(_ call: BrowserCallIdentity, absentSince: TimeInterval?, mayRemove: Bool, now: TimeInterval, retiredBy: RetirementOwner? = nil, maximumReplacementOrder: UInt64 = .max) {
+    func contains(_ call: BrowserCallIdentity, callGeneration: String? = nil) -> Bool {
+        guard let entry = entries[call] else { return false }
+        if let stopped = entry.callGeneration, let incoming = callGeneration,
+           Data(stopped.utf8) != Data(incoming.utf8) {
+            return false
+        }
+        return true
+    }
+    mutating func update(_ call: BrowserCallIdentity, callGeneration: String? = nil, absentSince: TimeInterval?, mayRemove: Bool, now: TimeInterval, retiredBy: RetirementOwner? = nil, maximumReplacementOrder: UInt64 = .max) {
         if mayRemove {
             for key in Array(entries.keys) where key.instance == call.instance && key.tabID == call.tabID && key != call {
                 retire(key,by:retiredBy,maximumReplacementOrder:maximumReplacementOrder)
             }
         }
         guard var entry = entries[call] else { return }
+        if mayRemove, let stopped = entry.callGeneration, let incoming = callGeneration,
+           Data(stopped.utf8) != Data(incoming.utf8) {
+            retire(call,by:retiredBy,maximumReplacementOrder:maximumReplacementOrder); return
+        }
         // Initial discovery can be arbitrarily slow. Only an inventory that
         // previously established presence and then absence starts this clock.
         if mayRemove, let absentSince, min(now-absentSince,now-entry.touched) >= Self.reportWindow {

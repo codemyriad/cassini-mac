@@ -1600,6 +1600,198 @@ import CassiniLibrary
         #expect(manualReq.action == .start)
     }
 
+    @Test func reconnectFirstSnapshotWithNewCallAtSameURLAutoStartsAfterStop() throws {
+        let sharedBrowser = BrowserInstance(pid: 8182, startSeconds: 1_700_000_001)
+        let roomURL = "https://meet.google.com/reconnect-new-call"
+
+        // Part A: Registry-level regression (bound capture + unbound start) where the replacement
+        // peer's first snapshot already reports call B at the same tab and URL as stopped call A.
+        for bindCaptureBeforeStop in [false, true] {
+            var registry = BrowserControlRegistry(clock: { 100 }, instanceAlive: { _ in true })
+            let peer1 = UUID()
+            try registry.connect(.init(id: peer1, role: .control, browser: "Chrome", browserInstance: sharedBrowser))
+            try registry.receive(try JSONSerialization.data(withJSONObject: [
+                "type": "hello", "version": 1,
+                "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]
+            ]), from: peer1)
+            try registry.receive(try JSONSerialization.data(withJSONObject: ["type": "configured", "capabilities": ["calls-v2"]]), from: peer1)
+            try registry.receive(try JSONSerialization.data(withJSONObject: [
+                "type": "meetings", "meetings": [[
+                    "tabId": 18, "title": "Weekly Sync", "url": roomURL,
+                    "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready", "callId": "call-A"
+                ]]
+            ]), from: peer1)
+            try registry.receive(try JSONSerialization.data(withJSONObject: [
+                "type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []
+            ]), from: peer1)
+
+            let key1 = BrowserMeetingKey(peer: peer1, tabID: 18)
+            let startA = try registry.startCallsV2(key1, callID: "call-A", microphone: true, automatic: true)
+            if bindCaptureBeforeStop {
+                try registry.receive(try JSONSerialization.data(withJSONObject: [
+                    "type": "result", "requestId": startA.id, "ok": true,
+                    "status": [
+                        "type": "status", "recording": true, "tabId": 18, "path": NSNull(), "message": "Recording",
+                        "sessions": [[
+                            "tabId": 18, "recording": true, "path": NSNull(), "message": "Recording",
+                            "captureId": "cap-A", "callGeneration": "call-A"
+                        ]]
+                    ]
+                ]), from: peer1)
+                _ = try registry.stop(key1, captureID: "cap-A", userInitiated: true, reason: .user)
+            } else {
+                _ = try registry.stop(key1, userInitiated: true, reason: .user)
+            }
+            _ = registry.disconnect(peer1)
+
+            // Replacement peer connects and its very first meetings snapshot already contains call-B
+            // on the same tab at the same URL.
+            let peer2 = UUID()
+            try registry.connect(.init(id: peer2, role: .control, browser: "Chrome", browserInstance: sharedBrowser))
+            try registry.receive(try JSONSerialization.data(withJSONObject: [
+                "type": "hello", "version": 1,
+                "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]
+            ]), from: peer2)
+            try registry.receive(try JSONSerialization.data(withJSONObject: ["type": "configured", "capabilities": ["calls-v2"]]), from: peer2)
+            try registry.receive(try JSONSerialization.data(withJSONObject: [
+                "type": "meetings", "meetings": [[
+                    "tabId": 18, "title": "Weekly Sync", "url": roomURL,
+                    "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready", "callId": "call-B"
+                ]]
+            ]), from: peer2)
+            try registry.receive(try JSONSerialization.data(withJSONObject: [
+                "type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []
+            ]), from: peer2)
+
+            let key2 = BrowserMeetingKey(peer: peer2, tabID: 18)
+            let startB = try registry.startCallsV2(key2, callID: "call-B", microphone: true, automatic: true)
+            #expect(startB.action == .start)
+            #expect(startB.key == key2)
+            let startBJSON = try JSONParser.parse(startB.data)
+            #expect(startBJSON["callGeneration"]?.string == "call-B")
+        }
+
+        // Part B: End-to-end BrowserControlService regression: stop call-A, lose control link,
+        // join call-B at the same tab/URL before reconnecting; replacement peer's first snapshot
+        // already contains call-B and MUST auto-start it.
+        let root = URL(fileURLWithPath: "/private/tmp/c2-reconn-b-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class Clock: @unchecked Sendable { var ms: UInt64 = 30_000 }
+        let clock = Clock()
+        let received = DispatchSemaphore(value: 0)
+        let disconnected = DispatchSemaphore(value: 0)
+        let diagnostics = CallDiagnosticHistory(storageURL: nil)
+
+        final class State: @unchecked Sendable {
+            let lock = NSLock()
+            var latestPeer: UUID?
+        }
+        let state = State()
+
+        let service = BrowserControlService(
+            changed: { snaps in
+                let becameEmpty = state.lock.withLock { () -> Bool in
+                    let hadPeer = state.latestPeer != nil
+                    state.latestPeer = snaps.last?.id
+                    return hadPeer && snaps.isEmpty
+                }
+                if becameEmpty { disconnected.signal() }
+            },
+            completed: { _, _ in },
+            clock: { clock.ms },
+            received: { _ in received.signal() },
+            requireCallsV2: true,
+            diagnostics: diagnostics
+        )
+        service.setAutoRecord(true, microphone: true)
+        try service.start(root: root)
+        defer { service.stop() }
+
+        func send(_ client: PipeEndpoint, _ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read(_ client: PipeEndpoint) throws -> JSON {
+            try JSONParser.parse(try #require(try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)))
+        }
+        func waitFrame() {
+            #expect(received.wait(timeout: .now() + 3) == .success)
+        }
+
+        var client1: PipeEndpoint? = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(client1!, ["type": "hello", "version": 1, "extensionInstance": "ext-b-1",
+                            "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read(client1!)["type"]?.string == "configure")
+        waitFrame()
+        try send(client1!, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(client1!, ["type": "meetings", "meetings": [[
+            "tabId": 19, "title": "Weekly Sync", "url": roomURL,
+            "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready", "callId": "call-A"
+        ]]])
+        waitFrame()
+        try send(client1!, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        let startCmdA = try read(client1!)
+        #expect(startCmdA["action"]?.string == "start")
+        #expect(startCmdA["callGeneration"]?.string == "call-A")
+        let startReqA = try #require(startCmdA["requestId"]?.string)
+        waitFrame()
+        try send(client1!, [
+            "type": "result", "requestId": startReqA, "ok": true,
+            "status": [
+                "type": "status", "recording": true, "tabId": 19, "path": NSNull(), "message": "Recording",
+                "sessions": [[
+                    "tabId": 19, "recording": true, "path": NSNull(), "message": "Recording",
+                    "captureId": "cap-e2e-A", "callGeneration": "call-A"
+                ]]
+            ]
+        ])
+        waitFrame()
+
+        // User stops call-A.
+        let peer1 = try #require(state.lock.withLock { state.latestPeer })
+        let key1 = BrowserMeetingKey(peer: peer1, tabID: 19)
+        let recID = UUID()
+        service.associateRecording(recID, key: key1, sinceMonotonicMs: 0)
+        clock.ms += 1_000
+        service.stopMeeting(key1, captureID: "cap-e2e-A", userInitiated: true, reason: .user, recordingID: recID)
+        let stopCmdA = try read(client1!)
+        #expect(stopCmdA["action"]?.string == "stop")
+        let stopReqA = try #require(stopCmdA["requestId"]?.string)
+        try send(client1!, [
+            "type": "result", "requestId": stopReqA, "ok": true,
+            "status": ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []]
+        ])
+        waitFrame()
+
+        // Control connection drops; while offline, call-A ends and call-B starts at the same tab/URL.
+        client1?.stop()
+        client1 = nil
+        #expect(disconnected.wait(timeout: .now() + 3) == .success)
+
+        // Replacement peer connects and its first snapshot already reports call-B.
+        let client2 = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        defer { client2.stop() }
+        try send(client2, ["type": "hello", "version": 1, "extensionInstance": "ext-b-2",
+                           "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read(client2)["type"]?.string == "configure")
+        waitFrame()
+        try send(client2, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(client2, ["type": "meetings", "meetings": [[
+            "tabId": 19, "title": "Weekly Sync", "url": roomURL,
+            "sourceCount": 1, "heard": true, "service": "Google Meet", "hook": "ready", "callId": "call-B"
+        ]]])
+        waitFrame()
+        try send(client2, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        let startCmdB = try read(client2)
+        #expect(startCmdB["action"]?.string == "start")
+        #expect(startCmdB["tabId"]?.int == 19)
+        #expect(startCmdB["callGeneration"]?.string == "call-B")
+        waitFrame()
+    }
+
     @Test func reloadContinuationUpdatesGenerationPolicyOwnershipAndResumesAfterTransportLoss() async throws {
         let root = URL(fileURLWithPath: "/private/tmp/c2-reload-res-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
