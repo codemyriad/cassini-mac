@@ -55,6 +55,7 @@ private struct BrowserSourceObservation: Equatable {
         if next != presentation { presentation = next }
     }
     var key: BrowserMeetingKey?
+    var peerScope: BrowserPeerScope?
     var levels: [CaptureSide:Float] = [:]
     var sourceProblem = false
     var displayTitle: String?
@@ -195,20 +196,30 @@ private final class CaptureFiles: @unchecked Sendable {
         DispatchQueue.main.async { self?.replacePeers(peers) }
     },completed:{ [weak self] outcome,automatic in
         DispatchQueue.main.async { self?.completed(outcome,automatic:automatic) }
-    },audio:broker,canStart:{ [files] in files.canStart() },ownership:ownership,requireMultiStream:true,requireCallsV2:true,onCallsV2Action:{ [weak self] key, action in
-        DispatchQueue.main.async { self?.handleCallsV2Action(key, action) }
+    },audio:broker,canStart:{ [files] in files.canStart() },ownership:ownership,requireMultiStream:true,requireCallsV2:true,onCallsV2Action:{ [weak self] key, action, recordingID in
+        DispatchQueue.main.async { self?.handleCallsV2Action(key, action, recordingID: recordingID) }
     })
-    private func handleCallsV2Action(_ key: BrowserMeetingKey, _ action: CallsV2Policy.Action) {
+    private func handleCallsV2Action(_ key: BrowserMeetingKey, _ action: CallsV2Policy.Action, recordingID: UUID? = nil) {
+        let matches: (UUID, LiveCapture) -> Bool = { id, value in
+            CallsV2CaptureMatcher.matchesAction(
+                captureID: id,
+                captureKey: value.key,
+                capturePeerScope: value.peerScope,
+                actionKey: key,
+                actionRecordingID: recordingID,
+                peers: self.peers
+            )
+        }
         switch action {
         case .start, .hold, .continueCall:
             break
         case let .stop(_, reason, _):
             let endReason = CaptureEndReason(rawValue: reason.rawValue) ?? .callEnded
-            for (id, value) in captures where value.key == key && stopping[id] == nil && value.savingSinceMs == nil {
+            for (id, value) in captures where matches(id, value) && stopping[id] == nil && value.savingSinceMs == nil {
                 stop(id, reason: endReason, userInitiated: reason == .user)
             }
         case .discard:
-            for (id, value) in captures where value.key == key {
+            for (id, value) in captures where matches(id, value) {
                 discardStates[id, default: .init()].markAutomaticDiscard(hasRemoteSpeech: value.snapshot.hasRemoteSpeech)
                 if stopping[id] == nil && value.savingSinceMs == nil {
                     stop(id, reason: .callEnded, userInitiated: false)
@@ -487,6 +498,7 @@ private final class CaptureFiles: @unchecked Sendable {
         spectrogram?.update(events:snapshot.manifest.events ?? [])
         captures[id] = .init(owner:owner,input:input,captureID:info.captureID,originUptime:origin,spectrogram:spectrogram,snapshot:snapshot,key:meetingKey,
                              peerKnown:peers.contains { $0.id == meetingKey?.peer })
+        captures[id]?.peerScope = peers.first { $0.id == meetingKey?.peer }?.peerScope
         captures[id]?.captureMode = info.mode
         // The call this recording belongs to, as the Start named it (the broker recorded it first).
         if let generation = info.callGeneration ?? ownership.snapshot.binding(id)?.callGeneration {
@@ -630,7 +642,12 @@ private final class CaptureFiles: @unchecked Sendable {
         microphones = microphones.filter { meetings.contains($0.key) }
         for id in Array(captures.keys) {
             if let value = captures[id] {
-                let key = key(for:value.captureID) ?? value.key; captures[id]?.key = key
+                let previousScope = value.peerScope ?? peers.first { $0.id == value.key?.peer }?.peerScope
+                let key = CallsV2CaptureMatcher.reboundKey(currentKey: value.key, captureID: value.captureID, peerScope: previousScope, peers: peers)
+                captures[id]?.key = key
+                if let resolvedScope = peers.first(where: { $0.id == key?.peer })?.peerScope ?? previousScope {
+                    captures[id]?.peerScope = resolvedScope
+                }
                 if let key, value.associatedDiagnosticKey != key {
                     captures[id]?.associatedDiagnosticKey = key
                     service.associateRecording(id, key: key, sinceMonotonicMs: value.diagnosticsSinceMs)

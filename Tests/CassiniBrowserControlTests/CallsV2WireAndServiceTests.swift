@@ -245,7 +245,7 @@ import CassiniKit
             received: { _ in received.signal() },
             requireCallsV2: true,
             diagnostics: CallDiagnosticHistory(storageURL: nil),
-            onCallsV2Action: { key, action in actionLog.lock.withLock { actionLog.items.append((key, action)) } }
+            onCallsV2Action: { key, action, _ in actionLog.lock.withLock { actionLog.items.append((key, action)) } }
         )
         try service.start(root: root)
         defer { service.stop() }
@@ -344,7 +344,7 @@ import CassiniKit
             received: { _ in received.signal() },
             requireCallsV2: true,
             diagnostics: CallDiagnosticHistory(storageURL: nil),
-            onCallsV2Action: { _, action in
+            onCallsV2Action: { _, action, _ in
                 if case let .start(tabId, _, _, _) = action {
                     startLog.lock.withLock { startLog.startedTabs.append(tabId) }
                 }
@@ -431,7 +431,7 @@ import CassiniKit
             clock: { clock.ms },
             requireCallsV2: true,
             diagnostics: CallDiagnosticHistory(storageURL: nil),
-            onCallsV2Action: { _, action in
+            onCallsV2Action: { _, action, _ in
                 if case .discard = action {
                     box.lock.withLock { box.state.markAutomaticDiscard(hasRemoteSpeech: false) }
                     discardContinuation.yield(())
@@ -879,5 +879,267 @@ import CassiniKit
         let nextEvents = Set(diagnostics.snapshot().map(\.event))
         #expect(nextEvents.contains(.callStarted))
         #expect(nextEvents.contains(.recordingStarted))
+    }
+
+    @Test func nativeOthersFallbackSpeechPreventsFalseStartDiscardThroughFinalization() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cassini-fallback-speech-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class SpeechFlag: @unchecked Sendable {
+            let lock = NSLock()
+            var sawSpeechNotification = false
+        }
+        let flag = SpeechFlag()
+        let capture = try OwnedBrowserCapture(
+            parent: root,
+            title: "Fallback Speech",
+            microphone: true,
+            browser: true,
+            captureLocal: false,
+            managedBrowser: true,
+            changed: { snapshot in
+                if snapshot.hasRemoteSpeech {
+                    flag.lock.withLock { flag.sawSpeechNotification = true }
+                }
+            }
+        )
+
+        // Browser capture fails early before any browser remote audio arrives.
+        try capture.browserLost(atMs: 500, transportAlive: false)
+
+        // Loud native microphone (.me) audio must NEVER count as remote speech.
+        let meWriter = capture.nativeWriter(side: .me)
+        try meWriter.addTrack(id: "mic-1", label: "Mic", kind: "microphone", sampleRate: 48_000, channels: 1)
+        let loud1500 = pcm16Tone(amplitude: pow(10.0, -30.0 / 20.0), durationMs: 1500)
+        try meWriter.appendNative(id: "mic-1", pcm: loud1500, offsetMs: 600)
+        #expect(!capture.snapshot.hasRemoteSpeech)
+
+        // Quiet (-60 dBFS) native system fallback (.others) must NOT count as remote speech.
+        let sysWriter = capture.nativeWriter(side: .others)
+        try sysWriter.addTrack(id: "sys-1", label: "System", kind: "system", sampleRate: 48_000, channels: 1)
+        let quiet1000 = pcm16Tone(amplitude: pow(10.0, -60.0 / 20.0), durationMs: 1000)
+        try sysWriter.appendNative(id: "sys-1", pcm: quiet1000, offsetMs: 600)
+        #expect(!capture.snapshot.hasRemoteSpeech)
+
+        // Audible (-40 dBFS) native system fallback (.others) for >= 1 s latches hasRemoteSpeech.
+        let speech600 = pcm16Tone(amplitude: pow(10.0, -40.0 / 20.0), durationMs: 600)
+        let speech400 = pcm16Tone(amplitude: pow(10.0, -40.0 / 20.0), durationMs: 400)
+        try sysWriter.appendNative(id: "sys-1", pcm: speech600, offsetMs: 1600)
+        #expect(!capture.snapshot.hasRemoteSpeech)
+        try sysWriter.appendNative(id: "sys-1", pcm: speech400, offsetMs: 2200)
+        #expect(capture.snapshot.hasRemoteSpeech)
+
+        // Simulate short (<60 s) call end that requested automatic false-start discard before speech arrived.
+        var discardState = CallsV2DiscardState()
+        discardState.markAutomaticDiscard(hasRemoteSpeech: false)
+
+        try meWriter.finish(problem: nil)
+        try sysWriter.finish(problem: nil)
+        try await capture.finish()
+
+        let finalSnapshot = capture.snapshot
+        #expect(finalSnapshot.phase == .saved)
+        #expect(finalSnapshot.hasRemoteSpeech)
+        #expect(!discardState.shouldTrashOnSave(finalHasRemoteSpeech: finalSnapshot.hasRemoteSpeech),
+                "Audible remote speech recorded through native system fallback must prevent automatic false-start discard")
+    }
+
+    @Test func reconnectReconciliationMeetingsBeforeStatusDeliversStopAndDiscardToOldCapture() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/c2-reconn-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        final class Clock: @unchecked Sendable { var ms: UInt64 = 10_000 }
+        let clock = Clock()
+        let received = DispatchSemaphore(value: 0)
+        let disconnected = DispatchSemaphore(value: 0)
+
+        enum Event {
+            case changed([BrowserControlPeerSnapshot])
+            case action(BrowserMeetingKey, CallsV2Policy.Action, UUID?)
+        }
+        final class Log: @unchecked Sendable {
+            let lock = NSLock()
+            var events: [Event] = []
+            var sawPeer1 = false
+        }
+        let log = Log()
+
+        let service = BrowserControlService(
+            changed: { snaps in
+                var signalDisconnect = false
+                log.lock.withLock {
+                    log.events.append(.changed(snaps))
+                    if !snaps.isEmpty {
+                        log.sawPeer1 = true
+                    } else if log.sawPeer1 {
+                        signalDisconnect = true
+                    }
+                }
+                if signalDisconnect { disconnected.signal() }
+            },
+            completed: { _, _ in },
+            clock: { clock.ms },
+            received: { _ in received.signal() },
+            requireCallsV2: true,
+            diagnostics: CallDiagnosticHistory(storageURL: nil),
+            onCallsV2Action: { key, action, recordingID in
+                log.lock.withLock { log.events.append(.action(key, action, recordingID)) }
+            }
+        )
+        try service.start(root: root)
+        defer { service.stop() }
+        service.setAutoRecord(true, microphone: true)
+
+        func send(_ client: PipeEndpoint, _ obj: [String: Any]) throws {
+            try client.send(try JSONSerialization.data(withJSONObject: obj))
+        }
+        func read(_ client: PipeEndpoint) throws -> JSON {
+            let raw = try client.receive(deadline: DispatchTime.now().uptimeNanoseconds + 3_000_000_000)
+            guard let data = raw else { throw BrowserIPCError.closed }
+            return try JSONParser.parse(data)
+        }
+        func waitFrame() {
+            #expect(received.wait(timeout: .now() + 3) == .success)
+        }
+
+        // Connection 1 starts recording on tab 7.
+        let sharedBrowser = BrowserInstance(pid: 7777, startSeconds: 1_700_000_000)
+        var client1: PipeEndpoint? = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(client1!, ["type": "hello", "version": 1, "extensionInstance": "inst-reconn-1",
+                            "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read(client1!)["type"]?.string == "configure")
+        waitFrame()
+        try send(client1!, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(client1!, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        try send(client1!, ["type": "callStarted", "tabId": 7, "callId": "call-reconn-1"])
+        #expect(try read(client1!)["action"]?.string == "start")
+        waitFrame()
+
+        let peer1Snapshot = try #require(log.lock.withLock {
+            log.events.reversed().compactMap { event -> BrowserControlPeerSnapshot? in
+                if case let .changed(snaps) = event { return snaps.first }
+                return nil
+            }.first
+        })
+        let recID = UUID()
+        let oldKey = BrowserMeetingKey(peer: peer1Snapshot.id, tabID: 7)
+        let oldScope = try #require(peer1Snapshot.peerScope)
+        service.associateRecording(recID, key: oldKey, sinceMonotonicMs: 0)
+
+        // Connection 1 drops (and old audio transport is gone); call ends within 60 s.
+        client1 = nil
+        #expect(disconnected.wait(timeout: .now() + 3) == .success)
+        clock.ms += 5_000
+
+        let eventStartIndex = log.lock.withLock { log.events.count }
+
+        // Replacement connection 2 arrives with meetings BEFORE initial status,
+        // and status reports sessions: [] because the old audio transport is gone.
+        let client2 = try PipeEndpoint(root: root, role: .control, browser: "Chrome", browserInstance: sharedBrowser)
+        try send(client2, ["type": "hello", "version": 1, "extensionInstance": "inst-reconn-1",
+                           "capabilities": ["independent-sessions-v1", "multi-stream-v1", "sender-me-v1", "page-state-v1", "calls-v2"]])
+        #expect(try read(client2)["type"]?.string == "configure")
+        waitFrame()
+        try send(client2, ["type": "configured", "capabilities": ["calls-v2"]])
+        waitFrame()
+        try send(client2, ["type": "meetings", "meetings": []])
+        waitFrame()
+        try send(client2, ["type": "status", "recording": false, "tabId": NSNull(), "path": NSNull(), "message": "Ready", "sessions": []])
+        waitFrame()
+
+        // Replay the FIFO event stream as CaptureCollection does on DispatchQueue.main.
+        let reconnectEvents = log.lock.withLock { Array(log.events[eventStartIndex...]) }
+        var currentPeers: [BrowserControlPeerSnapshot] = []
+        var captureKey: BrowserMeetingKey? = oldKey
+        var capturePeerScope: BrowserPeerScope? = oldScope
+        var sawReconciledSnapshotBeforeActions = false
+        var matchedStop = false
+        var matchedDiscard = false
+        let unrelatedRecID = UUID()
+        let unrelatedKey = BrowserMeetingKey(peer: UUID(), tabID: 7)
+        let unrelatedScope = BrowserPeerScope.profile(sharedBrowser, "inst-other-profile")
+
+        for event in reconnectEvents {
+            switch event {
+            case let .changed(snaps):
+                currentPeers = snaps
+                captureKey = CallsV2CaptureMatcher.reboundKey(
+                    currentKey: captureKey,
+                    captureID: "cap-reconn-1",
+                    peerScope: capturePeerScope,
+                    peers: currentPeers
+                )
+                if let resolved = currentPeers.first(where: { $0.id == captureKey?.peer })?.peerScope {
+                    capturePeerScope = resolved
+                }
+                if !matchedStop && !matchedDiscard && currentPeers.contains(where: { $0.id != peer1Snapshot.id && $0.reconciled }) {
+                    sawReconciledSnapshotBeforeActions = true
+                }
+            case let .action(actionKey, action, actionRecID):
+                #expect(actionKey.peer != peer1Snapshot.id)
+                switch action {
+                case .stop(tabId: 7, reason: .pageGone, atMs: _):
+                    #expect(actionRecID == recID)
+                    #expect(CallsV2CaptureMatcher.matchesAction(
+                        captureID: recID,
+                        captureKey: captureKey,
+                        capturePeerScope: capturePeerScope,
+                        actionKey: actionKey,
+                        actionRecordingID: actionRecID,
+                        peers: currentPeers
+                    ))
+                    // Must also match even if captureKey had not been rebound yet.
+                    #expect(CallsV2CaptureMatcher.matchesAction(
+                        captureID: recID,
+                        captureKey: oldKey,
+                        capturePeerScope: oldScope,
+                        actionKey: actionKey,
+                        actionRecordingID: actionRecID,
+                        peers: currentPeers
+                    ))
+                    // Must never match a different profile on the same tabId.
+                    #expect(!CallsV2CaptureMatcher.matchesAction(
+                        captureID: unrelatedRecID,
+                        captureKey: unrelatedKey,
+                        capturePeerScope: unrelatedScope,
+                        actionKey: actionKey,
+                        actionRecordingID: actionRecID,
+                        peers: currentPeers
+                    ))
+                    matchedStop = true
+                case .discard(tabId: 7, atMs: _):
+                    #expect(actionRecID == recID)
+                    #expect(CallsV2CaptureMatcher.matchesAction(
+                        captureID: recID,
+                        captureKey: captureKey,
+                        capturePeerScope: capturePeerScope,
+                        actionKey: actionKey,
+                        actionRecordingID: actionRecID,
+                        peers: currentPeers
+                    ))
+                    #expect(!CallsV2CaptureMatcher.matchesAction(
+                        captureID: unrelatedRecID,
+                        captureKey: unrelatedKey,
+                        capturePeerScope: unrelatedScope,
+                        actionKey: actionKey,
+                        actionRecordingID: actionRecID,
+                        peers: currentPeers
+                    ))
+                    matchedDiscard = true
+                default:
+                    break
+                }
+            }
+        }
+
+        #expect(sawReconciledSnapshotBeforeActions, "Reconciled peer snapshot must be published before reconnect Stop/Discard actions")
+        #expect(captureKey?.peer != peer1Snapshot.id, "Capture key must rebind to the replacement peer even when status has empty sessions")
+        #expect(matchedStop, "Reconnect reconciliation Stop must match the existing capture")
+        #expect(matchedDiscard, "Reconnect reconciliation Discard must match the existing capture")
     }
 }

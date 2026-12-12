@@ -66,6 +66,40 @@ public struct BrowserCaptureStatus: Equatable, Sendable {
     /// Recording mode reported by the companion ("tracks" or "tab"), when present.
     public var mode: String? = nil
 }
+/// Stable identity of a browser profile's companion extension across control reconnects.
+public enum BrowserPeerScope: Hashable, Sendable {
+    case profile(BrowserInstance, String)
+    case extensionInstance(String)
+}
+
+/// Rebinds and matches live captures against `calls-v2` lifecycle actions across control reconnects.
+public enum CallsV2CaptureMatcher {
+    public static func reboundKey(currentKey: BrowserMeetingKey?, captureID: String, peerScope: BrowserPeerScope?,
+                                  peers: [BrowserControlPeerSnapshot]) -> BrowserMeetingKey? {
+        if let reported = peers.flatMap({ $0.captures + $0.interrupted })
+            .first(where: { $0.captureID.map { Data($0.utf8) == Data(captureID.utf8) } == true })?.key {
+            return reported
+        }
+        if let currentKey, !peers.contains(where: { $0.id == currentKey.peer }),
+           let peerScope, let replacement = peers.first(where: { $0.peerScope == peerScope }) {
+            return BrowserMeetingKey(peer: replacement.id, tabID: currentKey.tabID)
+        }
+        return currentKey
+    }
+
+    public static func matchesAction(captureID: UUID, captureKey: BrowserMeetingKey?, capturePeerScope: BrowserPeerScope?,
+                                     actionKey: BrowserMeetingKey, actionRecordingID: UUID?,
+                                     peers: [BrowserControlPeerSnapshot]) -> Bool {
+        if let actionRecordingID, captureID == actionRecordingID { return true }
+        if captureKey == actionKey { return true }
+        if let captureKey, captureKey.tabID == actionKey.tabID, let capturePeerScope,
+           peers.first(where: { $0.id == actionKey.peer })?.peerScope == capturePeerScope {
+            return true
+        }
+        return false
+    }
+}
+
 public struct BrowserControlPeerSnapshot: Sendable {
     public let id: UUID
     public let browser: String?
@@ -88,6 +122,10 @@ public struct BrowserControlPeerSnapshot: Sendable {
     public var diagnostics = BrowserCompanionDiagnostics()
     public var browserHealth: BrowserCompanionHealth? = nil
     public var healthRevision: UInt64 = 0
+    public var peerScope: BrowserPeerScope? {
+        guard let extensionInstance = diagnostics.extensionInstance else { return nil }
+        return browserInstance.map { .profile($0, extensionInstance) } ?? .extensionInstance(extensionInstance)
+    }
     public var browserRecordableMeetings: [BrowserMeeting] { meetings.filter(\.browserRecordable) }
     public var setupComplete: Bool { reconciled && supportsMultiStream && !diagnostics.filesMissing }
 }

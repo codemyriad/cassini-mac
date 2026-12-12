@@ -83,6 +83,7 @@ public final class OwnedBrowserCapture: @unchecked Sendable {
         let label: String
         let rate: Int, channels: Int
         var registered = false
+        var speechDetector: RemoteSpeechDetector
     }
     private let queue: DispatchQueue
     private let key = DispatchSpecificKey<UInt8>()
@@ -667,7 +668,7 @@ public final class OwnedBrowserCapture: @unchecked Sendable {
             guard reservedNative.contains(side) || recording.manifest.tracks.count + pendingNative < 64 else { throw RecordingError.limit("Too many recording tracks.") }
             reservedNative.remove(side)
             let id = UUID().uuidString.lowercased()
-            nativeSpans[id] = .init(side:side,label:label,rate:rate,channels:channels)
+            nativeSpans[id] = .init(side:side,label:label,rate:rate,channels:channels,speechDetector:RemoteSpeechDetector(sampleRate:rate,channels:channels))
             return id
         }
     }
@@ -694,7 +695,20 @@ public final class OwnedBrowserCapture: @unchecked Sendable {
                                                      boundaryMs:nativeBoundary(span.side).flatMap { $0 < offset ? $0 : nil })],events:events)
                 span.registered = true; nativeSpans[id] = span
             }
-            try recording.appendNative(id:id,pcm:bytes,offsetMs:offset,gapKind:gapKind); publish(force:first)
+            try recording.appendNative(id:id,pcm:bytes,offsetMs:offset,gapKind:gapKind)
+            var forcePublish = first
+            if span.side == .others {
+                let wasSpeech = remoteSpeechMs >= RemoteSpeechDetector.requiredSpeechMs
+                let addedSpeech = span.speechDetector.feed(pcm16LE: bytes)
+                nativeSpans[id] = span
+                if addedSpeech > 0 {
+                    remoteSpeechMs += addedSpeech
+                    if !wasSpeech && remoteSpeechMs >= RemoteSpeechDetector.requiredSpeechMs {
+                        forcePublish = true
+                    }
+                }
+            }
+            publish(force:forcePublish)
             guard let track = recording.manifest.tracks.first(where:{ $0.id == id }), let start = track.startOffsetMs else { return nil }
             return .init(id:id,kind:track.kind,sampleRate:track.sampleRate,channels:track.channels,startOffsetMs:start)
         }

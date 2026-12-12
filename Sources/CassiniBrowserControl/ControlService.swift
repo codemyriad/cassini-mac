@@ -52,8 +52,9 @@ public final class BrowserControlService: @unchecked Sendable {
     private let received: @Sendable (String?) -> Void
     /// D52.5: which calls a recording waits to resume; read on this queue before any Start.
     private let ownership: CallOwnershipStore?
-    /// `calls-v2` lifecycle actions (stop, discard, hold, continue) pushed to the app.
-    private let onCallsV2Action: @Sendable (BrowserMeetingKey, CallsV2Policy.Action) -> Void
+    /// `calls-v2` lifecycle actions (stop, discard, hold, continue) pushed to the app,
+    /// together with the associated recording ID when known for that tab scope.
+    private let onCallsV2Action: @Sendable (BrowserMeetingKey, CallsV2Policy.Action, UUID?) -> Void
     /// 7-day rolling content-free diagnostic transition history.
     public let diagnostics: CallDiagnosticHistory
 
@@ -64,7 +65,7 @@ public final class BrowserControlService: @unchecked Sendable {
                 received: @escaping @Sendable (String?) -> Void = { _ in }, ownership: CallOwnershipStore? = nil,
                 requireMultiStream: Bool = false, requireCallsV2: Bool = false,
                 diagnostics: CallDiagnosticHistory = .shared,
-                onCallsV2Action: @escaping @Sendable (BrowserMeetingKey, CallsV2Policy.Action) -> Void = { _, _ in }) {
+                onCallsV2Action: @escaping @Sendable (BrowserMeetingKey, CallsV2Policy.Action, UUID?) -> Void = { _, _, _ in }) {
         self.changed = changed; self.completed = completed; self.audio = audio; self.canStart = canStart; self.clock = clock; self.received = received
         self.ownership = ownership; self.diagnostics = diagnostics; self.onCallsV2Action = onCallsV2Action
         registry = BrowserControlRegistry(clock:{ TimeInterval(clock())/1000 })
@@ -628,7 +629,7 @@ public final class BrowserControlService: @unchecked Sendable {
                         diagnostics.record(peer: peerID, tabID: tabId, event: .recordingStarted, reason: isAutomatic ? "auto" : "manual")
                     }
                     send([request], automatic: isAutomatic)
-                    onCallsV2Action(meetingKey, action)
+                    onCallsV2Action(meetingKey, action, nil)
                 } else {
                     callsPolicies[s]?.clearRecording(tabId: tabId)
                     if !suppressDiagnostics {
@@ -647,7 +648,7 @@ public final class BrowserControlService: @unchecked Sendable {
                         send([request])
                     }
                 }
-                onCallsV2Action(meetingKey, action)
+                onCallsV2Action(meetingKey, action, recID)
                 terminatedTabs.insert(tabId)
             case let .discard(tabId, _):
                 let meetingKey = BrowserMeetingKey(peer: peerID, tabID: tabId)
@@ -655,7 +656,7 @@ public final class BrowserControlService: @unchecked Sendable {
                 if !suppressDiagnostics && !isDiscarded(scope: s, tabID: tabId, callID: nil, recordingID: recID) {
                     diagnostics.record(peer: peerID, tabID: tabId, event: .discarded, reason: "falseStart", recordingID: recID)
                 }
-                onCallsV2Action(meetingKey, action)
+                onCallsV2Action(meetingKey, action, recID)
                 terminatedTabs.insert(tabId)
             case let .hold(tabId, _):
                 let meetingKey = BrowserMeetingKey(peer: peerID, tabID: tabId)
@@ -663,14 +664,14 @@ public final class BrowserControlService: @unchecked Sendable {
                 if !suppressDiagnostics && !isDiscarded(scope: s, tabID: tabId, callID: nil, recordingID: recID) {
                     diagnostics.record(peer: peerID, tabID: tabId, event: .reloadHeld, reason: "reloaded", recordingID: recID)
                 }
-                onCallsV2Action(meetingKey, action)
+                onCallsV2Action(meetingKey, action, recID)
             case let .continueCall(tabId, _, _):
                 let meetingKey = BrowserMeetingKey(peer: peerID, tabID: tabId)
                 let recID = recordingID(for: peerID, tabID: tabId, explicit: recordingIDOverride)
                 if !suppressDiagnostics && !isDiscarded(scope: s, tabID: tabId, callID: nil, recordingID: recID) {
                     diagnostics.record(peer: peerID, tabID: tabId, event: .reloadContinued, reason: "callStarted", recordingID: recID)
                 }
-                onCallsV2Action(meetingKey, action)
+                onCallsV2Action(meetingKey, action, recID)
             }
         }
         for tabId in terminatedTabs where callsPolicies[s]?.recordings[tabId] == nil {
@@ -689,6 +690,9 @@ public final class BrowserControlService: @unchecked Sendable {
         registry.setRetainedCaptureIDs(audio?.retainedCaptureIDs ?? [])
         send(registry.drainStops())
         refreshLostCalls()
+        // Publish reconciled peer snapshots before emitting reconnect reconciliation actions
+        // so CaptureCollection rebinds live captures onto replacement peer UUIDs first.
+        if !pendingMeetingsReconcile.isEmpty { publish() }
         reconcileCallsV2()
         if autoRecord && canStart() { send(registry.automaticStarts(microphone:microphone),automatic:true) }
         publish()
