@@ -133,7 +133,7 @@ try {
   // Production defaults. D68.1 (protocol #54, extension 0.2.13) keeps each capture context's output
   // non-silent, so Chromium never moves it onto the slow timer that broke this test on hosted Macs.
   // The clock and load evidence below stays, so a regression shows its rate.
-  const callArgs = ['--autoplay-policy=no-user-gesture-required', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns'];
+  const callArgs = ['--autoplay-policy=no-user-gesture-required', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'];
   try { await writeFile(path.join(out, 'audio-devices.json'), execFileSync('system_profiler', ['SPAudioDataType', '-json'], { encoding: 'utf8' })); } catch {}
   // The app first, so its control pipe root is served when the extension's control host connects.
   const started = new Promise((resolve, reject) => { ready = { resolve, reject }; });
@@ -153,6 +153,23 @@ try {
   await enableFixtureSite(context, EXTENSION, url);
   const meeting = await context.newPage();
   await meeting.goto(`${url}/meeting`);
+  // Extension 0.2.43+ (hook revision 4) requires microphone provenance for Me sources.
+  // Attach a zero-gain fake getUserMedia source to the meeting page's WebAudio destinations
+  // so connectReceiveSlots' localTone keeps its exact 440 Hz tone with real mic provenance.
+  await meeting.evaluate(async () => {
+    const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    window.__cassiniTestMic = micStream;
+    const orig = AudioContext.prototype.createMediaStreamDestination;
+    AudioContext.prototype.createMediaStreamDestination = function (...args) {
+      const dest = orig.apply(this, args);
+      const src = this.createMediaStreamSource(micStream);
+      const gain = this.createGain();
+      gain.gain.value = 0;
+      src.connect(gain);
+      gain.connect(dest);
+      return dest;
+    };
+  });
   const browserPid = browserProcess();
   // Evidence: each page's audio render clock against wall time, sampled every 2 s (a sampler,
   // never a wait). A rate under 1 is a stalling output device.
