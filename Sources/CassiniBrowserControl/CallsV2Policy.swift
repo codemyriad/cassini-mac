@@ -84,6 +84,10 @@ public struct CallsV2Policy: Sendable {
         suppressed.contains(.init(tabId: tabId, callId: callId))
     }
 
+    public mutating func suppress(tabId: Int, callId: String) {
+        suppressed.insert(.init(tabId: tabId, callId: callId))
+    }
+
     public func nextDeadlineMs() -> Int64? {
         recordings.values.compactMap(\.holdDeadlineMs).min()
     }

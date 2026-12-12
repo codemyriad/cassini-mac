@@ -217,8 +217,15 @@ private final class CaptureFiles: @unchecked Sendable {
             )
         }
         switch action {
-        case .start, .hold, .continueCall:
+        case .start, .hold:
             break
+        case let .continueCall(_, callID, _):
+            var continued = false
+            for (id, value) in captures where matches(id, value) && stopping[id] == nil && value.savingSinceMs == nil {
+                continueCapture(id, key: key, callGeneration: callID)
+                continued = true
+            }
+            if continued { poll() }
         case let .stop(_, reason, _):
             let endReason = CaptureEndReason(rawValue: reason.rawValue) ?? .callEnded
             for (id, value) in captures where matches(id, value) && stopping[id] == nil && value.savingSinceMs == nil {
@@ -876,6 +883,29 @@ private final class CaptureFiles: @unchecked Sendable {
                 }
             }
         }
+    }
+    private func continueCapture(_ id: UUID, key: BrowserMeetingKey, callGeneration: String) {
+        guard let value = captures[id] else { return }
+        if value.key != key {
+            captures[id]?.key = key
+            if let resolvedPeer = peers.first(where: { $0.id == key.peer }) {
+                if let resolvedScope = resolvedPeer.peerScope {
+                    captures[id]?.peerScope = resolvedScope
+                }
+                if resolvedPeer.callsV2Configured {
+                    captures[id]?.usesCallsV2 = true
+                    captures[id]?.callPolicy.suppressLegacyTermination = true
+                }
+            }
+            if value.associatedDiagnosticKey != key {
+                captures[id]?.associatedDiagnosticKey = key
+                service.associateRecording(id, key: key, sinceMonotonicMs: value.diagnosticsSinceMs)
+            }
+        }
+        captures[id]?.callGeneration = callGeneration
+        captures[id]?.callPolicy.continueCall(callGeneration: callGeneration)
+        broker.expectResume(value.owner, callGeneration: nil)
+        feedOwnership(id)
     }
     private func bindStandIn(_ id: UUID, callGeneration: String) {
         guard captures[id]?.callGeneration == nil else { return }

@@ -874,6 +874,7 @@ public struct BrowserControlRegistry: Sendable {
     /// `meetings` snapshot, or popup `recordRequest`), even if `callStarted` arrived
     /// before the `meetings` snapshot that reflects it.
     public mutating func startCallsV2(_ key: BrowserMeetingKey, callID: String?, microphone: Bool, automatic: Bool) throws -> BrowserControlRequest {
+        expireRememberedStops()
         guard var peer = peers[key.peer], !peer.superseded else { throw BrowserControlStateError.unavailable }
         guard peer.reconciled, peer.callsV2Configured else { throw BrowserControlStateError.notReconciled }
         guard peer.independent, !requireMultiStream || peer.supportsMultiStream else { throw BrowserControlStateError.incompatible }
@@ -882,6 +883,17 @@ public struct BrowserControlRegistry: Sendable {
         let generation = callID ?? meeting?.callID ?? meeting?.callGeneration
         if let meeting {
             guard !hasLostRecording(meeting), !holdsStart(meeting,peer:peer) else { throw BrowserControlStateError.busy }
+            if automatic, let identity = call(meeting, peer: peer), stoppedCalls.contains(identity) {
+                let callChanged = callID.flatMap { incoming in
+                    (meeting.callID ?? meeting.callGeneration).map { Data(incoming.utf8) != Data($0.utf8) }
+                } ?? false
+                if callChanged {
+                    stoppedCalls.forget(identity)
+                    pruneDisconnectedLineages()
+                } else {
+                    throw BrowserControlStateError.busy
+                }
+            }
         }
         guard !peer.captures.contains(where:{ $0.key == key }), !peer.pending.values.contains(where:{ $0.request.key == key }) else { throw BrowserControlStateError.busy }
         let request = try Self.command(key,action:.start,independent:true,microphone:microphone,captureLocal:peer.supportsSenderMe,keepOnNavigation:peer.supportsPageState,

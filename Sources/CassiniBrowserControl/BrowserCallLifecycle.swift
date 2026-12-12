@@ -82,6 +82,15 @@ public struct BrowserCallPolicy: Sendable {
         self.suppressLegacyTermination = suppressLegacyTermination
     }
 
+    /// `calls-v2`: a reload-held recording continues into a new call on the same tab.
+    /// Adopts the new call generation and clears any prior resume-ask latch so audio
+    /// recovery can resume onto the continued call if the transport is lost.
+    public mutating func continueCall(callGeneration: String) {
+        self.callGeneration = callGeneration
+        askedOn = nil
+        heldAsk = nil
+    }
+
     /// D49: a native stand-in that asked a call to resume it stays a plain native recording
     /// until the take-over commits (othersSource callConnected). While it is pending, browser
     /// loss, fallback, policy stops and call-change termination do not apply to it; once the
