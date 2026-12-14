@@ -205,7 +205,19 @@ final class TranscriptTextView: NSTextView {
         guard let line = fragment.textLineFragment(forVerticalOffset: local.y, requiresExactMatch: true) else { return nil }
         let bounds = line.typographicBounds
         guard local.x >= bounds.minX - 2, local.x <= bounds.maxX + 2 else { return nil }
-        let ci = line.characterIndex(for: local)
+        var ci = line.characterIndex(for: local)
+        let lineRange = line.characterRange
+        // TextKit 2's characterIndex(for:) snaps to the nearest caret boundary, so clicking the
+        // right half of a glyph returns the following character. Between adjacent CJK words with
+        // no space, step back to the character whose span actually contains local.x.
+        if ci > lineRange.location {
+            let prev = ci - 1
+            let prevX = line.locationForCharacter(at: prev).x
+            let currX = ci < NSMaxRange(lineRange) ? line.locationForCharacter(at: ci).x : bounds.maxX
+            if prevX <= local.x && local.x < currX {
+                ci = prev
+            }
+        }
         let base = lm.offset(from: lm.documentRange.location, to: elementRange.location)
         let index = base + ci
         guard let storage = textStorage, index >= 0, index < storage.length else { return nil }

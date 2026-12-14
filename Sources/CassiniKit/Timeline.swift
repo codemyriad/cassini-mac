@@ -127,14 +127,23 @@ public struct Timeline: Sendable {
     }
     /// Copy and preview text keep short interjections inline, with no lost words.
     public func text(_ turn: Turn, names: [String:String] = [:], aside: (String,String) -> String = { $0 + ": " + $1 }) -> String {
-        var pieces: [String] = []
+        var result = ""
+        var previousWord: String?
         for (position,index) in turn.words.enumerated() {
-            pieces.append(words[index].text)
+            let piece = words[index].text
+            if !result.isEmpty {
+                result += previousWord.map { TranscriptText.wordSeparator(between: $0, and: piece) } ?? " "
+            }
+            result += piece
+            previousWord = piece
             for chip in turn.interjections where chip.anchor == position {
-                pieces.append("(" + aside(names[chip.speaker] ?? chip.speaker,chip.words.map { words[$0].text }.joined(separator:" ")) + ")")
+                let chipText = TranscriptText.join(chip.words.map { words[$0].text })
+                if !result.isEmpty { result += " " }
+                result += "(" + aside(names[chip.speaker] ?? chip.speaker, chipText) + ")"
+                previousWord = nil
             }
         }
-        return pieces.joined(separator:" ")
+        return result
     }
 
     /// Turns with hidden speakers removed. A visible interjection inside a hidden turn becomes a

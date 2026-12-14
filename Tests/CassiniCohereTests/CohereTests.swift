@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
+import CryptoKit
 import Testing
 @testable import CassiniCohere
 import CassiniModels
@@ -215,5 +216,45 @@ struct CohereTests {
         #expect(!engine.usesMetal)
         #expect(engine.runtimeIdentity == runtimeA)
         #expect(engine.cacheModelIdentity == arm64CPU)
+    }
+
+    @Test func pinnedAutoCJKPatchDigestMatchesPinsJson() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let pinsData = try Data(contentsOf: root.appendingPathComponent("Cohere/pins.json"))
+        let pins = try #require(JSONSerialization.jsonObject(with: pinsData) as? [String: Any])
+        let patches = try #require(pins["patches"] as? [[String: String]])
+        let autoCJK = try #require(patches.first { $0["name"] == "transcribe-auto-cjk.patch" })
+        let patchURL = root.appendingPathComponent("Cohere/transcribe-auto-cjk.patch")
+        let patchData = try Data(contentsOf: patchURL)
+        let actualSHA = SHA256.hash(data: patchData).map { String(format: "%02x", $0) }.joined()
+        #expect(actualSHA == autoCJK["sha256"])
+    }
+
+    @Test func mixedEnglishMandarinWordsPreserveOrderAndPrecision() throws {
+        // Segment-local timestamps stay within the 30 s VAD segment window.
+        let backend = StubCohereBackend(output: .init(
+            text: "lunch. 越南一碗面。鸡肉 co-working",
+            words: [
+                .init(text: "lunch.", t0Ms: 1_408, t1Ms: 1_888),
+                .init(text: "越", t0Ms: 5_136, t1Ms: 5_280),
+                .init(text: "南", t0Ms: 5_280, t1Ms: 5_456),
+                .init(text: "一", t0Ms: 6_576, t1Ms: 6_720),
+                .init(text: "碗", t0Ms: 6_720, t1Ms: 6_880),
+                .init(text: "面。", t0Ms: 6_880, t1Ms: 7_136),
+                .init(text: "鸡", t0Ms: 15_526, t1Ms: 15_780),
+                .init(text: "肉", t0Ms: 15_780, t1Ms: 16_336),
+                .init(text: "co-working", t0Ms: 16_500, t1Ms: 17_100),
+            ]
+        ))
+        let engine = CohereEngine(backend: backend, threads: 4, useMetal: false, defaultLanguage: nil)
+        let transcript = try engine.transcribe(samples: [Float](repeating: 0.01, count: 16_000))
+        #expect(transcript.language == "und")
+        let words = try #require(transcript.words)
+        #expect(words.map(\.word) == ["lunch.", "越", "南", "一", "碗", "面。", "鸡", "肉", "co-working"])
+        #expect(words.map(\.start) == [1.408, 5.136, 5.280, 6.576, 6.720, 6.880, 15.526, 15.780, 16.500])
+        #expect(words.map(\.end) == [1.888, 5.280, 5.456, 6.720, 6.880, 7.136, 15.780, 16.336, 17.100])
     }
 }

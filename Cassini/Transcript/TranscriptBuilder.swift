@@ -117,10 +117,14 @@ enum TranscriptBuilder {
             for j in chipsBefore { appendChip(j, host: turn.id, to: out, &layout, timeline: timeline, label: label, style: body) }
             let bodyText = turn.words.map { timeline.words[$0].text }
             var bodyWords: [Int] = []
+            var previousWord: String?
             for (k, wordIndex) in turn.words.enumerated() {
                 if !bodyText[k].isEmpty {
                     if !bodyWords.isEmpty || !chipsBefore.isEmpty {
-                        out.append(NSAttributedString(string: " ", attributes: [.font: bodyFont, .paragraphStyle: body]))
+                        let sep = previousWord.map { TranscriptText.wordSeparator(between: $0, and: bodyText[k]) } ?? " "
+                        if !sep.isEmpty {
+                            out.append(NSAttributedString(string: sep, attributes: [.font: bodyFont, .paragraphStyle: body]))
+                        }
                     }
                     let w = timeline.words[wordIndex]
                     let loc = out.length
@@ -136,9 +140,11 @@ enum TranscriptBuilder {
                     layout.wordRanges[wordIndex] = NSRange(location: loc, length: out.length - loc)
                     layout.displayTurnOfWord[wordIndex] = turn.id
                     bodyWords.append(wordIndex)
+                    previousWord = bodyText[k]
                 }
                 for j in turn.interjections where j.anchor == k {
                     appendChip(j, host: turn.id, to: out, &layout, timeline: timeline, label: label, style: body)
+                    previousWord = nil
                 }
             }
             out.append(NSAttributedString(string: "\n", attributes: [.font: bodyFont, .paragraphStyle: body]))
@@ -153,7 +159,7 @@ enum TranscriptBuilder {
     private static func appendChip(_ j: Interjection, host: Int, to out: NSMutableAttributedString, _ layout: inout TranscriptLayout,
                                    timeline: Timeline, label: (String) -> String, style: NSParagraphStyle) {
         guard !j.words.isEmpty else { return }
-        let words = j.words.map { timeline.words[$0].text }.joined(separator: " ")
+        let words = TranscriptText.join(j.words.map { timeline.words[$0].text })
         guard !words.isEmpty else { return }
         let chipIndex = layout.chips.count
         out.append(NSAttributedString(string: " ", attributes: [.font: bodyFont, .paragraphStyle: style]))
@@ -167,7 +173,7 @@ enum TranscriptBuilder {
         out.append(NSAttributedString(string: words + template.dropFirst().joined(separator:marker) + ")", attributes: [
             .font: chipFont, .foregroundColor: CassiniTheme.nsInk2, .paragraphStyle: style,
             .cassiniChip: chipIndex, .cursor: NSCursor.pointingHand, .baselineOffset: 0.5,
-            .toolTip: "\(label(j.speaker)) at \(formatClock(j.startMs)): \(j.words.map { timeline.words[$0].text }.joined(separator: " "))",
+            .toolTip: "\(label(j.speaker)) at \(formatClock(j.startMs)): \(words)",
         ]))
         layout.chips.append(ChipInfo(range: NSRange(location: loc, length: out.length - loc), speaker: j.speaker,
                                      words: j.words, startMs: j.startMs))

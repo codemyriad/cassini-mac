@@ -8,6 +8,12 @@
     "url": "https://codeload.github.com/handy-computer/transcribe.cpp/tar.gz/fcdf11ce393741db1bf7a84c9d3b6d74c6684866",
     "sha256": "2549f11a50447b95db742844b0c1f7c9eb4a9fa9408aa23ff800e34aa7a1a8a2"
   },
+  "patches": [
+    {
+      "name": "transcribe-auto-cjk.patch",
+      "sha256": "04119f1b41e0629a9872b724080c2f8470c9ccac3e14be702b3b05d64df662c0"
+    }
+  ],
   "architectures": [
     "arm64",
     "x86_64"

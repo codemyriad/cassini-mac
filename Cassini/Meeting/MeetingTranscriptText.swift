@@ -15,7 +15,7 @@ struct MeetingTranscriptText: NSViewRepresentable {
         var speakerInk: NSColor? = nil
         var speakerWash: NSColor? = nil
         /// D55.1 meeting.turn.aside: the visible text and accessible label.
-        var label: String { "(" + UXText.text("meeting.turn.aside",["name":name,"text":items.map(\.text).joined(separator:" ")]) + ")" }
+        var label: String { "(" + UXText.text("meeting.turn.aside",["name":name,"text":TranscriptText.join(items.map(\.text))]) + ")" }
     }
     let items: [LibraryTranscriptItem]
     var asides: [Aside] = []
@@ -128,25 +128,34 @@ struct MeetingTranscriptText: NSViewRepresentable {
                 }
                 if index < parts.count - 1 {
                     for (position,item) in aside.items.enumerated() {
-                        if position > 0 { result.append(NSAttributedString(string: " ", attributes: plain)) }
+                        if position > 0 {
+                            let sep = TranscriptText.wordSeparator(between: aside.items[position - 1].text, and: item.text)
+                            if !sep.isEmpty { result.append(NSAttributedString(string: sep, attributes: plain)) }
+                        }
                         result.append(word(item, size: 11.5, chip:tint,listening:aside.listeningWords.contains(position)))
                     }
                 }
             }
             return result
         }
+        var previousWord: String?
         for (index,item) in items.enumerated() {
             if text.length > 0 {
-                var attributes: [NSAttributedString.Key:Any] = [:]
-                if listeningWords.contains(index-1), listeningWords.contains(index) {
-                    attributes[.cassiniListenCurrent] = true
-                    attributes[.backgroundColor] = CassiniTheme.nsAccent.withAlphaComponent(0.08)
+                let sep = previousWord.map { TranscriptText.wordSeparator(between: $0, and: item.text) } ?? " "
+                if !sep.isEmpty {
+                    var attributes: [NSAttributedString.Key:Any] = [:]
+                    if listeningWords.contains(index-1), listeningWords.contains(index) {
+                        attributes[.cassiniListenCurrent] = true
+                        attributes[.backgroundColor] = CassiniTheme.nsAccent.withAlphaComponent(0.08)
+                    }
+                    text.append(NSAttributedString(string:sep,attributes:attributes))
                 }
-                text.append(NSAttributedString(string:" ",attributes:attributes))
             }
             text.append(word(item, size:13,listening:listeningWords.contains(index)))
+            previousWord = item.text
             for aside in asides where aside.after == index {
                 text.append(NSAttributedString(string: " ")); text.append(chip(aside))
+                previousWord = nil
             }
         }
         for range in findRanges where range.location >= 0 && range.length > 0 && NSMaxRange(range) <= text.length {
@@ -279,18 +288,20 @@ final class MeetingTurnTextView: NSTextView {
         }
         super.keyDown(with:event)
     }
+    func characterIndex(at point: NSPoint) -> Int? {
+        guard let container = textContainer, let layout = layoutManager, textStorage != nil else { return nil }
+        let local = NSPoint(x: point.x-textContainerOrigin.x, y: point.y-textContainerOrigin.y)
+        let glyph = layout.glyphIndex(for: local, in: container)
+        guard glyph < layout.numberOfGlyphs,
+              layout.boundingRect(forGlyphRange: NSRange(location: glyph,length: 1), in: container).contains(local) else { return nil }
+        return layout.characterIndexForGlyph(at: glyph)
+    }
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         super.mouseDown(with: event)
         guard event.clickCount == 1, selectedRange().length == 0 else { return }
         let up = convert(window?.mouseLocationOutsideOfEventStream ?? event.locationInWindow, from: nil)
-        guard hypot(up.x-point.x,up.y-point.y) < 4,
-              let container = textContainer, let layout = layoutManager, textStorage != nil else { return }
-        let local = NSPoint(x: point.x-textContainerOrigin.x, y: point.y-textContainerOrigin.y)
-        let glyph = layout.glyphIndex(for: local, in: container)
-        guard glyph < layout.numberOfGlyphs,
-              layout.boundingRect(forGlyphRange: NSRange(location: glyph,length: 1), in: container).contains(local) else { return }
-        let character = layout.characterIndexForGlyph(at: glyph)
+        guard hypot(up.x-point.x,up.y-point.y) < 4, let character = characterIndex(at: point) else { return }
         seekAtCharacter(character)
     }
     @objc private func invokeMarkMoment() {
@@ -481,6 +492,67 @@ extension MeetingTranscriptText {
             if let enter = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:.shift,timestamp:0,windowNumber:0,context:nil,characters:"\r",charactersIgnoringModifiers:"\r",isARepeat:false,keyCode:36) {
                 report["inlineButtonShiftReturnPlaysHost"] = button.handlePlaybackKey(enter) && played == playedBeforeButtonChecks+1
             }
+        }
+        // D-1482: wrapped mixed English–Mandarin click-to-seek (left & right halves of glyphs)
+        // and playback highlighting for both fine-grained and existing coarse transcripts.
+        do {
+            let mixed: [LibraryTranscriptItem] = [
+                .init(speaker:"a",startMs:15_408,endMs:15_888,text:"lunch."),
+                .init(speaker:"a",startMs:29_136,endMs:29_280,text:"越"),
+                .init(speaker:"a",startMs:29_280,endMs:29_456,text:"南"),
+                .init(speaker:"a",startMs:30_576,endMs:30_720,text:"一"),
+                .init(speaker:"a",startMs:30_720,endMs:30_880,text:"碗"),
+                .init(speaker:"a",startMs:30_880,endMs:31_136,text:"面。"),
+                .init(speaker:"a",startMs:39_526,endMs:39_780,text:"鸡"),
+                .init(speaker:"a",startMs:39_780,endMs:40_336,text:"肉"),
+                .init(speaker:"a",startMs:40_500,endMs:41_100,text:"co-working"),
+            ]
+            var mixedSought = -1
+            let mixedView = makeView(); mixedView.frame = NSRect(x:0,y:0,width:110,height:160)
+            let mixedRender = MeetingTranscriptText(items:mixed,positionMs:29_200,seek:{ mixedSought = $0 })
+            mixedRender.update(mixedView)
+            mixedView.textContainer?.containerSize = NSSize(width:110,height:CGFloat.greatestFiniteMagnitude)
+            mixedView.layoutManager?.ensureLayout(for: mixedView.textContainer!)
+            let mixedStorage = mixedView.textStorage!, mixedText = mixedStorage.string as NSString
+            let textMatches = mixedStorage.string == "lunch. 越南一碗面。鸡肉 co-working"
+            var hitTestOK = textMatches
+            if let lm = mixedView.layoutManager, let tc = mixedView.textContainer {
+                let targets: [(String, Int)] = [("lunch.", 15_408), ("越", 29_136), ("南", 29_280), ("一", 30_576), ("碗", 30_720), ("面。", 30_880), ("鸡", 39_526), ("肉", 39_780)]
+                for (token, expectedMs) in targets {
+                    let r = mixedText.range(of: token)
+                    guard r.location != NSNotFound else { hitTestOK = false; break }
+                    let g = lm.glyphRange(forCharacterRange: NSRange(location: r.location, length: 1), actualCharacterRange: nil)
+                    let rect = lm.boundingRect(forGlyphRange: g, in: tc).offsetBy(dx: mixedView.textContainerOrigin.x, dy: mixedView.textContainerOrigin.y)
+                    for frac: CGFloat in [0.25, 0.75] {
+                        let pt = NSPoint(x: rect.minX + rect.width * frac, y: rect.midY)
+                        mixedSought = -1
+                        if let ch = mixedView.characterIndex(at: pt) { mixedView.seekAtCharacter(ch) }
+                        if mixedSought != expectedMs { hitTestOK = false }
+                    }
+                }
+            } else { hitTestOK = false }
+            let yueLoc = mixedText.range(of:"越").location
+            let nanLoc = mixedText.range(of:"南").location
+            let highlightOK = yueLoc != NSNotFound && nanLoc != NSNotFound
+                && (mixedStorage.attribute(.backgroundColor, at: yueLoc, effectiveRange: nil) as? NSColor) == CassiniTheme.nsHighlight
+                && (mixedStorage.attribute(.backgroundColor, at: nanLoc, effectiveRange: nil) as? NSColor) == nil
+            report["mixedScriptWrappedMandarinSeekAndHighlight"] = hitTestOK && highlightOK
+
+            let coarse: [LibraryTranscriptItem] = [
+                .init(speaker:"a",startMs:15_408,endMs:15_888,text:"lunch."),
+                .init(speaker:"a",startMs:28_336,endMs:41_696,text:"越南一碗面。鸡肉"),
+            ]
+            let coarseView = makeView(); coarseView.frame = NSRect(x:0,y:0,width:110,height:120)
+            MeetingTranscriptText(items:coarse,positionMs:35_000,seek:{ mixedSought = $0 }).update(coarseView)
+            coarseView.textContainer?.containerSize = NSSize(width:110,height:CGFloat.greatestFiniteMagnitude)
+            coarseView.layoutManager?.ensureLayout(for: coarseView.textContainer!)
+            let coarseText = (coarseView.textStorage?.string ?? "") as NSString
+            let jiLoc = coarseText.range(of:"鸡").location
+            mixedSought = -1
+            if jiLoc != NSNotFound { coarseView.seekAtCharacter(jiLoc) }
+            let coarseHighlight = jiLoc != NSNotFound
+                && (coarseView.textStorage?.attribute(.backgroundColor, at: jiLoc, effectiveRange: nil) as? NSColor) == CassiniTheme.nsHighlight
+            report["coarseMandarinSpanSeekAndHighlight"] = mixedSought == 28_336 && coarseHighlight
         }
         return report
     }
