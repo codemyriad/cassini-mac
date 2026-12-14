@@ -167,6 +167,7 @@ public struct CompiledTranscript: Equatable, Sendable {
 
 public enum SummaryHarnessError: Error, Equatable, Sendable {
     case insufficientContextBudget(ctxSize: Int, requiredTokens: Int)
+    case compressionBudgetExceeded(estimatedTokens: Int, tokenBudget: Int)
 }
 
 public enum TranscriptCompiler {
@@ -385,13 +386,18 @@ public enum TranscriptCompiler {
             )
         }
 
-        let trimmed = trimToTokenBudget(cleaned, maxTokens: safeBudget, countTokens: counter)
+        let compressedText = try TranscriptCompressor.compressPreservingDecisions(
+            cleaned,
+            tokenBudget: safeBudget,
+            countTokens: counter,
+            language: lang
+        )
         return CompiledTranscript(
-            text: trimmed,
+            text: compressedText,
             speakers: speakers,
             language: lang,
             languageName: langName,
-            estimatedTokens: counter(trimmed),
+            estimatedTokens: counter(compressedText),
             compressed: true,
             originalEstimatedTokens: originalTokens
         )
@@ -716,10 +722,13 @@ public enum SummaryHarness {
         }
 
         // Source transcript always takes strict priority over the failed draft.
-        let sourceText = TranscriptCompiler.trimToTokenBudget(
+        // Shrink or omit the failed draft before compressing any source evidence,
+        // and use protection-aware compression if the transcript itself overflows.
+        let sourceText = try TranscriptCompressor.compressPreservingDecisions(
             compiled.text,
-            maxTokens: availableTokens,
-            countTokens: counter
+            tokenBudget: availableTokens,
+            countTokens: counter,
+            language: compiled.language
         )
         let remainingForDraft = availableTokens - counter(sourceText)
         let draftBudget = remainingForDraft >= 64 ? min(1500, remainingForDraft) : 0
@@ -769,11 +778,48 @@ public enum SummaryHarness {
         thinkingBudget: Int? = 0,
         tokenCounter: ((String) -> Int)? = nil
     ) async throws -> SummaryResult {
+        let counter = tokenCounter ?? TranscriptCompiler.estimateTokens
         let effectiveMaxTokens = LlamaServerLaunchConfig.effectiveMaxTokens(
             baseMaxTokens: maxTokens,
             thinkingBudget: thinkingBudget
         )
-        let messages = buildSummaryMessages(compiled: compiled)
+        // Revalidate compiled transcript against effectiveMaxTokens so standalone
+        // summarize() callers with thinkingBudget > 0 cannot overflow ctxSize.
+        let measuredOverhead =
+            counter(
+                SummaryContract.buildStrictV3SystemPrompt(
+                    speakers: compiled.speakers,
+                    languageName: compiled.languageName
+                )
+            )
+            + counter("Transcript:\n\n")
+            + 128
+        let safeBudget = ctxSize - effectiveMaxTokens - measuredOverhead
+        guard safeBudget > 0 else {
+            throw SummaryHarnessError.insufficientContextBudget(
+                ctxSize: ctxSize,
+                requiredTokens: effectiveMaxTokens + measuredOverhead
+            )
+        }
+        var activeCompiled = compiled
+        if counter(activeCompiled.text) > safeBudget {
+            let recompressed = try TranscriptCompressor.compressPreservingDecisions(
+                activeCompiled.text,
+                tokenBudget: safeBudget,
+                countTokens: counter,
+                language: activeCompiled.language
+            )
+            activeCompiled = CompiledTranscript(
+                text: recompressed,
+                speakers: activeCompiled.speakers,
+                language: activeCompiled.language,
+                languageName: activeCompiled.languageName,
+                estimatedTokens: counter(recompressed),
+                compressed: true,
+                originalEstimatedTokens: activeCompiled.originalEstimatedTokens
+            )
+        }
+        let messages = buildSummaryMessages(compiled: activeCompiled)
         let resp1 = try await backend.complete(
             LLMCompletionRequest(
                 messages: messages,
@@ -799,12 +845,12 @@ public enum SummaryHarness {
         }
 
         let repairMessages = try buildRepairMessages(
-            compiled: compiled,
+            compiled: activeCompiled,
             draft: summary1,
             verification: ver1,
             ctxSize: ctxSize,
             maxOutputTokens: effectiveMaxTokens,
-            tokenCounter: tokenCounter
+            tokenCounter: counter
         )
         let resp2 = try await backend.complete(
             LLMCompletionRequest(

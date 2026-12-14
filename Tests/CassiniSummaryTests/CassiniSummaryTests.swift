@@ -204,6 +204,110 @@ final class CassiniSummaryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(probed.cpuCores, 1)
     }
 
+    func testMachAndVMStatAvailableMemoryParityAcrossTierAndKVBoundaries() throws {
+        let catalog = try LocalLLMTierCatalog.loadBundled()
+        let pageSize: vm_size_t = 16384 // 16 KiB Apple Silicon page size (65536 pages = 1 GiB)
+
+        // Scenario 1: 6.80 GiB available with 1.00 GiB speculative.
+        // Mach free_count (183501 = 2.80 GiB) ALREADY includes speculative_count (65536 = 1.00 GiB).
+        // vm_stat displays Pages free = free_count - speculative_count (117965 = 1.80 GiB).
+        // Double-counting speculative would yield 7.80 GiB and unsafely pick Balanced (7.3 GiB RSS).
+        var statsLow = vm_statistics64()
+        statsLow.free_count = 183_501
+        statsLow.inactive_count = 262_144
+        statsLow.speculative_count = 65_536
+
+        let vmStatLow = """
+        Mach Virtual Memory Statistics: (page size of 16384 bytes)
+        Pages free:                               117965.
+        Pages active:                             524288.
+        Pages inactive:                           262144.
+        Pages speculative:                         65536.
+        """
+
+        let machLowGiB = MacOSHardwareProbe.availableMemoryGiB(from: statsLow, pageSize: pageSize)
+        let vmStatLowGiB = MacOSHardwareProbe.parseVMStatFreeRamGiB(vmStatLow)
+        XCTAssertEqual(machLowGiB, 6.8)
+        XCTAssertEqual(vmStatLowGiB, 6.8)
+
+        let selMachLow = LocalLLMTierSelector.select(
+            hardware: HardwareProfile(totalRamGiB: 16.0, freeRamGiB: machLowGiB, freeDiskGiB: 20.0),
+            catalog: catalog
+        )
+        let selVMStatLow = LocalLLMTierSelector.select(
+            hardware: HardwareProfile(totalRamGiB: 16.0, freeRamGiB: vmStatLowGiB, freeDiskGiB: 20.0),
+            catalog: catalog
+        )
+        XCTAssertEqual(selMachLow, selVMStatLow)
+        XCTAssertEqual(selMachLow.tierID, "low-ram")
+        XCTAssertEqual(selMachLow.kvCache, "q8_0")
+
+        // Scenario 2: 10.00 GiB available with 1.00 GiB speculative.
+        // Must stay on Balanced with q8_0 KV (not promoted to f16 at >= 10.5 GiB).
+        var statsMid = vm_statistics64()
+        statsMid.free_count = 262_144       // 4.00 GiB (includes 1.00 GiB speculative)
+        statsMid.inactive_count = 393_216   // 6.00 GiB
+        statsMid.speculative_count = 65_536 // 1.00 GiB
+
+        let vmStatMid = """
+        Mach Virtual Memory Statistics: (page size of 16384 bytes)
+        Pages free:                               196608.
+        Pages active:                             327680.
+        Pages inactive:                           393216.
+        Pages speculative:                         65536.
+        """
+
+        let machMidGiB = MacOSHardwareProbe.availableMemoryGiB(from: statsMid, pageSize: pageSize)
+        let vmStatMidGiB = MacOSHardwareProbe.parseVMStatFreeRamGiB(vmStatMid)
+        XCTAssertEqual(machMidGiB, 10.0)
+        XCTAssertEqual(vmStatMidGiB, 10.0)
+
+        let selMachMid = LocalLLMTierSelector.select(
+            hardware: HardwareProfile(totalRamGiB: 16.0, freeRamGiB: machMidGiB, freeDiskGiB: 20.0),
+            catalog: catalog
+        )
+        let selVMStatMid = LocalLLMTierSelector.select(
+            hardware: HardwareProfile(totalRamGiB: 16.0, freeRamGiB: vmStatMidGiB, freeDiskGiB: 20.0),
+            catalog: catalog
+        )
+        XCTAssertEqual(selMachMid, selVMStatMid)
+        XCTAssertEqual(selMachMid.tierID, "balanced")
+        XCTAssertEqual(selMachMid.kvCache, "q8_0")
+        XCTAssertEqual(selMachMid.recommendedModel, "gemma-4-e4b-it-q4_k_m-q8_0")
+
+        // Scenario 3: 11.00 GiB available with 1.00 GiB speculative -> promotes Balanced KV to f16.
+        var statsHigh = vm_statistics64()
+        statsHigh.free_count = 327_680       // 5.00 GiB (includes 1.00 GiB speculative)
+        statsHigh.inactive_count = 393_216   // 6.00 GiB
+        statsHigh.speculative_count = 65_536 // 1.00 GiB
+
+        let vmStatHigh = """
+        Mach Virtual Memory Statistics: (page size of 16384 bytes)
+        Pages free:                               262144.
+        Pages active:                             262144.
+        Pages inactive:                           393216.
+        Pages speculative:                         65536.
+        """
+
+        let machHighGiB = MacOSHardwareProbe.availableMemoryGiB(from: statsHigh, pageSize: pageSize)
+        let vmStatHighGiB = MacOSHardwareProbe.parseVMStatFreeRamGiB(vmStatHigh)
+        XCTAssertEqual(machHighGiB, 11.0)
+        XCTAssertEqual(vmStatHighGiB, 11.0)
+
+        let selMachHigh = LocalLLMTierSelector.select(
+            hardware: HardwareProfile(totalRamGiB: 24.0, freeRamGiB: machHighGiB, freeDiskGiB: 20.0),
+            catalog: catalog
+        )
+        let selVMStatHigh = LocalLLMTierSelector.select(
+            hardware: HardwareProfile(totalRamGiB: 24.0, freeRamGiB: vmStatHighGiB, freeDiskGiB: 20.0),
+            catalog: catalog
+        )
+        XCTAssertEqual(selMachHigh, selVMStatHigh)
+        XCTAssertEqual(selMachHigh.tierID, "balanced")
+        XCTAssertEqual(selMachHigh.kvCache, "f16")
+        XCTAssertEqual(selMachHigh.recommendedModel, "gemma-4-e4b-it-q4_k_m-f16")
+    }
+
     // MARK: 3. llama-server CLI Arguments & Native Reasoning Control
 
     func testLlamaServerArgumentsForNonThinkingAndThinkingTiers() throws {
@@ -541,5 +645,143 @@ final class CassiniSummaryTests: XCTestCase {
         let sketch = ProgressiveTitleEngine.buildTitleSketch(transcript, maxTokens: 750)
         XCTAssertFalse(sketch.isEmpty)
         XCTAssertLessThanOrEqual(sketch.utf8.count, 3200)
+    }
+
+    // MARK: 7. Decision-Preserving Overflow Compression & Explicit Budget Failure
+
+    private func makeFortyKTranscriptWithMiddleCancellation() -> String {
+        var lines: [String] = []
+        lines.append("Alice: Hello everyone.")
+        lines.append("Alice: We agreed to ship the billing deployment this Friday.")
+        // Pad first half with non-decision background chatter (~20 KB)
+        for i in 0..<180 {
+            lines.append("Bob: We walked through the dashboard styling and spacing notes for panel variant \(i) during the walkthrough.")
+        }
+        // Critical middle: cancellation + reply + accepted action item
+        lines.append("Bob: Actually let's cancel the billing deployment and postpone the rollout until next Tuesday.")
+        lines.append("Alice: Agreed.")
+        lines.append("Carol: Can Dan take ownership of the rollback checklist before Monday?")
+        lines.append("Dan: Yes.")
+        // Pad second half with non-decision background chatter (~20 KB)
+        for i in 180..<360 {
+            lines.append("Alice: The icon alignment and typography spacing looked consistent across the staging preview screens in pass \(i).")
+        }
+        lines.append("Bob: Thanks everyone.")
+        return lines.joined(separator: "\n")
+    }
+
+    func testOverflowCompilationPreservesMiddleCancellationsAndAcceptedActions() throws {
+        let transcript = makeFortyKTranscriptWithMiddleCancellation()
+        XCTAssertGreaterThan(transcript.utf8.count, 38_000)
+
+        // Tight budget forces compression while leaving room for protected turns + salient context.
+        let compiled = try TranscriptCompiler.compile(
+            transcript,
+            ctxSize: 8_000,
+            maxOutputTokens: 1_600,
+            thinkingBudget: 0
+        )
+        XCTAssertTrue(compiled.compressed)
+        XCTAssertLessThan(compiled.estimatedTokens, compiled.originalEstimatedTokens)
+        XCTAssertTrue(compiled.text.contains("ship the billing deployment this Friday"))
+        XCTAssertTrue(compiled.text.contains("cancel the billing deployment and postpone the rollout until next Tuesday"))
+        XCTAssertTrue(compiled.text.contains("Alice: Agreed."))
+        XCTAssertTrue(compiled.text.contains("Can Dan take ownership of the rollback checklist before Monday?"))
+        XCTAssertTrue(compiled.text.contains("Dan: Yes."))
+        // Edge small-talk trimmed
+        XCTAssertFalse(compiled.text.contains("Alice: Hello everyone."))
+        XCTAssertFalse(compiled.text.contains("Bob: Thanks everyone."))
+    }
+
+    func testRepairPromptUsesDecisionPreservingCompressionOnOverflow() throws {
+        let transcript = makeFortyKTranscriptWithMiddleCancellation()
+        // Compile with a generous budget so compiled.text is still the full ~40 KB transcript.
+        let uncompressed = try TranscriptCompiler.compile(
+            transcript,
+            ctxSize: 60_000,
+            maxOutputTokens: 1_600,
+            thinkingBudget: 0
+        )
+        XCTAssertFalse(uncompressed.compressed)
+
+        let verification = SummaryVerifier.verify("# Meeting Summary\n\n## Overview\nIncomplete.", finishReason: "stop")
+        XCTAssertFalse(verification.ok)
+
+        // Build repair prompt under a tight ctxSize that forces source transcript compression.
+        let messages = try SummaryHarness.buildRepairMessages(
+            compiled: uncompressed,
+            draft: "# Meeting Summary\n\n## Overview\nIncomplete.",
+            verification: verification,
+            ctxSize: 8_000,
+            maxOutputTokens: 1_600
+        )
+        XCTAssertEqual(messages.count, 2)
+        let repairUser = messages[1].content
+        XCTAssertTrue(repairUser.contains("cancel the billing deployment and postpone the rollout until next Tuesday"))
+        XCTAssertTrue(repairUser.contains("Can Dan take ownership of the rollback checklist before Monday?"))
+        XCTAssertTrue(repairUser.contains("Dan: Yes."))
+    }
+
+    func testOverflowCompressionFailsExplicitlyWhenProtectedContentOrLanguageCannotFit() throws {
+        // 1. Protected turns alone exceed budget -> throws compressionBudgetExceeded
+        let protectedTurns = (0..<80)
+            .map { "Alice: We decided to cancel release milestone \($0) and assign the deadline to Friday." }
+            .joined(separator: "\n")
+        XCTAssertThrowsError(
+            try TranscriptCompiler.compile(
+                protectedTurns,
+                ctxSize: 5_000,
+                maxOutputTokens: 1_600,
+                thinkingBudget: 0
+            )
+        ) { error in
+            guard case SummaryHarnessError.compressionBudgetExceeded(let estimated, let budget) = error else {
+                return XCTFail("Expected compressionBudgetExceeded, got \(error)")
+            }
+            XCTAssertGreaterThan(estimated, budget)
+        }
+
+        // 2. Non-EN/IT overflowing transcript fails explicitly rather than silently dropping native decisions
+        let frenchLines = (0..<120).map { i in
+            "Marie: Nous avons les notes pour cette réunion et nous sommes dans la discussion avec les équipes pour le module \(i)."
+        }
+        let frenchTranscript = frenchLines.joined(separator: "\n")
+        XCTAssertEqual(TranscriptCompiler.detectLanguage(frenchTranscript), "fr")
+        XCTAssertThrowsError(
+            try TranscriptCompiler.compile(
+                frenchTranscript,
+                ctxSize: 6_000,
+                maxOutputTokens: 1_600,
+                thinkingBudget: 0
+            )
+        ) { error in
+            guard case SummaryHarnessError.compressionBudgetExceeded = error else {
+                return XCTFail("Expected compressionBudgetExceeded for unsupported overflowing language, got \(error)")
+            }
+        }
+
+        // 3. Italian overflowing transcript preserves middle cancellation
+        var italianLines: [String] = [
+            "Marco: Abbiamo deciso di avviare il rilascio questa settimana.",
+        ]
+        for i in 0..<80 {
+            italianLines.append("Giulia: Anche questo aspetto della schermata grafica sembra coerente con il testo del modulo \(i) nella presentazione.")
+        }
+        italianLines.append("Marco: Abbiamo deciso di annullare il rilascio e rimandare tutto a martedì.")
+        italianLines.append("Giulia: Sì.")
+        for i in 80..<160 {
+            italianLines.append("Giulia: Anche questo aspetto della schermata grafica sembra coerente con il testo del modulo \(i) nella presentazione.")
+        }
+        let italianTranscript = italianLines.joined(separator: "\n")
+        XCTAssertEqual(TranscriptCompiler.detectLanguage(italianTranscript), "it")
+        let compiledIT = try TranscriptCompiler.compile(
+            italianTranscript,
+            ctxSize: 7_500,
+            maxOutputTokens: 1_600,
+            thinkingBudget: 0
+        )
+        XCTAssertTrue(compiledIT.compressed)
+        XCTAssertTrue(compiledIT.text.contains("annullare il rilascio e rimandare tutto a martedì"))
+        XCTAssertTrue(compiledIT.text.contains("Giulia: Sì."))
     }
 }

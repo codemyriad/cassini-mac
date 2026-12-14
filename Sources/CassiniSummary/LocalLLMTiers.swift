@@ -190,8 +190,19 @@ public enum MacOSHardwareProbe {
         )
     }
 
-    /// Query reclaimable/free RAM via Mach `HOST_VM_INFO64` (`free + inactive + speculative`),
-    /// matching `vm_stat`'s reclaimable page calculation without spawning a subprocess.
+    /// Compute available/reclaimable RAM in GiB from raw Mach `vm_statistics64`.
+    /// Mach's `free_count` already includes `speculative_count` (per XNU `mach/vm_statistics.h`),
+    /// so adding `speculative_count` would double-count speculative pages.
+    public static func availableMemoryGiB(from stats: vm_statistics64, pageSize: vm_size_t) -> Double? {
+        guard pageSize > 0 else { return nil }
+        let reclaimablePages = UInt64(stats.free_count) + UInt64(stats.inactive_count)
+        let bytes = Double(reclaimablePages) * Double(pageSize)
+        return roundGiB(bytes / bytesPerGiB)
+    }
+
+    /// Query reclaimable/free RAM via Mach `HOST_VM_INFO64` (`free_count + inactive_count`,
+    /// since Mach's `free_count` already includes `speculative_count`), matching `vm_stat`'s
+    /// total reclaimable page count without spawning a subprocess.
     public static func probeReclaimableMemoryGiB() -> Double? {
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(
@@ -214,15 +225,12 @@ public enum MacOSHardwareProbe {
             return nil
         }
 
-        let reclaimablePages =
-            UInt64(stats.free_count)
-            + UInt64(stats.inactive_count)
-            + UInt64(stats.speculative_count)
-        let bytes = Double(reclaimablePages) * Double(pageSize)
-        return roundGiB(bytes / bytesPerGiB)
+        return availableMemoryGiB(from: stats, pageSize: pageSize)
     }
 
     /// Pure parser for `vm_stat` output (`Pages free` + `Pages inactive` + `Pages speculative`).
+    /// `vm_stat` subtracts `speculative_count` from `free_count` before printing `Pages free`,
+    /// so summing all three yields the same total as Mach's `free_count + inactive_count`.
     public static func parseVMStatFreeRamGiB(_ output: String) -> Double? {
         var pageSize: UInt64 = 4096
         if let match = output.firstMatch(of: /page size of (\d+) bytes/),
