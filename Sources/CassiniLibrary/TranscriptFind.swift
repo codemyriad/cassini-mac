@@ -20,8 +20,10 @@ public enum TranscriptFind {
             var spans: [NSRange] = []
             for seek in prose.seeks where !seek.range.isEmpty {
                 let range = NSRange(location: seek.range.lowerBound, length: seek.range.count)
-                if let last = spans.last, range.location == NSMaxRange(last) + 1,
-                   native.substring(with: NSRange(location: NSMaxRange(last), length: 1)) == " " {
+                if let last = spans.last,
+                   range.location == NSMaxRange(last)
+                   || (range.location == NSMaxRange(last) + 1
+                       && native.substring(with: NSRange(location: NSMaxRange(last), length: 1)) == " ") {
                     spans[spans.count - 1].length = NSMaxRange(range) - last.location
                 } else { spans.append(range) }
             }

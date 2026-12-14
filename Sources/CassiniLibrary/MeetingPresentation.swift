@@ -240,22 +240,30 @@ public enum MeetingPresentation {
     /// One copy/search/export projection; chips remain inline and every word keeps its seek anchor.
     public static func prose(_ turn: Turn, in turns: [Turn], names: [String:String] = [:], locale: Locale = .current, language: CassiniLanguage = .system, excluding: Set<String> = []) -> Prose {
         var text = "", seeks: [Prose.Seek] = []
+        var previousWord: String?
         func append(_ item: LibraryTranscriptItem, turnID: Int) {
             let at = text.utf16.count
             text += item.text
             seeks.append(.init(range:at..<text.utf16.count,item:item,turnID:turnID))
         }
         for (i,item) in turn.items.enumerated() {
-            if !text.isEmpty { text += " " }
+            if !text.isEmpty {
+                text += previousWord.map { TranscriptText.wordSeparator(between: $0, and: item.text) } ?? " "
+            }
             append(item,turnID:turn.id)
+            previousWord = item.text
             for aside in turn.asides where aside.after == i && turns.indices.contains(aside.turn) {
                 let child = turns[aside.turn]
                 if excluding.contains(child.speaker) { continue }
                 let marker = "\u{E000}"
                 let template = LibraryLocalization.shared.text("meeting.turn.aside",["name":names[child.speaker] ?? child.speaker,"text":marker],language:language,locale:locale).components(separatedBy:marker)
                 text += " (" + template[0]
-                for (i,word) in child.items.enumerated() { if i > 0 { text += " " }; append(word,turnID:child.id) }
+                for (j,word) in child.items.enumerated() {
+                    if j > 0 { text += TranscriptText.wordSeparator(between: child.items[j - 1].text, and: word.text) }
+                    append(word,turnID:child.id)
+                }
                 text += template.dropFirst().joined(separator:marker) + ")"
+                previousWord = nil
             }
         }
         return .init(text:text,seeks:seeks)

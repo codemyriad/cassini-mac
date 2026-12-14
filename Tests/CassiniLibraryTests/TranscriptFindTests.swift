@@ -106,4 +106,56 @@ struct TranscriptFindTests {
         #expect(try TranscriptFind.matches(in: paragraphs, query: "Thanks.)", locale: locale).isEmpty)
     }
 
+    @Test func mixedEnglishMandarinUnitsJoinWithoutSpacesSeekIndependentlyAndSearchAcrossUnits() throws {
+        // Keep gaps within the 4.2 s readable-turn threshold so all units stay in one mixed-script turn.
+        let words: [LibraryTranscriptItem] = [
+            .init(speaker: "a", startMs: 28_000, endMs: 28_400, text: "Over"),
+            .init(speaker: "a", startMs: 28_408, endMs: 28_888, text: "lunch."),
+            .init(speaker: "a", startMs: 29_136, endMs: 29_280, text: "越"),
+            .init(speaker: "a", startMs: 29_280, endMs: 29_456, text: "南"),
+            .init(speaker: "a", startMs: 30_576, endMs: 30_720, text: "一"),
+            .init(speaker: "a", startMs: 30_720, endMs: 30_880, text: "碗"),
+            .init(speaker: "a", startMs: 30_880, endMs: 31_136, text: "面。"),
+            .init(speaker: "a", startMs: 32_526, endMs: 32_780, text: "鸡"),
+            .init(speaker: "a", startMs: 32_780, endMs: 33_336, text: "肉"),
+            .init(speaker: "a", startMs: 33_500, endMs: 34_100, text: "co-working"),
+            .init(speaker: "a", startMs: 34_200, endMs: 34_600, text: "again."),
+        ]
+        let turns = MeetingPresentation.turns(words, endsBoundedByAudio: true)
+        #expect(turns.count == 1)
+        let turn = try #require(turns.first)
+        let prose = MeetingPresentation.prose(turn, in: turns, locale: locale, language: .en)
+        #expect(prose.text == "Over lunch. 越南一碗面。鸡肉 co-working again.")
+        #expect(prose.seeks.count == words.count)
+        let native = prose.text as NSString
+        for (seek, expected) in zip(prose.seeks, words) {
+            #expect(native.substring(with: NSRange(location: seek.range.lowerBound, length: seek.range.count)) == expected.text)
+            #expect(seek.item.startMs == expected.startMs)
+            #expect(seek.item.endMs == expected.endMs)
+        }
+
+        let paragraph = TranscriptFind.Paragraph(id: turn.id, prose: prose)
+        for query in ["lunch", "越南", "一碗面", "鸡肉", "co-working"] {
+            let hits = try TranscriptFind.matches(in: [paragraph], query: query, locale: locale)
+            #expect(hits.count == 1)
+            if let hit = hits.first {
+                #expect(native.substring(with: hit.range) == query)
+            }
+        }
+
+        // Existing coarse transcripts preserve their full span precision without inventing word times.
+        let coarse: [LibraryTranscriptItem] = [
+            .init(speaker: "a", startMs: 27_408, endMs: 27_888, text: "lunch."),
+            .init(speaker: "a", startMs: 28_336, endMs: 41_696, text: "越南一碗面。鸡肉"),
+        ]
+        let coarseTurns = MeetingPresentation.turns(coarse, endsBoundedByAudio: true)
+        #expect(coarseTurns.count == 1)
+        let coarseTurn = try #require(coarseTurns.first)
+        let coarseProse = MeetingPresentation.prose(coarseTurn, in: coarseTurns, locale: locale, language: .en)
+        #expect(coarseProse.text == "lunch. 越南一碗面。鸡肉")
+        #expect(coarseProse.seeks.count == 2)
+        #expect(coarseProse.seeks[1].item.startMs == 28_336)
+        #expect(coarseProse.seeks[1].item.endMs == 41_696)
+    }
+
 }

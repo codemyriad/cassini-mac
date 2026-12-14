@@ -112,6 +112,21 @@ def main():
         if len(roots) != 1:
             raise ValueError(f'Unexpected archive root count: {roots}')
         source_dir = roots[0]
+        for patch_spec in pin.get('patches', []):
+            patch_path = (ROOT / 'Cohere' / patch_spec['name']).resolve()
+            if not patch_path.is_file() or patch_path.parent != (ROOT / 'Cohere').resolve():
+                raise ValueError(f'Missing pinned Cohere patch: {patch_spec["name"]}')
+            actual_digest = fetch.digest(patch_path)
+            if actual_digest != patch_spec['sha256']:
+                raise ValueError(
+                    f'Cohere patch digest mismatch for {patch_spec["name"]}: '
+                    f'expected {patch_spec["sha256"]}, got {actual_digest}'
+                )
+            subprocess.run(
+                ['patch', '-p1', '--batch', '--forward', '-i', str(patch_path)],
+                cwd=source_dir,
+                check=True,
+            )
 
         slices = [
             build_slice(source_dir, temporary / 'arm64', 'arm64', 'aarch64', True, output / 'build-arm64.log'),
