@@ -31,6 +31,8 @@ Requires macOS 15+ and Xcode 16+. The app is sandboxed and ad-hoc signed for loc
 - `Sources/CassiniTranscription` — transcription queue, segment cache, live head-start precomputation, and speaker alignment.
 - `Sources/CassiniWhistle` and `Sources/cassini-whistle-worker` — privacy-guarded subprocess wrapper around the bundled Whistle speech model and Needle 3.3.0 inference engine.
 - `Sources/CassiniParakeet`, `Sources/CassiniSherpaBridge`, and `Sources/cassini-parakeet-worker` — optional Parakeet Ultra runtime and worker subprocess.
+- `Sources/CassiniCohere`, `Sources/CassiniCohereBridge`, and `Sources/cassini-cohere-worker` — optional Cohere transcription runtime and worker subprocess.
+- `Sources/CassiniSummary` — local LLM tier selector (`contract/local-llm-tiers.json`), strict-v3 summary harness, transcript compressor, and 2-stage title pipeline.
 - `Sources/CassiniModels` and `Sources/cassini-model-fetch` — offline-verified model downloader and manifest verification.
 - `Sources/CassiniExport`, `Sources/CassiniOpus`, and `Sources/CassiniZstd` — portable `.opus` and Markdown export, Opus encoding, and Zstandard support.
 - `Sources/CassiniSearch` — local full-text search index over Library transcripts.
@@ -117,7 +119,7 @@ python3 scripts/check-brand-tokens.py
 python3 scripts/check-badge-labels-pin.py
 ```
 
-`scripts/sync-ux.py` vendors `origin/main` strings and import types verbatim, updates both commit/hash pins, and verifies copy policy.
+`scripts/sync-ux.py` vendors `origin/main` strings, import types, and local-LLM tier definitions verbatim, updates their commit/hash pins, and verifies copy policy.
 
 ## Conformance
 
