@@ -323,4 +323,69 @@ extension SearchTests {
         }
     }
 
+    @Test func splitMandarinWordsRemainSearchableWithMergedHighlightsAndSeekAttribution() async throws {
+        let fixture = try SearchFixture()
+        var meeting = try #require(fixture.meetings().first(where:{ !$0.speakers.isEmpty }))
+        var ada = try #require(meeting.speakers.first); ada.id = "ada"; ada.name = "Ada"; ada.provenance = .user
+        var ben = ada; ben.id = "ben"; ben.name = "Ben"; ben.colourIndex = 1
+        meeting.speakers = [ada,ben]
+        meeting.transcriptItems = [
+            .init(speaker:"ada",startMs:100,endMs:200,text:"I"),
+            .init(speaker:"ada",startMs:200,endMs:300,text:"eat"),
+            .init(speaker:"ada",startMs:350,endMs:450,text:"鸡"),
+            .init(speaker:"ada",startMs:450,endMs:550,text:"肉"),
+            .init(speaker:"ben",startMs:520,endMs:580,text:"没"),
+            .init(speaker:"ben",startMs:580,endMs:640,text:"问"),
+            .init(speaker:"ben",startMs:640,endMs:700,text:"题"),
+            .init(speaker:"ada",startMs:750,endMs:850,text:"and"),
+            .init(speaker:"ada",startMs:900,endMs:1000,text:"鸡"),
+            .init(speaker:"ada",startMs:1000,endMs:1100,text:"肉"),
+            .init(speaker:"ada",startMs:1150,endMs:1250,text:"today")]
+        let index = try SearchIndex(cache:fixture.cache)
+        try await index.replace([meeting])
+
+        let mandarinHits = try await index.search("鸡肉")
+        #expect(mandarinHits.count == 2)
+        #expect(mandarinHits.map(\.positionMs) == [350,900])
+        #expect(mandarinHits.map(\.speaker) == ["ada","ada"])
+        #expect(mandarinHits.map(\.occurrence) == [0,1])
+        for hit in mandarinHits {
+            #expect(hit.spans.count == 2)
+            for span in hit.spans {
+                #expect((hit.text as NSString).substring(with:NSRange(location:span.start,length:span.length)) == "鸡肉")
+            }
+            let selected = try #require(hit.spans.dropFirst(hit.occurrence).first)
+            #expect((hit.text as NSString).substring(with:NSRange(location:selected.start,length:selected.length)) == "鸡肉")
+            let excerpt = hit.excerpt
+            #expect(excerpt.spans.count == 2)
+            for span in excerpt.spans {
+                #expect((excerpt.text as NSString).substring(with:NSRange(location:span.start,length:span.length)) == "鸡肉")
+            }
+        }
+
+        let mixedHits = try await index.search("eat 鸡肉")
+        #expect(mixedHits.count == 1)
+        let mixed = try #require(mixedHits.first)
+        #expect(mixed.positionMs == 200 && mixed.speaker == "ada")
+        #expect(mixed.spans.count == 1)
+        let mixedSpan = try #require(mixed.spans.first)
+        #expect((mixed.text as NSString).substring(with:NSRange(location:mixedSpan.start,length:mixedSpan.length)) == "eat 鸡肉")
+
+        let asideHits = try await index.search("没问题",filter:.init(speaker:"Ben"))
+        #expect(asideHits.count == 1)
+        let aside = try #require(asideHits.first)
+        #expect(aside.positionMs == 520 && aside.speaker == "ben")
+        #expect(aside.spans.count == 1)
+        let asideSpan = try #require(aside.spans.first)
+        #expect((aside.text as NSString).substring(with:NSRange(location:asideSpan.start,length:asideSpan.length)) == "没问题")
+
+        // A spoken phrase spanning the inline chip keeps two separate highlight spans and skips the chip.
+        let acrossChip = try await index.search("鸡肉 and")
+        #expect(acrossChip.count == 1)
+        let crossHit = try #require(acrossChip.first)
+        #expect(crossHit.positionMs == 350 && crossHit.speaker == "ada")
+        #expect(crossHit.spans.count == 2)
+        #expect(crossHit.spans.map { (crossHit.text as NSString).substring(with:NSRange(location:$0.start,length:$0.length)) } == ["鸡肉","and"])
+    }
+
 }

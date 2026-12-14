@@ -145,12 +145,22 @@ public actor SearchIndex {
                         }
                         // Labels and other speakers never interrupt a speaker's spoken phrase.
                         let seeks = text[index].seeks.filter { $0.turnID == source.id }
+                        var indexedText = ""
+                        var ranges: [Range<Int>] = []
+                        ranges.reserveCapacity(seeks.count)
                         var offset = 0
-                        let ranges = seeks.map { seek -> Range<Int> in
-                            defer { offset += seek.item.text.utf16.count + 1 }
-                            return offset..<(offset + seek.item.text.utf16.count)
+                        for (i,seek) in seeks.enumerated() {
+                            if i > 0 {
+                                let separator = TranscriptText.wordSeparator(between:seeks[i - 1].item.text,and:seek.item.text)
+                                indexedText += separator
+                                offset += separator.utf16.count
+                            }
+                            let length = seek.item.text.utf16.count
+                            indexedText += seek.item.text
+                            ranges.append(offset..<(offset + length))
+                            offset += length
                         }
-                        try database.insert(text:seeks.map { $0.item.text }.joined(separator:" "),meeting:meeting.libraryKey,turn:rows.count)
+                        try database.insert(text:indexedText,meeting:meeting.libraryKey,turn:rows.count)
                         rows.append(.init(visibleIndex:index,speaker:source.speaker,seeks:seeks,ranges:ranges))
                     }
                 }
@@ -286,7 +296,7 @@ public actor SearchIndex {
                 }
                 var joined: [SearchSpan] = []
                 for piece in pieces {
-                    if let last = joined.last, last.start+last.length+1 == piece.start {
+                    if let last = joined.last, piece.start >= last.start + last.length, piece.start <= last.start + last.length + 1 {
                         joined[joined.count-1] = .init(start:last.start,length:piece.start+piece.length-last.start)
                     } else { joined.append(piece) }
                 }
