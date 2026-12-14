@@ -15,6 +15,7 @@ commit = subprocess.check_output(['git', '-C', str(args.checkout), 'rev-parse', 
 for source, destinations, pin in [
     ('strings/strings.json', ['Cassini/Resources/UX/strings.json', 'Sources/CassiniLibrary/Localization/strings.json'], 'UPSTREAM.json'),
     ('contract/import-types.json', ['Cassini/Resources/UX/import-types.json', 'Sources/CassiniLibrary/Schema/import-types.json'], 'import-types-UPSTREAM.json'),
+    ('contract/local-llm-tiers.json', ['Cassini/Resources/UX/local-llm-tiers.json', 'Sources/CassiniSummary/Resources/local-llm-tiers.json'], 'local-llm-tiers-UPSTREAM.json'),
 ]:
     raw = subprocess.check_output(['git', '-C', str(args.checkout), 'show', f'{commit}:{source}'])
     json.loads(raw)
