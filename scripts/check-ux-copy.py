@@ -12,6 +12,11 @@ import_raw=(folder/'import-types.json').read_bytes()
 assert import_pin['repository']=='cassini-ux' and import_pin['path']=='contract/import-types.json'
 assert hashlib.sha256(import_raw).hexdigest()==import_pin['sha256']
 assert (root/'Sources/CassiniLibrary/Schema/import-types.json').read_bytes() == import_raw
+tiers_pin=json.loads((folder/'local-llm-tiers-UPSTREAM.json').read_text())
+tiers_raw=(folder/'local-llm-tiers.json').read_bytes()
+assert tiers_pin['repository']=='cassini-ux' and tiers_pin['path']=='contract/local-llm-tiers.json'
+assert hashlib.sha256(tiers_raw).hexdigest()==tiers_pin['sha256']
+assert (root/'Sources/CassiniSummary/Resources/local-llm-tiers.json').read_bytes() == tiers_raw
 entries={e['id']:e for e in json.loads(raw)['entries']}
 mac_entries={e['id']:e for e in json.loads((root/'Sources/CassiniLibrary/Localization/mac.json').read_text())['entries']}
 # D7 Q5 explicitly requires this published line for reserve-stop behavior.

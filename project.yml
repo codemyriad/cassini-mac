@@ -98,6 +98,8 @@ targets:
         product: CassiniCohere
       - package: CassiniKit
         product: CassiniSearch
+      - package: CassiniKit
+        product: CassiniSummary
       - target: CassiniModelDownloads
         embed: true
       - target: CassiniBrowserSetup
