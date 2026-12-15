@@ -827,6 +827,17 @@ extension CassiniSummaryTests {
         XCTAssertTrue(request.responseFormatJSON?.contains(#""required":["candidates","best_title"]"#) == true)
     }
 
+    func testStandaloneRefinementMakesOnlyOneTitleRequest() async throws {
+        let backend = MockLLMBackend(responses: [.init(content: #"{"best_title":"Stripe Invoice Rollout"}"#)])
+        let result = try await ProgressiveTitleEngine.refineTranscript(
+            backend: backend, transcript: "Alex: Stripe invoice rollout", language: "en", ctxSize: 4096)
+        XCTAssertEqual(result.refinedTitle, "Stripe Invoice Rollout")
+        let requests = await backend.recordedRequests
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.thinkingBudget, 0)
+        XCTAssertTrue(requests.first?.messages.last?.content.contains("Stripe invoice rollout") == true)
+    }
+
     func testUnverifiedSummaryCannotRefine() async throws {
         let backend = MockLLMBackend(responses: [.init(content: "bad"), .init(content: "bad")])
         let result = try await SummaryPipeline.run(backend: backend, transcript: "Bob: Solar panel installation.")

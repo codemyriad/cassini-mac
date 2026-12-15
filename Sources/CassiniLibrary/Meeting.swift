@@ -196,6 +196,9 @@ public struct LibraryMeeting: Sendable {
     /// No title of its own: `title` is the catalog's untitled fallback in the UI language.
     public var titleIsUntitled = false
     public internal(set) var titleGeneration: GeneratedTitle.Stage?
+    // Together with metadataRevision this covers speaker edits and replacement
+    // of the word sidecar while an asynchronous title is pending.
+    var sidecarDigest: Data?
     public var received: LibraryReceivedInfo? = nil
     /// Set by the background scanner; plain imported audio has no portable Cassini payload.
     public var hasCassiniFile = false

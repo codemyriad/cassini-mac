@@ -43,9 +43,11 @@ public struct DownloadedTitleRefiner: Sendable {
             .appendingPathComponent(plan.pin.sourceSHA256).appendingPathComponent(asset.path)
         let backend = try await open(weights, selection)
         try Task.checkCancellation()
-        let result = try await SummaryPipeline.run(backend: backend, transcript: transcript, selection: selection)
+        let result = try await ProgressiveTitleEngine.refineTranscript(
+            backend: backend, transcript: transcript, language: meeting.transcriptLanguage,
+            ctxSize: selection.ctxSize ?? 24576, thinkingBudget: selection.thinkingBudget)
         try Task.checkCancellation()
-        if result.summary.verification.ok, let title = result.titles.refinedTitle {
+        if let title = result.refinedTitle {
             try GeneratedTitle.commit(title, stage: .refined, for: meeting)
         }
     }

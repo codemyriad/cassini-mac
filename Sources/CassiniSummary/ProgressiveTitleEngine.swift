@@ -539,6 +539,19 @@ public enum ProgressiveTitleEngine {
         return String(head.prefix(limit / 2)) + String(scalars.suffix(limit - limit / 2))
     }
 
+    /// Standalone path for an explicitly installed model. No summary pass or
+    /// dependency on the summary compressor's supported languages.
+    static func refineTranscript(backend: any LocalLLMBackend, transcript: String, language: String?,
+                                 ctxSize: Int, thinkingBudget: Int = 0) async throws -> TitleResult {
+        let code = language ?? TranscriptCompiler.detectLanguage(transcript) ?? "unknown"
+        let size = TranscriptCompiler.estimateTokens(transcript)
+        let compiled = CompiledTranscript(text: transcript, speakers: TranscriptCompiler.extractSpeakers(transcript),
+            language: code, languageName: TranscriptCompiler.languageName(for: code) ?? "the transcript language",
+            estimatedTokens: size, compressed: false, originalEstimatedTokens: size)
+        return try await generateTitles(backend: backend, compiled: compiled, summaryMarkdown: "",
+                                        thinkingBudget: thinkingBudget, ctxSize: ctxSize)
+    }
+
     /// Stage 2: title-v2-hybrid. Keep the model's choice separate from legacy ranking.
     public static func generateTitles(
         backend: any LocalLLMBackend,
@@ -577,7 +590,8 @@ public enum ProgressiveTitleEngine {
         Plain text only, no quotes, emoji or Markdown.
         """
         let totalOut = LlamaServerLaunchConfig.effectiveMaxTokens(baseMaxTokens: 160, thinkingBudget: thinkingBudget)
-        let prefix = "Speakers: \(compiled.speakers.joined(separator: ", "))\n\nSummary:\n"
+        let prefix = "Speakers: \(compiled.speakers.joined(separator: ", "))"
+            + (summaryMarkdown.isEmpty ? "" : "\n\nSummary:\n")
         let header = "\n\nTranscript excerpt (opening and closing):\n"
         let fixedTokens = counter(systemPrompt) + counter(prefix) + counter(header) + 128
         let avail = ctxSize - totalOut - fixedTokens
@@ -588,7 +602,8 @@ public enum ProgressiveTitleEngine {
         let excerpt = anchor(originalTranscript ?? compiled.text)
         var limit = 1200
         var bounded = excerpt
-        while !bounded.isEmpty && counter(bounded) > avail / 3 {
+        let anchorBudget = summaryMarkdown.isEmpty ? avail : avail / 3
+        while !bounded.isEmpty && counter(bounded) > anchorBudget {
             limit /= 2
             bounded = anchor(excerpt, limit: limit)
         }

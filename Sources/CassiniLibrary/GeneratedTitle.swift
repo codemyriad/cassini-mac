@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import CassiniKit
+import CryptoKit
 
 /// D123. Generation never takes ownership of an imported, captured or edited name.
 public enum GeneratedTitle {
@@ -17,6 +18,7 @@ public enum GeneratedTitle {
     public static func commit(_ title: String, stage: Stage, for meeting: LibraryMeeting) throws {
         guard !meeting.metadataReadOnly, meeting.state.lifecycle == .saved,
               meeting.state.origin != .received, let revision = meeting.metadataRevision,
+              let digest = meeting.sidecarDigest,
               let normalized = MeetingRename.normalized(title) else { return }
         let writer = try MeetingMetadataWriter(directory: meeting.folder, id: meeting.id)
         try writer.transaction(ifRevision: revision) { metadata in
@@ -38,6 +40,11 @@ public enum GeneratedTitle {
                   raw["version"]?.int == 1,
                   raw["title"] == nil || raw["title"] == .null ||
                     raw["title"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true else { return }
+            let sidecar = try safeFile("transcript.json", in: meeting.folder)
+            let current = try LibraryFileCache().read(sidecar) {
+                Data(SHA256.hash(data: try regularData($0, limit: 64 * 1024 * 1024)))
+            }
+            guard current == digest, !Task.isCancelled else { return }
             metadata["title"] = normalized
             metadata["titleSource"] = "meeting-window"
             metadata["titleGeneration"] = stage.rawValue

@@ -78,6 +78,20 @@ struct R65CodemyriadNamespaceTests {
         }
     }
 
+    @Test func importedUserTitleRemainsProtected() throws {
+        let root = try root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, meeting) = try foreignFile(root, schema: 1)
+        try MeetingRename.apply("Edited on Mac", to: meeting)
+        let current = try #require(LibraryScanner().meeting(at: meeting.folder))
+        let artifact = try MeetingFileExporter.cassini(current, assets: nil, temporaryRoot: root)
+        let imported = try LibraryImport.copy(artifact.url, into: root.appendingPathComponent("Second"))
+        try GeneratedTitle.commit("Later automatic title", stage: .refined, for: imported)
+        let metadata = try raw(imported.folder.appendingPathComponent("meeting.json"))
+        #expect(metadata["titleSource"]?.string == "user")
+        #expect(metadata["title"]?.string == "Edited on Mac")
+    }
+
     @Test func aRecordingMirrorsMeetingJSONAndItsTracks() throws {
         let root = try root(); defer { try? FileManager.default.removeItem(at:root) }
         let (session,meeting) = try recording(root)

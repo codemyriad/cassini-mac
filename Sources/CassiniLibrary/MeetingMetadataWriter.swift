@@ -79,6 +79,7 @@ public final class MeetingMetadataWriter: @unchecked Sendable {
                 var probe = document
                 try edit(&probe)
                 if (probe as NSDictionary).isEqual(to: document) { return }
+                if expectedRevision != nil { document = probe }
             }
             document["revision"] = metadata.revision + 1
         } else {
@@ -90,7 +91,7 @@ public final class MeetingMetadataWriter: @unchecked Sendable {
                 document["transcript"] = legacyTranscript
             }
         }
-        try edit(&document)
+        if expectedRevision == nil { try edit(&document) }
         if document["titleSource"] as? String == "user" || document["title"] is NSNull {
             document.removeValue(forKey: "titleGeneration")
         }

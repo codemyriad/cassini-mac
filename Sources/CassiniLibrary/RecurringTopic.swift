@@ -66,26 +66,37 @@ public enum RecurringTopic {
         var counts: [Pair: Int] = [:]
         var ordered: [(pair: Pair, spelling: String)] = []
         var previous: (key: String, spelling: String)?
+        // ASR already separates speaker IDs. Coalesce only contiguous words
+        // from the same speaker, then handle labels embedded in pasted turns.
+        var lines: [String] = []
+        var run: [String] = []
         var speaker: String?
-        let token = /\p{L}+(?:[-'’]\p{L}+)*|\S/
         for item in items {
-            if item.speaker != speaker { previous = nil }
-            speaker = item.speaker
-            guard item.endMs > item.startMs, !hidden.contains(item.speaker) else {
-                previous = nil
-                continue
+            let visible = item.endMs > item.startMs && !hidden.contains(item.speaker)
+            if !visible || item.speaker != speaker {
+                if !run.isEmpty { lines.append(run.joined(separator: " ")); run.removeAll(keepingCapacity: true) }
+                speaker = item.speaker
             }
-            for match in item.text.matches(of: token) {
+            if visible { run.append(item.text) }
+        }
+        if !run.isEmpty { lines.append(run.joined(separator: " ")) }
+        let prefix = /^(?:\[[^\]\n]*\]\s*)*(?:\d{1,2}:\d\d(?::\d\d)?\s+)?(?:[^:\n]{1,80}:\s+)?/
+        let token = /\p{L}+(?:[-'’]\p{L}+)*|\S/
+        let locale = Locale(identifier: "en_US_POSIX")
+        for line in lines.lazy.flatMap({ $0.split(whereSeparator: \.isNewline) }) {
+            previous = nil
+            let body = line.trimmingCharacters(in: .whitespaces).replacing(prefix, with: "")
+            for match in body.matches(of: token) {
                 var word = match.output
                 if let quote = word.firstIndex(where: { $0 == "'" || $0 == "’" }),
                    elisions.contains(word[..<quote].lowercased()) {
                     previous = nil
                     word = word[word.index(after: quote)...]
                 }
-                let key = word.lowercased()
-                guard word.first?.isLetter == true, word.count <= 40,
+                let key = word.folding(options: .caseInsensitive, locale: locale)
+                guard word.first?.isLetter == true, word.unicodeScalars.count <= 40,
                       !word.contains("'"), !word.contains("’"),
-                      word.count >= 3 || word.uppercased() == word,
+                      word.unicodeScalars.count >= 3 || word.uppercased() == word,
                       word == "AI" || !stop.contains(key) else {
                     previous = nil
                     continue
@@ -114,6 +125,7 @@ public enum RecurringTopic {
         if let first = best() {
             return [first.spelling, best(disjointFrom: first.pair)?.spelling].compactMap { $0 }.joined(separator: " · ")
         }
+        guard let day else { return nil }
         let name = room?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return MeetingRename.normalized([name, day].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
     }
