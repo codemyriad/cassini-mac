@@ -685,6 +685,7 @@ public enum MeetingTranscriber {
             var remaining = tracks.reduce(0.0) { sum, track in sum + track.segments.reduce(0.0) { $0 + Double($1.endSample - $1.startSample) / 16000 } }
             let reference: [String:Any] = ["kind":"sidecar", "file":"transcript.json", "format":"cassini.words.v1"]
             var fallbackDecisions: [[String:Any]] = []
+            var completedRevision: Int64?
             func publish(status: String) throws {
                 let ordered = TranscriptQuoteNormalizer.normalize(progress.published(items,complete:status == "done"))
                 struct Body: Encodable { let language: String; let items: [LibraryTranscriptItem] }
@@ -735,6 +736,7 @@ public enum MeetingTranscriber {
                         }
                     }
                     if status == "done" {
+                        completedRevision = metadata["revision"] as? Int64
                         // D28 writingDown facts of this successful attempt (the schema requires
                         // wallDurationMs, resumed and speakerSeparation). Known facts are replaced by
                         // each completed attempt; unknown fields survive.
@@ -1217,6 +1219,13 @@ public enum MeetingTranscriber {
                 try doc.saveAtomically(to: directory)
             }
             try publish(status: "done")
+            // Separate best-effort revision: a title failure must never fail ASR.
+            // Read only this folder so merged and hidden speakers are resolved.
+            if meeting.titleIsUntitled, !received, let completedRevision,
+               let completed = scanner.meeting(at: directory),
+               completed.metadataRevision == completedRevision {
+                try? GeneratedTitle.publishDraft(for: completed)
+            }
             SegmentRecognitionCache.Store.remove(in: directory)
             progressEmitter.finish()
         } catch {
