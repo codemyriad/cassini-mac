@@ -603,7 +603,8 @@ public enum LibraryImport {
         return .imported(meeting)
     }
 
-    private static func isOriginalUserTitle(_ title: String, in file: CassiniFile) -> Bool {
+    /// An imported user title is protected, but is not itself a local edit.
+    public static func isOriginalUserTitle(_ title: String, in file: CassiniFile) -> Bool {
         guard let namespace = file.manifest?.raw["x"]?["codemyriad.io"],
               namespace["schema"]?.int == 1, let meeting = namespace["meeting"],
               meeting["titleSource"]?.string == "user" else { return false }
