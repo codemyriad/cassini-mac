@@ -195,6 +195,7 @@ public struct LibraryMeeting: Sendable {
     public var metadataRevision: Int64? = nil
     /// No title of its own: `title` is the catalog's untitled fallback in the UI language.
     public var titleIsUntitled = false
+    public internal(set) var titleGeneration: GeneratedTitle.Stage?
     public var received: LibraryReceivedInfo? = nil
     /// Set by the background scanner; plain imported audio has no portable Cassini payload.
     public var hasCassiniFile = false

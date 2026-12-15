@@ -312,7 +312,7 @@ public struct TitleResult: Equatable, Sendable {
 
 public enum ProgressiveTitleEngine {
     public static let refinedTitleSchemaJSON: String = """
-    {"type":"json_schema","json_schema":{"name":"meeting_titles","strict":true,"schema":{"type":"object","properties":{"candidates":{"type":"array","items":{"type":"string"},"minItems":3,"maxItems":3}},"required":["candidates"],"additionalProperties":false}}}
+    {"type":"json_schema","json_schema":{"name":"meeting_titles","strict":true,"schema":{"type":"object","properties":{"candidates":{"type":"array","items":{"type":"string"},"minItems":3,"maxItems":3},"best_title":{"type":"string"}},"required":["candidates","best_title"],"additionalProperties":false}}}
     """
 
     public static let instantTitleSchemaJSON: String = """
@@ -402,10 +402,17 @@ public enum ProgressiveTitleEngine {
     }
 
     public static func parseTitleCandidates(_ raw: String) -> [String] {
-        let text = SummarySanitizer.stripReasoningAndFences(raw, structured: true)
-        guard !text.isEmpty else { return [] }
+        let reply = parseReply(raw)
+        return [reply.best].compactMap { $0 } + reply.candidates
+    }
 
-        if let extracted = extractJSONCandidates(from: text), !extracted.isEmpty {
+    private typealias Reply = (best: String?, candidates: [String])
+
+    private static func parseReply(_ raw: String) -> Reply {
+        let text = SummarySanitizer.stripReasoningAndFences(raw, structured: true)
+        guard !text.isEmpty else { return (nil, []) }
+
+        if let extracted = extractJSONCandidates(from: text) {
             return extracted
         }
 
@@ -414,12 +421,12 @@ public enum ProgressiveTitleEngine {
         while idx < text.endIndex {
             if text[idx] == "{" {
                 let slice = String(text[idx...])
-                if let extracted = extractJSONCandidates(from: slice), !extracted.isEmpty {
+                if let extracted = extractJSONCandidates(from: slice) {
                     return extracted
                 }
                 if let closeIdx = slice.lastIndex(of: "}") {
                     let candidateJSON = String(slice[...closeIdx])
-                    if let extracted = extractJSONCandidates(from: candidateJSON), !extracted.isEmpty {
+                    if let extracted = extractJSONCandidates(from: candidateJSON) {
                         return extracted
                     }
                 }
@@ -448,20 +455,16 @@ public enum ProgressiveTitleEngine {
                 plainCandidates.append(cleaned)
             }
         }
-        return Array((listCandidates.isEmpty ? plainCandidates : listCandidates).prefix(5))
+        return (nil, Array((listCandidates.isEmpty ? plainCandidates : listCandidates).prefix(5)))
     }
 
-    private static func extractJSONCandidates(from text: String) -> [String]? {
+    private static func extractJSONCandidates(from text: String) -> Reply? {
         guard let data = text.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) else {
             return nil
         }
         if let dict = json as? [String: Any] {
             var results: [String] = []
-            if let best = dict["best_title"] as? String {
-                let trimmed = best.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { results.append(trimmed) }
-            }
             if let arr = dict["candidates"] as? [Any] {
                 for item in arr {
                     if let s = item as? String {
@@ -478,12 +481,12 @@ public enum ProgressiveTitleEngine {
                     }
                 }
             }
-            return results.isEmpty ? nil : results
+            return (dict["best_title"] as? String, results)
         }
         if let arr = json as? [Any] {
             let strings = arr.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
-            return strings.isEmpty ? nil : strings
+            return (nil, strings)
         }
         return nil
     }
@@ -527,11 +530,22 @@ public enum ProgressiveTitleEngine {
         return (best, response.elapsedMs)
     }
 
-    /// Stage 2: 3-candidate JSON title generation from the verified summary + deterministic ranking.
+    /// Bounded work even for multi-hour transcripts. Count Unicode scalars, not bytes.
+    static func anchor(_ text: String, limit: Int = 1200) -> String {
+        guard limit > 0 else { return "" }
+        let scalars = text.unicodeScalars
+        let head = scalars.prefix(limit + 1)
+        if head.count <= limit { return String(head) }
+        return String(head.prefix(limit / 2)) + String(scalars.suffix(limit - limit / 2))
+    }
+
+    /// Stage 2: title-v2-hybrid. Keep the model's choice separate from legacy ranking.
     public static func generateTitles(
         backend: any LocalLLMBackend,
         compiled: CompiledTranscript,
         summaryMarkdown: String,
+        originalTranscript: String? = nil,
+        thinkingBudget: Int = 0,
         ctxSize: Int = 24576,
         tokenCounter: ((String) -> Int)? = nil,
         runInstantTitle: Bool = false,
@@ -554,33 +568,47 @@ public enum ProgressiveTitleEngine {
             totalMs += res.elapsedMs
         }
 
-        let systemPrompt =
-            "You write concise, specific meeting titles. Return JSON matching "
-            + "{\"candidates\": [\"...\", \"...\", \"...\"]} with 3 distinct candidate titles "
-            + "in \(compiled.languageName). Each title must be 3-9 words (or <= 24 chars "
-            + "for CJK), name the concrete topic/project/decision, and avoid generic fillers "
-            + "like 'Meeting Summary', 'Weekly Sync', 'Team Discussion', or 'Update'."
-
-        let totalOut = 160
-        let speakerLabel = compiled.speakers.isEmpty ? "Unknown" : compiled.speakers.joined(separator: ", ")
-        let prefix = "Speakers: \(speakerLabel)\n\nSummary:\n"
-        let fixedTokens = counter(systemPrompt) + counter(prefix) + 128
+        let systemPrompt = """
+        Return JSON matching {"candidates": ["...", "...", "..."], "best_title": "..."}.
+        Write 3 distinct meeting titles in \(compiled.languageName) and copy the most faithful candidate into best_title.
+        Each title must be 3-7 words (or <= 24 characters for CJK). Use only concrete topics, projects, products, people or decisions explicitly stated in the summary or transcript excerpt.
+        Never invent names, dates or numbers, and never claim a decision was made if it was only discussed.
+        Prefer the main recurring topic or deliverable over a side remark. Avoid generic fillers like Meeting Summary, Weekly Sync, Team Discussion or Update.
+        Plain text only, no quotes, emoji or Markdown.
+        """
+        let totalOut = LlamaServerLaunchConfig.effectiveMaxTokens(baseMaxTokens: 160, thinkingBudget: thinkingBudget)
+        let prefix = "Speakers: \(compiled.speakers.joined(separator: ", "))\n\nSummary:\n"
+        let header = "\n\nTranscript excerpt (opening and closing):\n"
+        let fixedTokens = counter(systemPrompt) + counter(prefix) + counter(header) + 128
         let avail = ctxSize - totalOut - fixedTokens
         guard avail > 0 else {
             throw SummaryHarnessError.insufficientContextBudget(ctxSize: ctxSize, requiredTokens: totalOut + fixedTokens)
         }
 
-        let summaryPrefix = String(summaryMarkdown.prefix(4500))
-        let boundedSummary = TranscriptCompiler.trimToTokenBudget(summaryPrefix, maxTokens: avail, countTokens: counter)
+        let excerpt = anchor(originalTranscript ?? compiled.text)
+        var limit = 1200
+        var bounded = excerpt
+        while !bounded.isEmpty && counter(bounded) > avail / 3 {
+            limit /= 2
+            bounded = anchor(excerpt, limit: limit)
+        }
+        let summary = TranscriptCompiler.trimToTokenBudget(
+            String(summaryMarkdown.prefix(4500)), maxTokens: avail - counter(bounded), countTokens: counter)
+        let prompt = prefix + summary + (bounded.isEmpty ? "" : header + bounded)
+        let required = counter(systemPrompt) + counter(prompt) + totalOut + 128
+        guard required <= ctxSize else {
+            throw SummaryHarnessError.insufficientContextBudget(ctxSize: ctxSize, requiredTokens: required)
+        }
+        try Task.checkCancellation()
         let response = try await backend.complete(
             LLMCompletionRequest(
                 messages: [
                     LLMChatMessage(role: "system", content: systemPrompt),
-                    LLMChatMessage(role: "user", content: prefix + boundedSummary),
+                    LLMChatMessage(role: "user", content: prompt),
                 ],
                 maxTokens: totalOut,
                 temperature: 0.0,
-                thinkingBudget: 0,
+                thinkingBudget: thinkingBudget,
                 responseFormatJSON: refinedTitleSchemaJSON,
                 repeatPenalty: nil
             )
@@ -593,8 +621,14 @@ public enum ProgressiveTitleEngine {
             candidates = []
             refined = instant
         } else {
-            candidates = parseTitleCandidates(response.content)
-            refined = TitleValidator.pickBestTitle(candidates: candidates, speakers: compiled.speakers) ?? instant
+            let reply = parseReply(response.content)
+            candidates = reply.candidates
+            if let best = reply.best.map(TitleValidator.sanitizeTitle),
+               TitleValidator.validate(best, speakers: compiled.speakers).valid {
+                refined = best
+            } else {
+                refined = TitleValidator.pickBestTitle(candidates: candidates, speakers: compiled.speakers) ?? instant
+            }
         }
 
         return TitleResult(
@@ -660,10 +694,17 @@ public enum SummaryPipeline {
             thinkingBudget: resolvedThinking
         )
 
+        guard summary.verification.ok else {
+            return SummaryPipelineResult(model: backend.modelName, compiled: compiled, summary: summary,
+                titles: TitleResult(instantTitle: precomputedInstant?.title, refinedTitle: nil,
+                                    candidates: [], elapsedMs: precomputedInstant?.elapsedMs ?? 0))
+        }
         let titles = try await ProgressiveTitleEngine.generateTitles(
             backend: backend,
             compiled: compiled,
             summaryMarkdown: summary.summaryMarkdown,
+            originalTranscript: transcript,
+            thinkingBudget: resolvedThinking,
             ctxSize: resolvedCtx,
             runInstantTitle: false,
             precomputedInstant: precomputedInstant

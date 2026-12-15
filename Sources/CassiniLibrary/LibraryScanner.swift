@@ -184,6 +184,10 @@ public struct LibraryScanner: Sendable {
             let capture = capture(folder: folder, id: id, seen: &seen)
             meeting.issues += capture.issues; meeting.captureSource = capture.source; meeting.captureEvents = capture.events; meeting.captureFinalized = capture.finalized
             titleCandidates.append(capture.title)
+            if metadata?.titleSource == "meeting-window", metadata?.title != nil,
+               capture.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+                meeting.titleGeneration = metadata?.titleGeneration.flatMap(GeneratedTitle.Stage.init(rawValue:))
+            }
             meeting.start = capture.start; meeting.audioFiles = capture.files; meeting.audioTracks = capture.tracks; meeting.durationMs = capture.endMs
             meeting.recordingUtcOffsetMinutes = capture.utcOffsetMinutes
             switch activity {
