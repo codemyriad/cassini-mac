@@ -89,7 +89,8 @@ import Observation
             let session = try LibraryRouting.withLock(file:LibraryLaunchContext.locationFile,exclusive:false,wait:false) {
                 LibraryLocationModel.shared.reload()
                 guard LibraryLocationModel.shared.available else { throw POSIXError(.ENOENT) }
-                return try RecordingSession(parent:LibraryLocationModel.shared.roots[0],title:title,source:"macos")
+                // The localized untitled label belongs to the UI, not the capture name.
+                return try RecordingSession(parent:LibraryLocationModel.shared.roots[0],title:"",source:"macos")
             }
             try MeetingMetadataWriter(directory: session.directory, id: session.manifest.id).createIfNeeded()
             directory = session.directory; startedAt = session.manifest.createdAt

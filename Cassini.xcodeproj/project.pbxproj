@@ -63,6 +63,7 @@
 		3FCC47A9A4E865651687EAA6 /* MeetingRenameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88F83DA445E2AA9E87FC5658 /* MeetingRenameView.swift */; };
 		404A38A6B5C049E4D6119C08 /* WindowlessApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 737E76F3CEFE42EF03B76C3B /* WindowlessApp.swift */; };
 		404CE829F20B0F58DAC414E1 /* CassiniSearch in Frameworks */ = {isa = PBXBuildFile; productRef = 8BD08799CC3FBB7E2F4951ED /* CassiniSearch */; };
+		404CE829F20B0F58DAC414E2 /* CassiniSummary in Frameworks */ = {isa = PBXBuildFile; productRef = 8BD08799CC3FBB7E2F4951EE /* CassiniSummary */; };
 		40C516E74B343AD6588FB12A /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94C9C1C73010D4F2A7AEF6D4 /* main.swift */; };
 		40F5CCB4E0A6211762C66102 /* TranscriptionQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F9E1CAC4B07C1D07ADD0CE /* TranscriptionQueue.swift */; };
 		41DE717D776BEF7E1CD6BF16 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = F7FE2A1C7242DF314538998C /* Fixtures */; };
@@ -557,6 +558,7 @@
 				259BCE13C81CCC60F2EF4FF1 /* CassiniParakeet in Frameworks */,
 				63F72BC82DB7C4034B45BD6B /* CassiniCohere in Frameworks */,
 				404CE829F20B0F58DAC414E1 /* CassiniSearch in Frameworks */,
+				404CE829F20B0F58DAC414E2 /* CassiniSummary in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1132,6 +1134,7 @@
 				FDCA3FCC9866CF0D091AB44B /* CassiniParakeet */,
 				C6DD1FC181BA7EB371DE0A23 /* CassiniCohere */,
 				8BD08799CC3FBB7E2F4951ED /* CassiniSearch */,
+				8BD08799CC3FBB7E2F4951EE /* CassiniSummary */,
 			);
 			productName = Cassini;
 			productReference = E284419A62A77AD5FD73134E /* Cassini.app */;
@@ -2515,6 +2518,10 @@
 		8BD08799CC3FBB7E2F4951ED /* CassiniSearch */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CassiniSearch;
+		};
+		8BD08799CC3FBB7E2F4951EE /* CassiniSummary */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CassiniSummary;
 		};
 		8CA2FF37AA01A8D733FBC056 /* CassiniRecording */ = {
 			isa = XCSwiftPackageProductDependency;

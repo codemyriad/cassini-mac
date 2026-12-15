@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import Darwin
+import CryptoKit
 import CassiniKit
 
 /// Read-only R1–R10 derivation. Root/activity are injected. UI clients use
@@ -184,6 +185,10 @@ public struct LibraryScanner: Sendable {
             let capture = capture(folder: folder, id: id, seen: &seen)
             meeting.issues += capture.issues; meeting.captureSource = capture.source; meeting.captureEvents = capture.events; meeting.captureFinalized = capture.finalized
             titleCandidates.append(capture.title)
+            if metadata?.titleSource == "meeting-window", metadata?.title != nil,
+               capture.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+                meeting.titleGeneration = metadata?.titleGeneration.flatMap(GeneratedTitle.Stage.init(rawValue:))
+            }
             meeting.start = capture.start; meeting.audioFiles = capture.files; meeting.audioTracks = capture.tracks; meeting.durationMs = capture.endMs
             meeting.recordingUtcOffsetMinutes = capture.utcOffsetMinutes
             switch activity {
@@ -222,7 +227,13 @@ public struct LibraryScanner: Sendable {
                           case .success? = file.audioDigest else { throw MetadataError.invalid }
                 }
                 if reference.kind == "sidecar" {
-                    let body = try json(LibraryWords.self, at: safeFile(reference.file, in: folder), limit: 64 * 1024 * 1024, seen: &seen)
+                    let url = try safeFile(reference.file, in: folder)
+                    seen.insert(url)
+                    let (body, digest) = try cache.read(url) { fd in
+                        let data = try regularData(fd, limit: 64 * 1024 * 1024)
+                        return (try decodeJSON(LibraryWords.self, data: data), Data(SHA256.hash(data: data)))
+                    }
+                    meeting.sidecarDigest = digest
                     try body.validate(); words = body.items; meeting.transcriptLanguage = body.language; readable = true
                 } else {
                     guard received, reference.file == metadata?.received?.originalName, original != nil, let file,

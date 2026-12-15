@@ -8,6 +8,7 @@ struct AppMetadata: Decodable {
     let id: UUID
     let title: String?
     let titleSource: String
+    let titleGeneration: String?
     let notes: [MeetingNote]
     let speakers: [Speaker]
     let transcript: Transcript
