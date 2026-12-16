@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parent.parent
 BROWSERS = ['Google/Chrome', 'Chromium', 'Google/Chrome for Testing', 'Microsoft Edge', 'BraveSoftware/Brave-Browser']
 ANCESTORS = ['Google', 'Google/Chrome', 'Chromium', 'Google/Chrome for Testing', 'Microsoft Edge', 'BraveSoftware', 'BraveSoftware/Brave-Browser']
 HOSTS = {'io.codemyriad.zirmeto': 'zirmeto-browser-host', 'io.codemyriad.zirmeto.control': 'zirmeto-control-host'}
+# D124. Both generations must connect to the same two signed executables.
+REGISTRATIONS = {**HOSTS, **{host.replace('io.codemyriad.zirmeto', 'io.codemyriad.cassini'): executable
+                             for host, executable in HOSTS.items()}}
 ORIGIN = 'chrome-extension://pcafdaahfhjiolfpfnlhmljfgoabbaij/'
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--app', type=Path, help='Actual restored Debug app; required on hosted CI')
@@ -121,7 +124,7 @@ with tempfile.TemporaryDirectory(prefix='browser-connect-fixture-', dir=ROOT/'bu
         a.output.with_suffix('.stderr.txt').write_text(result.stderr)
         assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
         report = json.loads(result.stdout)
-        assert report == dict(manifestsWritten=len(BROWSERS)*2, parentWriteDenied=True, wrongHostBookmarkRejected=True, localCompanionPrepared=True, wrongCompanionBookmarkRejected=True), report
+        assert report == dict(manifestsWritten=len(BROWSERS)*len(REGISTRATIONS), parentWriteDenied=True, wrongHostBookmarkRejected=True, localCompanionPrepared=True, wrongCompanionBookmarkRejected=True), report
         installed = home/'Library/Application Support/Zirmeto/BrowserCompanion/extension'
         source_files = {p.relative_to(companion) for p in companion.rglob('*') if p.is_file()}
         assert {p.relative_to(installed) for p in installed.rglob('*') if p.is_file()} == source_files
@@ -134,7 +137,7 @@ with tempfile.TemporaryDirectory(prefix='browser-connect-fixture-', dir=ROOT/'bu
             else: companion_stats[relative_file] = observed
         for browser in BROWSERS:
             directory = home/'Library/Application Support'/browser/'NativeMessagingHosts'
-            for host, executable in HOSTS.items():
+            for host, executable in REGISTRATIONS.items():
                 file = directory/(host+'.json')
                 assert stat.S_IMODE(file.stat().st_mode) == 0o600
                 observed = (file.stat().st_mtime_ns, file.stat().st_ino)
@@ -156,7 +159,7 @@ with tempfile.TemporaryDirectory(prefix='browser-connect-fixture-', dir=ROOT/'bu
     (home/'Library/Application Support').mkdir(parents=True, mode=0o700)
     fresh = subprocess.run([str(binary), str(home)], capture_output=True, text=True, timeout=30)
     assert fresh.returncode == 0, (fresh.stdout, fresh.stderr)
-    assert json.loads(fresh.stdout) == dict(manifestsWritten=len(BROWSERS)*2, parentWriteDenied=True, wrongHostBookmarkRejected=True, localCompanionPrepared=True, wrongCompanionBookmarkRejected=True)
+    assert json.loads(fresh.stdout) == dict(manifestsWritten=len(BROWSERS)*len(REGISTRATIONS), parentWriteDenied=True, wrongHostBookmarkRejected=True, localCompanionPrepared=True, wrongCompanionBookmarkRejected=True)
     for browser in BROWSERS:
         browser_path = home/'Library/Application Support'/browser
         assert sorted(p.name for p in browser_path.iterdir()) == ['NativeMessagingHosts']

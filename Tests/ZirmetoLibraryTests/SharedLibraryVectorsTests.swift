@@ -56,7 +56,7 @@ import Testing
                 actual = ["scan": "failed", "groups": []]
             }
             let originalExpected = try JSONSerialization.jsonObject(with: Data(contentsOf: source.appendingPathComponent("expected/\(id).json")))
-            let expected = Self.d95Expectation(originalExpected,creationOnly:Set(creationOnly[id] ?? []))
+            let expected = Self.d95Expectation(originalExpected,creationOnly:creationOnly[id] ?? [])
             let actualData = try JSONSerialization.data(withJSONObject: actual, options: [.sortedKeys, .prettyPrinted])
             let expectedData = try JSONSerialization.data(withJSONObject: expected, options: [.sortedKeys, .prettyPrinted])
             if let results {
@@ -69,7 +69,7 @@ import Testing
     }
     /// Explicit D95 deltas to the frozen S-3a oracle, not output-derived expectations.
     /// Preserve order within each day and every non-time field; unknown dates form one trailing group.
-    private static func d95Expectation(_ original: Any, creationOnly: Set<String>) -> Any {
+    private static func d95Expectation(_ original: Any, creationOnly: [String]) -> Any {
         guard !creationOnly.isEmpty else { return original }
         var expected = original as! [String:Any], groups: [[String:Any]] = [], unknownRows: [[String:Any]] = []
         for group in expected["groups"] as! [[String:Any]] {
@@ -83,6 +83,10 @@ import Testing
                 } else { groups.append(["title":title,"meetings":[row]]) }
             }
         }
+        // D112 already groups missing labels last. D95 still sorts those rows by
+        // creation/import time, in the order specified by MeetingTimeExpectations.
+        let order = Dictionary(uniqueKeysWithValues: creationOnly.enumerated().map { ($0.element, $0.offset) })
+        unknownRows.sort { order[$0["id"] as! String]! < order[$1["id"] as! String]! }
         if !unknownRows.isEmpty { groups.append(["title":"Date unknown","meetings":unknownRows]) }
         expected["groups"] = groups; return expected
     }
