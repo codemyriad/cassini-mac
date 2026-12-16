@@ -6,13 +6,13 @@ cross-compiles both app architectures in Debug, including the UI runner.
 Universal Opus/Whistle/ONNX/Silero assets and the Parakeet runtime are staged once
 and shared. D66 mac-P2-2: the universal Release app is built from those staged
 assets in a job of its own (`ci-build-release.yml`), which also packages
-`Cassini-<sha>`; only that packaging and the Parakeet checks wait for it.
+`Zirmeto-<sha>`; only that packaging and the Parakeet checks wait for it.
 The Intel export and speech jobs still execute on real hosted Intel runners.
 
 The UX workflows keep their original assertions, fixtures, golden comparisons
 and artifact names. D66 mac-P1-4 folded three single-purpose jobs into the kit
 job (the Library model tests with their UTC/C environment, the native recording
-sink, and packaging Cassini.app, with the same artifact names) and keeps one
+sink, and packaging Zirmeto.app, with the same artifact names) and keeps one
 board-size capture. D66 mac-P2-1 merged three more: kit also runs the arm64
 portable-export checks (with the Opus assets, the export report folder and the
 independent cassini-format readers); one Intel `Package tests` job runs the

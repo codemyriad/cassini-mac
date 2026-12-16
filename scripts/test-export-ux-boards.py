@@ -22,7 +22,7 @@ def make_png(width: int, height: int, rgba: tuple[int, int, int, int], filt: int
 
 class ExportUXBoardsTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory(prefix='cassini-export-boards-')
+        tmp = tempfile.TemporaryDirectory(prefix='zirmeto-export-boards-')
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.light, self.dark, self.out = self.root / 'light', self.root / 'dark', self.root / 'ux-boards'

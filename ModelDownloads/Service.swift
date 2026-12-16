@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
-import CassiniModels
+import ZirmetoModels
 import Darwin
 
 private final class ModelDirectoryAccess {
@@ -15,7 +15,7 @@ private final class ModelDirectoryAccess {
     deinit { if started { url.stopAccessingSecurityScopedResource() } }
 }
 
-final class ModelDownloadConnection: NSObject, CassiniModelDownloadService, @unchecked Sendable {
+final class ModelDownloadConnection: NSObject, ZirmetoModelDownloadService, @unchecked Sendable {
     private let connection: NSXPCConnection
     private let lock = NSLock()
     private var operation: (id: UUID, task: Task<Void,Never>)?
@@ -68,7 +68,7 @@ final class ModelDownloadConnection: NSObject, CassiniModelDownloadService, @unc
         lock.lock(); let changed = progressBucket != bucket || value.isInstalled
         progressBucket = bucket; lock.unlock()
         guard changed else { return }
-        (connection.remoteObjectProxyWithErrorHandler { _ in } as? CassiniModelDownloadProgress)?
+        (connection.remoteObjectProxyWithErrorHandler { _ in } as? ZirmetoModelDownloadProgress)?
             .progress(received:value.receivedBytes,total:value.totalBytes,installed:value.isInstalled)
     }
     private static func failure(_ error: Error) -> NSError {
@@ -81,7 +81,7 @@ final class ModelDownloadConnection: NSObject, CassiniModelDownloadService, @unc
         if case ModelDownloadError.diskSpace(let required,let available) = error {
             code = 1; info["required"] = NSNumber(value:required); info["available"] = NSNumber(value:available)
         }
-        return NSError(domain:"io.codemyriad.cassini.model-download",code:code,userInfo:info)
+        return NSError(domain:"io.codemyriad.zirmeto.model-download",code:code,userInfo:info)
     }
     #if DEBUG
     func probeEnvironment(port: UInt16, destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (Bool,Bool,NSError?) -> Void) {
@@ -106,9 +106,9 @@ final class ModelDownloadConnection: NSObject, CassiniModelDownloadService, @unc
 final class ModelDownloadListener: NSObject, NSXPCListenerDelegate {
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         let service = ModelDownloadConnection(connection)
-        connection.exportedInterface = NSXPCInterface(with:CassiniModelDownloadService.self)
+        connection.exportedInterface = NSXPCInterface(with:ZirmetoModelDownloadService.self)
         connection.exportedObject = service
-        connection.remoteObjectInterface = NSXPCInterface(with:CassiniModelDownloadProgress.self)
+        connection.remoteObjectInterface = NSXPCInterface(with:ZirmetoModelDownloadProgress.self)
         connection.invalidationHandler = { [weak service] in service?.cancel() }
         connection.interruptionHandler = { [weak service] in service?.cancel() }
         connection.resume(); return true

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Publish a completed release to https://cassini.talk/download/mac/ (D34.1).
+"""Publish a completed release to https://zirmeto.talk/download/mac/ (D34.1).
 
 Runs the ordered publication.json that release.py wrote, with rclone, into the
 Mac-owned bucket prefix download/mac/ only. It never syncs, deletes, moves or
@@ -9,14 +9,14 @@ coordinator-owned). The versioned DMG is uploaded immutably and verified over
 HTTPS before the latest copy, the release notes and, last, the appcast.
 Before any upload it reads the appcast deployed in the bucket and refuses a
 lower version or a build that is not higher; only a byte-identical retry of the
-deployed release is allowed. An exclusive lock on ~/.cassini-release.lock is held
+deployed release is allowed. An exclusive lock on ~/.zirmeto-release.lock is held
 from that read through the last upload, and the deployed appcast is read again
 just before the feed upload, which aborts if it changed.
 
 A dry run is the default: rclone --dry-run reports each copy and changes
 nothing. Uploading is public at once, so it needs --publish <version> and
 --clean-vm-qa-passed, and only after Mac QA has passed and the coordinator has
-confirmed the release. Credentials are sourced from ~/.config/cassini-talk/r2.env
+confirmed the release. Credentials are sourced from ~/.config/zirmeto/r2.env
 inside sh -c and are never read, printed or passed on the command line here.
 """
 import argparse
@@ -30,19 +30,19 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-SITE = 'https://cassini.talk/download/mac'
-REMOTE = 'cassinitalk:cassini-talk/'
+SITE = 'https://zirmeto.talk/download/mac'
+REMOTE = 'zirmeto:zirmeto/'
 PREFIX = 'download/mac/'
-ENV = Path.home()/'.config/cassini-talk/r2.env'
+ENV = Path.home()/'.config/zirmeto/r2.env'
 # One machine publishes; this lock stops two publishers on it from interleaving.
-LOCK = Path.home()/'.cassini-release.lock'
+LOCK = Path.home()/'.zirmeto-release.lock'
 # rclone subcommands this script may run; anything that can delete is absent.
 ALLOWED = {'copyto', 'lsf', 'cat'}
 SPARKLE = '{http://www.andymatuschak.org/xml-namespaces/sparkle}'
 
 
 def bucket_key(url):
-    # Only https://cassini.talk/download/mac/<name> maps, to download/mac/<name>.
+    # Only https://zirmeto.talk/download/mac/<name> maps, to download/mac/<name>.
     if not url.startswith(SITE+'/'):
         raise ValueError('Refusing a URL outside '+SITE+'/: '+url)
     rest = url[len(SITE)+1:]
@@ -122,7 +122,7 @@ def deployed(env=ENV, runner=subprocess.run):
     """The appcast in the bucket (not the CDN, which may serve an older copy) or None, and the
     versions of the versioned DMGs already there. An rclone error stops the publish."""
     listed = (rclone(['lsf', REMOTE+PREFIX, '--files-only', '--max-depth', '1'], env=env, runner=runner).stdout or '').splitlines()
-    versions = [match.group(1) for name in listed if (match := re.fullmatch(r'Cassini-talk-([0-9]+(?:\.[0-9]+)*)\.dmg', name))]
+    versions = [match.group(1) for name in listed if (match := re.fullmatch(r'Zirmeto-([0-9]+(?:\.[0-9]+)*)\.dmg', name))]
     feed = rclone(['cat', REMOTE+PREFIX+'appcast.xml'], env=env, runner=runner, binary=True).stdout if 'appcast.xml' in listed else None
     return feed, versions
 
@@ -138,7 +138,7 @@ def check_against_deployed(output, report, deployed, dmg_versions=()):
     # A publish that stopped after the latest copy leaves a newer versioned DMG than the feed.
     newer = [other for other in dmg_versions if version_key(other) > version_key(version)]
     if newer:
-        raise ValueError('Refusing to publish '+version+': the bucket already holds the newer Cassini-talk-'+max(newer, key=version_key)+'.dmg')
+        raise ValueError('Refusing to publish '+version+': the bucket already holds the newer Zirmeto-'+max(newer, key=version_key)+'.dmg')
     if deployed is None:
         return 'no deployed appcast; this is the first release'
     if isinstance(deployed, str):

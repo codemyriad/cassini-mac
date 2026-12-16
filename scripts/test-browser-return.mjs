@@ -18,9 +18,9 @@ const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || '../BrowserExte
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.resolve(process.argv[2]), output = path.resolve(process.argv[3]);
 const base = await mkdtemp(path.join(root, 'build/browser-background-return-'));
-const app = path.join(base, 'Installed Cassini.app');
+const app = path.join(base, 'Installed Zirmeto.app');
 const profile = path.join(os.userInfo().homedir, 'Library/Application Support/Google/Chrome for Testing');
-const controlRoot = path.join(os.userInfo().homedir, 'Library/Containers/io.codemyriad.cassini/Data/tmp', path.basename(base), 'control');
+const controlRoot = path.join(os.userInfo().homedir, 'Library/Containers/io.codemyriad.zirmeto/Data/tmp', path.basename(base), 'control');
 // D52 (protocol #24): a different call address is a new call that ends the old
 // capture. The return path therefore reloads the same address; the returning
 // document holds its call until the test releases it after the app's fallback.
@@ -121,7 +121,7 @@ try {
  await mkdir(path.dirname(output),{recursive:true});
  execFileSync('ditto',[source,app]);
  execFileSync('codesign',['--verify','--deep','--strict',app]);
- const env = {...process.env,CASSINI_CONTROL_PIPE_ROOT:controlRoot,CASSINI_HOSTED_SCREENSHOTS:'1'};
+ const env = {...process.env,ZIRMETO_CONTROL_PIPE_ROOT:controlRoot,ZIRMETO_HOSTED_SCREENSHOTS:'1'};
  const chromiumApp = chromium.executablePath().split('/Contents/')[0];
  execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister',['-f',chromiumApp]);
  context = await chromium.launchPersistentContext(profile,{
@@ -161,8 +161,8 @@ try {
  page.on('pageerror',error => {stderr+='Page error: '+error.message+'\n';});
  await page.goto(url);
  await connected(page);
- child = spawn(path.join(app,'Contents/MacOS/Cassini'),['--browser-return-self-test','--fixture-library-recording',
-  '-CassiniCaptureID',crypto.randomUUID(),'-CassiniDiskFree',String(20*2**30),'-CassiniDiskTotal',String(100*2**30),'-ApplePersistenceIgnoreState','YES'],{env,detached:true});
+ child = spawn(path.join(app,'Contents/MacOS/Zirmeto'),['--browser-return-self-test','--fixture-library-recording',
+  '-ZirmetoCaptureID',crypto.randomUUID(),'-ZirmetoDiskFree',String(20*2**30),'-ZirmetoDiskTotal',String(100*2**30),'-ApplePersistenceIgnoreState','YES'],{env,detached:true});
  child.stdout.on('data',data => {
   stdout+=data;
   for (const line of stdout.split('\n').slice(0,-1)) {

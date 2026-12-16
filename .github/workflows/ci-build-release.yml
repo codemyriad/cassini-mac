@@ -30,16 +30,16 @@ jobs:
       - run: xcodegen generate
       - name: Build universal Release app once
         env:
-          CASSINI_CI_ASSETS: ${{ github.workspace }}/build
+          ZIRMETO_CI_ASSETS: ${{ github.workspace }}/build
         run: |
           set -o pipefail
           test ! -e UITests/Fixtures/Library
-          xcodebuild build -project Cassini.xcodeproj -scheme Cassini -configuration Release \
+          xcodebuild build -project Zirmeto.xcodeproj -scheme Zirmeto -configuration Release \
             -derivedDataPath build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CASSINI_APP_HARDENED_RUNTIME=NO 2>&1 | tee build/release-build.log
-          codesign --verify --deep --strict build/Build/Products/Release/Cassini.app
-          python3 scripts/check-signing-identifiers.py build/Build/Products/Release/Cassini.app
-          python3 scripts/check-parakeet-bundle.py build/Build/Products/Release/Cassini.app
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES ZIRMETO_APP_HARDENED_RUNTIME=NO 2>&1 | tee build/release-build.log
+          codesign --verify --deep --strict build/Build/Products/Release/Zirmeto.app
+          python3 scripts/check-signing-identifiers.py build/Build/Products/Release/Zirmeto.app
+          python3 scripts/check-parakeet-bundle.py build/Build/Products/Release/Zirmeto.app
           python3 scripts/ci-products.py pack release build/ci-upload/release
       - uses: actions/upload-artifact@v7
         with:
@@ -47,16 +47,16 @@ jobs:
           path: build/ci-upload/release
           retention-days: 3
           compression-level: 0
-      - name: Package Cassini.app
+      - name: Package Zirmeto.app
         # Includes 45 minutes for the host lock and one minute for cancellation.
         timeout-minutes: 49
-        run: python3 scripts/package-release.py build/Build/Products/Release/Cassini.app build/Cassini.zip
+        run: python3 scripts/package-release.py build/Build/Products/Release/Zirmeto.app build/Zirmeto.zip
       - uses: actions/upload-artifact@v7
         with:
-          name: Cassini-${{ github.sha }}
+          name: Zirmeto-${{ github.sha }}
           path: |
-            build/Cassini.zip
-            build/Cassini.zip.sha256
+            build/Zirmeto.zip
+            build/Zirmeto.zip.sha256
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

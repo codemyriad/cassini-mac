@@ -7,18 +7,18 @@ from pathlib import Path
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('app',type=Path);p.add_argument('--model',type=Path,required=True);p.add_argument('--report',type=Path,required=True)
 a=p.parse_args()
-assert os.environ.get('CASSINI_LOCAL_WORKFLOW_TESTS')=='1' or (os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'),'Explicit workflow opt-in required'
+assert os.environ.get('ZIRMETO_LOCAL_WORKFLOW_TESTS')=='1' or (os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'),'Explicit workflow opt-in required'
 subprocess.run(['codesign','--verify','--deep','--strict',str(a.app)],check=True)
 signed=subprocess.run(['codesign','-d','--entitlements',':-',str(a.app)],capture_output=True,check=True)
 profile=plistlib.loads(signed.stdout)
-expected=plistlib.loads((Path(__file__).resolve().parent.parent/'Cassini/Cassini.entitlements').read_bytes())
+expected=plistlib.loads((Path(__file__).resolve().parent.parent/'Zirmeto/Zirmeto.entitlements').read_bytes())
 assert profile==expected and not profile.get('com.apple.security.network.client'),'Use the exact product sandbox profile'
 key=str(uuid.uuid4());a.report.parent.mkdir(parents=True,exist_ok=True)
-command=[str(a.app.resolve()/'Contents/MacOS/Cassini'),'--parakeet-self-test',
-         '-CassiniSettingsID',key,'-CassiniCaptureID',key,'-CassiniSpeechMemoryBytes',str(8 << 30),'-ApplePersistenceIgnoreState','YES']
+command=[str(a.app.resolve()/'Contents/MacOS/Zirmeto'),'--parakeet-self-test',
+         '-ZirmetoSettingsID',key,'-ZirmetoCaptureID',key,'-ZirmetoSpeechMemoryBytes',str(8 << 30),'-ApplePersistenceIgnoreState','YES']
 with a.report.with_suffix('.stderr.txt').open('w') as errors:
     child=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=errors,
-                           env=dict(os.environ,CASSINI_HOSTED_SCREENSHOTS='1'))
+                           env=dict(os.environ,ZIRMETO_HOSTED_SCREENSHOTS='1'))
     failures=[]
     def send():
         try:

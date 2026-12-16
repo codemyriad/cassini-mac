@@ -20,7 +20,7 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && (github.event.action == 'labeled' && format('pr-{0}-label-{1}', github.event.pull_request.number, github.run_id) || format('pr-{0}', github.event.pull_request.number)) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
 env:
-  CASSINI_PERF_GATE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '' }}
+  ZIRMETO_PERF_GATE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '' }}
 jobs:
   changes:
     if: ${{ github.event_name != 'pull_request' || github.event.action != 'labeled' || contains(fromJSON('["ui-shots","full-ci"]'), github.event.label.name) }}
@@ -78,14 +78,14 @@ jobs:
     with:
       parakeet_models: ${{ needs.changes.outputs.parakeet != 'false' }}
       include_intel: ${{ needs.changes.outputs.full_ci == 'true' }}
-  # D66 mac-P2-2: the Release app and its packaging (Cassini-<sha>), off the Debug consumers'
+  # D66 mac-P2-2: the Release app and its packaging (Zirmeto-<sha>), off the Debug consumers'
   # critical path; runs on main pushes, nightly, workflow_dispatch, and full-ci labeled PRs.
   build_release:
     needs: [changes, build]
     if: ${{ always() && !cancelled() && needs.build.result == 'success' && needs.changes.outputs.release_build == 'true' }}
     uses: ./.github/workflows/ci-build-release.yml
   kit:
-    name: CassiniKit tests and conformance
+    name: ZirmetoKit tests and conformance
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || 'macos-15' }}
     # About 2.5x its historical p95 (9.2 min) plus 45m host lock + 1m cleanup; a
     # hang can't hold a shared macOS slot for 6 hours (D66 mac-P0-5, #130 review).
@@ -106,8 +106,8 @@ jobs:
     # audio round trips) that the separate arm64 exports job ran.
     - name: Test
       env:
-        CASSINI_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
-        CASSINI_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases
+        ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
+        ZIRMETO_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases
       run: |
         python3 scripts/test-swift-test-runner.py
         # Keep transfer and supersession-lock deadlines independent of native writer/decoder load.
@@ -128,9 +128,9 @@ jobs:
     # folders and its three app mutants, checked by the shared oracle (placement.py check).
     - name: Shared test 9, placement golden
       env:
-        CASSINI_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
-        CASSINI_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
-        CASSINI_PLACEMENT_REPORT_DIR: ${{ github.workspace }}/build/placement
+        ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
+        ZIRMETO_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
+        ZIRMETO_PLACEMENT_REPORT_DIR: ${{ github.workspace }}/build/placement
         NEEDLE_TELEMETRY: '0'
         DO_NOT_TRACK: '1'
         ORT_DISABLE_TELEMETRY: '1'
@@ -170,7 +170,7 @@ jobs:
         "$RUNNER_TEMP/conformance-python/bin/python3" -m pip install -r browser-protocol/requirements-test.txt
         echo "$RUNNER_TEMP/conformance-python/bin" >> "$GITHUB_PATH"
     - name: Browser host conformance
-      run: python3 browser-protocol/conformance/run.py .build/debug/cassini-browser-host
+      run: python3 browser-protocol/conformance/run.py .build/debug/zirmeto-browser-host
     - uses: actions/setup-node@v7
       with:
         node-version: '22'
@@ -204,11 +204,11 @@ jobs:
           BrowserExtension/tests/artifacts
           browser-protocol/artifacts
     - name: Conformance suite (full profile)
-      working-directory: Tests/CassiniKitTests/Conformance
+      working-directory: Tests/ZirmetoKitTests/Conformance
       run: |
-        python3 run-conformance.py --adapter "$GITHUB_WORKSPACE/.build/debug/cassini-inspect" --profile full | tee full.txt
+        python3 run-conformance.py --adapter "$GITHUB_WORKSPACE/.build/debug/zirmeto-inspect" --profile full | tee full.txt
         grep -q " 0 fail" full.txt
-        python3 run-conformance.py --adapter "$GITHUB_WORKSPACE/.build/debug/cassini-inspect --metadata" --profile metadata | tee metadata.txt
+        python3 run-conformance.py --adapter "$GITHUB_WORKSPACE/.build/debug/zirmeto-inspect --metadata" --profile metadata | tee metadata.txt
         grep -q " 0 fail" metadata.txt
     # Library and Search remain part of the complete headless suite.
     - name: Golden vectors and read-only Library tests (UTC, C locale)
@@ -217,9 +217,9 @@ jobs:
       env:
         TZ: UTC
         LANG: C
-        CASSINI_LIBRARY_RESULTS: ux-library-vector-results
-        CASSINI_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
-        CASSINI_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases
+        ZIRMETO_LIBRARY_RESULTS: ux-library-vector-results
+        ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
+        ZIRMETO_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases
       run: |
         set -o pipefail
         swift test --skip-build --filter 'Library|SearchTests' --skip recordingAccessFollowsRenamedBookmarkAndFailsDuringMovePublication 2>&1 | tee ux-library-tests.log
@@ -249,7 +249,7 @@ jobs:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" arch -arm64 /bin/bash --noprofile --norc -eo pipefail {0}
     env:
-      CASSINI_CI_ARCH: arm64
+      ZIRMETO_CI_ARCH: arm64
       BOARDS: ${{ needs.changes.outputs.boards != 'false' }}
       WHISTLE: ${{ needs.changes.outputs.whistle != 'false' }}
       PARAKEET: ${{ needs.changes.outputs.parakeet != 'false' }}
@@ -257,9 +257,9 @@ jobs:
       NEEDLE_TELEMETRY: '0'
       DO_NOT_TRACK: '1'
       ORT_DISABLE_TELEMETRY: '1'
-      CASSINI_PARAKEET_RUNTIME: ${{ github.workspace }}/build/Parakeet
-      CASSINI_PARAKEET_MODEL: ${{ github.workspace }}/build/ParakeetModel/models/parakeet-ultra-0.6b-int8-v2/50c15b94ea9cb1c2f8dbcdcbc0f15b450169154deeb206923cb5388f60892366
-      CASSINI_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
+      ZIRMETO_PARAKEET_RUNTIME: ${{ github.workspace }}/build/Parakeet
+      ZIRMETO_PARAKEET_MODEL: ${{ github.workspace }}/build/ParakeetModel/models/parakeet-ultra-0.6b-int8-v2/50c15b94ea9cb1c2f8dbcdcbc0f15b450169154deeb206923cb5388f60892366
+      ZIRMETO_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
     steps:
     - uses: actions/checkout@v5
     - uses: ./.github/actions/ci-products
@@ -272,7 +272,7 @@ jobs:
       if: runner.environment == 'github-hosted'
       with:
         python-version: '3.12'
-    - run: test "$(python3 -c 'import platform; print(platform.machine())')" = "$CASSINI_CI_ARCH"
+    - run: test "$(python3 -c 'import platform; print(platform.machine())')" = "$ZIRMETO_CI_ARCH"
     - name: Copy policy and headless spectrogram oracle checks
       if: env.BOARDS == 'true'
       run: |
@@ -286,7 +286,7 @@ jobs:
         build/check-spectrogram-host
         xcrun swiftc -O -parse-as-library Spikes/Spectrogram/PixelOracle.swift Spikes/Spectrogram/CheckPixelOracle.swift -o build/check-spectrogram-pixels
         build/check-spectrogram-pixels
-        xcrun swiftc -O -parse-as-library Tests/CassiniRecordingTests/SpectrogramFixtureClock.swift Spikes/Spectrogram/CheckSampleClock.swift -o build/check-spectrogram-clock
+        xcrun swiftc -O -parse-as-library Tests/ZirmetoRecordingTests/SpectrogramFixtureClock.swift Spikes/Spectrogram/CheckSampleClock.swift -o build/check-spectrogram-clock
         build/check-spectrogram-clock
     - name: Build worker and Whistle regressions
       if: env.WHISTLE == 'true'
@@ -298,16 +298,16 @@ jobs:
     - name: Verified model memory and process ownership
       if: env.WHISTLE == 'true'
       env:
-        CASSINI_WHISTLE_TEST_ASSETS: ${{ github.workspace }}/build/Whistle
+        ZIRMETO_WHISTLE_TEST_ASSETS: ${{ github.workspace }}/build/Whistle
       run: swift test --skip-build --filter WhistleAssetIntegrationTests
     - name: Shared FIR, segmentation and strict Whistle goldens
       if: env.WHISTLE == 'true'
       env:
-        CASSINI_PIPELINE_REPORT_DIR: ${{ github.workspace }}/build/pipeline
-      run: swift test --skip-build --filter 'PipelineTests|TranscriptionMeetingTests|CassiniTranscriptionTests\.SampleRateAcceptanceTests'
+        ZIRMETO_PIPELINE_REPORT_DIR: ${{ github.workspace }}/build/pipeline
+      run: swift test --skip-build --filter 'PipelineTests|TranscriptionMeetingTests|ZirmetoTranscriptionTests\.SampleRateAcceptanceTests'
     - name: Constructor privacy guard and persistent worker JFK golden
       if: env.WHISTLE == 'true'
-      run: python3 scripts/test-whistle-worker.py --worker .build/debug/cassini-whistle-worker --bundle build/Whistle --report build/whistle-macos-15.json
+      run: python3 scripts/test-whistle-worker.py --worker .build/debug/zirmeto-whistle-worker --bundle build/Whistle --report build/whistle-macos-15.json
     - name: Preserve worker crash diagnostics
       if: failure() && env.WHISTLE == 'true'
       run: |
@@ -315,7 +315,7 @@ jobs:
         from pathlib import Path
         import shutil
         output = Path('build/whistle-crashes'); output.mkdir(parents=True, exist_ok=True)
-        for report in (Path.home()/'Library/Logs/DiagnosticReports').glob('cassini-whistle-worker*'):
+        for report in (Path.home()/'Library/Logs/DiagnosticReports').glob('zirmeto-whistle-worker*'):
             if report.is_file(): shutil.copy2(report, output/report.name)
         PY
     - uses: actions/upload-artifact@v7
@@ -337,8 +337,8 @@ jobs:
     - name: Native Parakeet runtime privacy, integrity and parent lifetime
       if: env.PARAKEET == 'true'
       run: |
-        python3 scripts/test-parakeet-worker.py --worker .build/debug/cassini-parakeet-worker \
-          --runtime "$CASSINI_PARAKEET_RUNTIME" --model "$CASSINI_PARAKEET_MODEL" --vad "$CASSINI_PIPELINE_ASSETS" \
+        python3 scripts/test-parakeet-worker.py --worker .build/debug/zirmeto-parakeet-worker \
+          --runtime "$ZIRMETO_PARAKEET_RUNTIME" --model "$ZIRMETO_PARAKEET_MODEL" --vad "$ZIRMETO_PIPELINE_ASSETS" \
           --report build/parakeet-reports/worker.json
     - uses: actions/upload-artifact@v7
       continue-on-error: true
@@ -352,9 +352,9 @@ jobs:
       run: |
         python3 -m venv "$RUNNER_TEMP/control-python"
         "$RUNNER_TEMP/control-python/bin/python3" -m pip install -r browser-protocol/requirements-test.txt
-        swift test --skip-build --filter 'CassiniBrowserControlTests|CassiniBrowserSetupTests|CassiniSpectrogramTests'
+        swift test --skip-build --filter 'ZirmetoBrowserControlTests|ZirmetoBrowserSetupTests|ZirmetoSpectrogramTests'
         "$RUNNER_TEMP/control-python/bin/python3" browser-protocol/conformance/check-call-lifecycle.py
-        "$RUNNER_TEMP/control-python/bin/python3" browser-protocol/conformance/control/run.py .build/debug/cassini-control-host
+        "$RUNNER_TEMP/control-python/bin/python3" browser-protocol/conformance/control/run.py .build/debug/zirmeto-control-host
   ux_app:
     name: Mac app login-session smoke
     # NSApplication, ScopedBookmarksAgent, App Sandbox inheritance and XPC browser setup require a
@@ -373,9 +373,9 @@ jobs:
       NEEDLE_TELEMETRY: '0'
       DO_NOT_TRACK: '1'
       ORT_DISABLE_TELEMETRY: '1'
-      CASSINI_PARAKEET_RUNTIME: ${{ github.workspace }}/build/Parakeet
-      CASSINI_PARAKEET_MODEL: ${{ github.workspace }}/build/ParakeetModel/models/parakeet-ultra-0.6b-int8-v2/50c15b94ea9cb1c2f8dbcdcbc0f15b450169154deeb206923cb5388f60892366
-      CASSINI_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
+      ZIRMETO_PARAKEET_RUNTIME: ${{ github.workspace }}/build/Parakeet
+      ZIRMETO_PARAKEET_MODEL: ${{ github.workspace }}/build/ParakeetModel/models/parakeet-ultra-0.6b-int8-v2/50c15b94ea9cb1c2f8dbcdcbc0f15b450169154deeb206923cb5388f60892366
+      ZIRMETO_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
     steps:
     - name: Disable Spotlight indexing on the disposable runner
       run: |
@@ -393,9 +393,9 @@ jobs:
         python-version: '3.12'
     - run: test "$RUNNER_ENVIRONMENT" = github-hosted
     - name: Snapshot clean Debug app bundle for isolated smoke phases
-      run: ditto build/Build/Products/Debug/Cassini.app "$RUNNER_TEMP/clean-Debug-Cassini.app"
+      run: ditto build/Build/Products/Debug/Zirmeto.app "$RUNNER_TEMP/clean-Debug-Zirmeto.app"
     - name: Recording status observation and immediate Saving feedback without devices
-      run: python3 scripts/test-recording-saving.py build/Build/Products/Debug/Cassini.app --output build/recording-status/saving-clock.json
+      run: python3 scripts/test-recording-saving.py build/Build/Products/Debug/Zirmeto.app --output build/recording-status/saving-clock.json
     - uses: actions/upload-artifact@v7
       if: always()
       continue-on-error: true
@@ -416,7 +416,7 @@ jobs:
     - name: Native recording sink (generated 440/880 Hz stereo through the production sink and WAV writer)
       timeout-minutes: 5
       run: |
-        python3 scripts/run-native-ci.py --mode sink-only --app build/Build/Products/Debug/Cassini.app \
+        python3 scripts/run-native-ci.py --mode sink-only --app build/Build/Products/Debug/Zirmeto.app \
           --artifacts "$RUNNER_TEMP/native-artifacts"
     - uses: actions/upload-artifact@v7
       continue-on-error: true
@@ -430,12 +430,12 @@ jobs:
       run: |
         command -v displayplacer >/dev/null || brew install displayplacer
         python3 scripts/hosted-display.py
-        rm -rf build/Build/Products/Debug/Cassini.app
-        ditto "$RUNNER_TEMP/clean-Debug-Cassini.app" build/Build/Products/Debug/Cassini.app
-        python3 scripts/test-search-app.py build/Build/Products/Debug/Cassini.app --output build/app-self-tests/search-app.json
-        python3 scripts/test-meeting-preparation-app.py build/Build/Products/Debug/Cassini.app --output build/app-self-tests/meeting-preparation-app.json
-        codesign --force --sign - --options 0 --timestamp=none --entitlements Cassini/Cassini.entitlements build/Build/Products/Debug/Cassini.app
-        python3 scripts/test-settings-app.py build/Build/Products/Debug/Cassini.app --output build/app-self-tests/settings-app.json
+        rm -rf build/Build/Products/Debug/Zirmeto.app
+        ditto "$RUNNER_TEMP/clean-Debug-Zirmeto.app" build/Build/Products/Debug/Zirmeto.app
+        python3 scripts/test-search-app.py build/Build/Products/Debug/Zirmeto.app --output build/app-self-tests/search-app.json
+        python3 scripts/test-meeting-preparation-app.py build/Build/Products/Debug/Zirmeto.app --output build/app-self-tests/meeting-preparation-app.json
+        codesign --force --sign - --options 0 --timestamp=none --entitlements Zirmeto/Zirmeto.entitlements build/Build/Products/Debug/Zirmeto.app
+        python3 scripts/test-settings-app.py build/Build/Products/Debug/Zirmeto.app --output build/app-self-tests/settings-app.json
     - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always() && env.APP_SELF_TESTS == 'true'
@@ -446,18 +446,18 @@ jobs:
     - name: Verify universal app with signed Whistle engine, Opus export and sandbox-inheriting worker
       if: env.WHISTLE == 'true'
       env:
-        CASSINI_HOSTED_WHISTLE: '1'
+        ZIRMETO_HOSTED_WHISTLE: '1'
       run: |
-        rm -rf build/Build/Products/Debug/Cassini.app
-        ditto "$RUNNER_TEMP/clean-Debug-Cassini.app" build/Build/Products/Debug/Cassini.app
-        codesign --force --sign - --entitlements Cassini/Cassini.entitlements build/Build/Products/Debug/Cassini.app
-        codesign --verify --deep --strict build/Build/Products/Debug/Cassini.app
-        python3 scripts/test-export-sandbox.py build/Build/Products/Debug/Cassini.app --output build/export-sandbox.json
-        python3 scripts/check-whistle-bundle.py build/Build/Products/Debug/Cassini.app
+        rm -rf build/Build/Products/Debug/Zirmeto.app
+        ditto "$RUNNER_TEMP/clean-Debug-Zirmeto.app" build/Build/Products/Debug/Zirmeto.app
+        codesign --force --sign - --entitlements Zirmeto/Zirmeto.entitlements build/Build/Products/Debug/Zirmeto.app
+        codesign --verify --deep --strict build/Build/Products/Debug/Zirmeto.app
+        python3 scripts/test-export-sandbox.py build/Build/Products/Debug/Zirmeto.app --output build/export-sandbox.json
+        python3 scripts/check-whistle-bundle.py build/Build/Products/Debug/Zirmeto.app
         python3 - <<'PY'
         import os, subprocess
         from pathlib import Path
-        result = subprocess.run(['build/Build/Products/Debug/Cassini.app/Contents/MacOS/Cassini', '--whistle-self-test'], env=os.environ, capture_output=True, text=True, timeout=60)
+        result = subprocess.run(['build/Build/Products/Debug/Zirmeto.app/Contents/MacOS/Zirmeto', '--whistle-self-test'], env=os.environ, capture_output=True, text=True, timeout=60)
         Path('build/whistle-sandbox.json').write_text(result.stdout)
         Path('build/whistle-sandbox-stderr.txt').write_text(result.stderr)
         print(result.stdout); print(result.stderr)
@@ -475,13 +475,13 @@ jobs:
     - name: Signed Parakeet Debug runtime, OS network denial, active Remove and invalid-model fallback
       if: env.PARAKEET == 'true'
       run: |
-        rm -rf build/Build/Products/Debug/Cassini.app
-        ditto "$RUNNER_TEMP/clean-Debug-Cassini.app" build/Build/Products/Debug/Cassini.app
+        rm -rf build/Build/Products/Debug/Zirmeto.app
+        ditto "$RUNNER_TEMP/clean-Debug-Zirmeto.app" build/Build/Products/Debug/Zirmeto.app
         mkdir -p build/parakeet-app-reports
-        codesign --force --sign - --options 0 --timestamp=none --entitlements Cassini/Cassini.entitlements build/Build/Products/Debug/Cassini.app
-        python3 scripts/check-parakeet-bundle.py build/Build/Products/Debug/Cassini.app
-        python3 scripts/test-model-network-app.py build/Build/Products/Debug/Cassini.app --output build/parakeet-app-reports/network.json
-        python3 scripts/test-parakeet-app.py build/Build/Products/Debug/Cassini.app --model "$CASSINI_PARAKEET_MODEL" --report build/parakeet-app-reports/app.json
+        codesign --force --sign - --options 0 --timestamp=none --entitlements Zirmeto/Zirmeto.entitlements build/Build/Products/Debug/Zirmeto.app
+        python3 scripts/check-parakeet-bundle.py build/Build/Products/Debug/Zirmeto.app
+        python3 scripts/test-model-network-app.py build/Build/Products/Debug/Zirmeto.app --output build/parakeet-app-reports/network.json
+        python3 scripts/test-parakeet-app.py build/Build/Products/Debug/Zirmeto.app --model "$ZIRMETO_PARAKEET_MODEL" --report build/parakeet-app-reports/app.json
     - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always() && env.PARAKEET == 'true'
@@ -492,38 +492,38 @@ jobs:
     - name: Scoped XPC registration and production setup service
       if: env.BROWSER_SETUP == 'true'
       run: |
-        rm -rf build/Build/Products/Debug/Cassini.app
-        ditto "$RUNNER_TEMP/clean-Debug-Cassini.app" build/Build/Products/Debug/Cassini.app
+        rm -rf build/Build/Products/Debug/Zirmeto.app
+        ditto "$RUNNER_TEMP/clean-Debug-Zirmeto.app" build/Build/Products/Debug/Zirmeto.app
         python3 scripts/test-browser-setup-spike.py --skip-build --output build/browser-setup-report.json
-        python3 scripts/test-browser-connect.py --skip-build --app build/Build/Products/Debug/Cassini.app --output build/browser-connect-report.json
+        python3 scripts/test-browser-connect.py --skip-build --app build/Build/Products/Debug/Zirmeto.app --output build/browser-connect-report.json
     - uses: actions/setup-node@v7
       if: env.BROWSER_SETUP == 'true'
       with:
         node-version: '22'
-    - name: Install pinned Chromium and follow the real Add from Cassini guide
+    - name: Install pinned Chromium and follow the real Add from Zirmeto guide
       if: env.BROWSER_SETUP == 'true'
       run: |
         npm ci --prefix BrowserExtension/tests
         BrowserExtension/tests/node_modules/.bin/playwright install chromium
         command -v displayplacer >/dev/null || brew install displayplacer
         python3 scripts/hosted-display.py
-        python3 scripts/test-local-companion.py build/Build/Products/Debug/Cassini.app --output build/local-companion
+        python3 scripts/test-local-companion.py build/Build/Products/Debug/Zirmeto.app --output build/local-companion
     - name: Installed app connects to fresh browser without a click
       id: browser_background
       if: env.BROWSER_SETUP == 'true'
-      run: node scripts/test-browser-background.mjs build/Build/Products/Debug/Cassini.app build/browser-background-report.json
+      run: node scripts/test-browser-background.mjs build/Build/Products/Debug/Zirmeto.app build/browser-background-report.json
     - name: Product app capture ownership without devices
       if: ${{ !cancelled() && env.BROWSER_SETUP == 'true' && steps.browser_background.outcome == 'success' }}
-      run: python3 scripts/test-browser-capture-app.py build/Build/Products/Debug/Cassini.app --output build/browser-capture-app.json
+      run: python3 scripts/test-browser-capture-app.py build/Build/Products/Debug/Zirmeto.app --output build/browser-capture-app.json
     - name: Real Chromium navigation and app-owned source restoration
       if: ${{ !cancelled() && env.BROWSER_SETUP == 'true' && steps.browser_background.outcome == 'success' }}
       run: |
         node --test scripts/test-wait-for-change.mjs
-        node scripts/test-browser-return.mjs build/Build/Products/Debug/Cassini.app build/browser-return-report.json
+        node scripts/test-browser-return.mjs build/Build/Products/Debug/Zirmeto.app build/browser-return-report.json
     - name: Shared test 2, live folder (protocol driver and oracle on the real app)
       if: ${{ !cancelled() && env.BROWSER_SETUP == 'true' && steps.browser_background.outcome == 'success' }}
       timeout-minutes: 8
-      run: node scripts/test-live-folder.mjs build/Build/Products/Debug/Cassini.app build/live-folder
+      run: node scripts/test-live-folder.mjs build/Build/Products/Debug/Zirmeto.app build/live-folder
     - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always() && env.BROWSER_SETUP == 'true'
@@ -571,7 +571,7 @@ jobs:
     - name: Native recording sink (generated 440/880 Hz stereo through the production sink and WAV writer)
       timeout-minutes: 5
       run: |
-        python3 scripts/run-native-ci.py --mode sink-only --app build/Build/Products/Debug/Cassini.app \
+        python3 scripts/run-native-ci.py --mode sink-only --app build/Build/Products/Debug/Zirmeto.app \
           --artifacts "$RUNNER_TEMP/native-artifacts"
     - uses: actions/upload-artifact@v7
       continue-on-error: true
@@ -697,7 +697,7 @@ jobs:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" arch -x86_64 /bin/bash --noprofile --norc -eo pipefail {0}
     env:
-      CASSINI_CI_ARCH: x86_64
+      ZIRMETO_CI_ARCH: x86_64
       EXPORTS: ${{ needs.changes.outputs.exports != 'false' }}
       MODEL_DOWNLOAD: ${{ needs.changes.outputs.model_download != 'false' }}
     steps:
@@ -714,9 +714,9 @@ jobs:
       # Includes 45 minutes for the host lock and one minute for cancellation.
       timeout-minutes: 54
       env:
-        CASSINI_FIXTURE_DIAGNOSTICS: ${{ github.workspace }}/build/model-bootstrap
+        ZIRMETO_FIXTURE_DIAGNOSTICS: ${{ github.workspace }}/build/model-bootstrap
         # Bound cold interpreter startup only; ready servers/tests remain concurrent.
-        CASSINI_FIXTURE_BOOTSTRAP_LIMIT: '2'
+        ZIRMETO_FIXTURE_BOOTSTRAP_LIMIT: '2'
       run: |
         set -o pipefail
         swift test --skip-build --filter ModelDownloaderTests 2>&1 | tee downloader.log
@@ -741,8 +741,8 @@ jobs:
       # Includes 45 minutes for the host lock and one minute for cancellation.
       timeout-minutes: 58
       env:
-        CASSINI_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
-        CASSINI_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases
+        ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
+        ZIRMETO_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases
       run: swift test --skip-build --filter 'ExportGoldenTests|MeetingExportTests|ExportDestinationTests|PortableWriterTests|OpusTests|LibraryImport|R65CodemyriadNamespaceTests'
     - uses: actions/checkout@v5
       if: ${{ !cancelled() && steps.products.outcome == 'success' && env.EXPORTS == 'true' }}

@@ -7,13 +7,13 @@ final class LibraryBoards: XCTestCase {
     @MainActor func testPhase2VoicesQuestionAndRememberPreference() throws {
         for enabled in [false,true] {
             let identity = UUID().uuidString
-            let args = ["-CassiniSettingsID",identity,"-CassiniAskVoices","YES"]
+            let args = ["-ZirmetoSettingsID",identity,"-ZirmetoAskVoices","YES"]
             let empty = try launch("first-run",fixture:"empty",extra:args); defer { empty.terminate() }
-            XCTAssertTrue(empty.windows["cassini-library-window"].buttons["first-run-record"].waitForExistence(timeout:20))
+            XCTAssertTrue(empty.windows["zirmeto-library-window"].buttons["first-run-record"].waitForExistence(timeout:20))
             XCTAssertFalse(empty.buttons["voices-question-enable"].exists,"Never ask on first launch")
             empty.terminate()
             let app = try launch("voices-question",fixture:"main",extra:args); defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let answer = window.sheets.buttons[enabled ? "voices-question-enable":"voices-question-not-now"]
             XCTAssertTrue(answer.waitForExistence(timeout:20),app.debugDescription)
             XCTAssertTrue(window.sheets.staticTexts["Recognise people you name?"].exists)
@@ -24,7 +24,7 @@ final class LibraryBoards: XCTestCase {
             // Reopen an eligible meeting, not Settings: false and unanswered
             // render the same Settings switch but only unanswered asks again.
             let meetingAgain = try launch("voices-question",fixture:"main",extra:args); defer { meetingAgain.terminate() }
-            let meetingWindow = meetingAgain.windows["cassini-library-window"]
+            let meetingWindow = meetingAgain.windows["zirmeto-library-window"]
             let readable = NSPredicate { _,_ in
                 meetingWindow.buttons["meeting-find-button"].firstMatch.exists &&
                 meetingWindow.buttons["meeting-find-button"].firstMatch.isEnabled &&
@@ -35,7 +35,7 @@ final class LibraryBoards: XCTestCase {
             XCTAssertFalse(meetingAgain.buttons["voices-question-not-now"].exists)
             meetingAgain.terminate()
             let reopened = try launch("settings-transcription",fixture:"main",extra:args); defer { reopened.terminate() }
-            let settings = reopened.windows["cassini-settings-window"]
+            let settings = reopened.windows["zirmeto-settings-window"]
             let toggle = settings.descendants(matching:.any).matching(identifier:"settings-remember-voices").matching(NSPredicate(format:"value != nil")).firstMatch
             XCTAssertTrue(toggle.waitForExistence(timeout:20),reopened.debugDescription)
             XCTAssertEqual(String(describing:try XCTUnwrap(toggle.value)),enabled ? "1":"0")
@@ -47,16 +47,16 @@ final class LibraryBoards: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:changed,object:nil)],timeout:5),.completed)
             reopened.terminate()
             let persisted = try launch("settings-transcription",fixture:"main",extra:args); defer { persisted.terminate() }
-            let saved = persisted.windows["cassini-settings-window"].descendants(matching:.any).matching(identifier:"settings-remember-voices").matching(NSPredicate(format:"value != nil")).firstMatch
+            let saved = persisted.windows["zirmeto-settings-window"].descendants(matching:.any).matching(identifier:"settings-remember-voices").matching(NSPredicate(format:"value != nil")).firstMatch
             XCTAssertTrue(saved.waitForExistence(timeout:20),persisted.debugDescription)
             XCTAssertEqual(String(describing:try XCTUnwrap(saved.value)),enabled ? "0":"1")
             persisted.terminate()
         }
     }
     @MainActor func testPhase2SavedVoicesRowsAndMenuActions() throws {
-        let app = try launch("settings-voices",fixture:"main",extra:["-CassiniSettingsID",UUID().uuidString,"-CassiniSavedVoicesFixture","YES"])
+        let app = try launch("settings-voices",fixture:"main",extra:["-ZirmetoSettingsID",UUID().uuidString,"-ZirmetoSavedVoicesFixture","YES"])
         defer { app.terminate() }
-        let window = app.windows["cassini-settings-window"]
+        let window = app.windows["zirmeto-settings-window"]
         let options = window.descendants(matching:.any).matching(NSPredicate(format:"label == %@","Options for Marta")).firstMatch
         XCTAssertTrue(window.descendants(matching:.any)["saved-voices-ready"].waitForExistence(timeout:20),app.debugDescription)
         XCTAssertTrue(options.waitForExistence(timeout:20),app.debugDescription)
@@ -96,20 +96,20 @@ final class LibraryBoards: XCTestCase {
         capture(window,name:"settings-voices-empty")
     }
     @MainActor func testPhase2BrowserReadyState() throws {
-        let app = try launch("settings-browser",fixture:"empty",extra:["-CassiniSettingsID",UUID().uuidString])
+        let app = try launch("settings-browser",fixture:"empty",extra:["-ZirmetoSettingsID",UUID().uuidString])
         defer { app.terminate() }
-        let window = app.windows["cassini-settings-window"]
+        let window = app.windows["zirmeto-settings-window"]
         let add = window.buttons["browser-add"]
         XCTAssertTrue(add.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertTrue(add.isEnabled)
-        XCTAssertEqual(add.label,"Add from Cassini")
+        XCTAssertEqual(add.label,"Add from Zirmeto")
         XCTAssertTrue(text("Not set up",in:window))
         capture(window,name:"settings-browser")
     }
     @MainActor func testPhase2BrowserPublicStoreListingState() throws {
-        let app = try launch("settings-browser",fixture:"empty",extra:["-CassiniSettingsID",UUID().uuidString,"-CassiniStoreListingPublic","YES"])
+        let app = try launch("settings-browser",fixture:"empty",extra:["-ZirmetoSettingsID",UUID().uuidString,"-ZirmetoStoreListingPublic","YES"])
         defer { app.terminate() }
-        let window = app.windows["cassini-settings-window"]
+        let window = app.windows["zirmeto-settings-window"]
         let add = window.buttons["browser-add"]
         XCTAssertTrue(add.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertTrue(add.isEnabled)
@@ -117,9 +117,9 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(text("Not set up",in:window))
     }
     @MainActor func testPhase2AboutAndLocalLicences() throws {
-        let app = try launch("about",fixture:"empty",extra:["-CassiniSettingsID",UUID().uuidString])
+        let app = try launch("about",fixture:"empty",extra:["-ZirmetoSettingsID",UUID().uuidString])
         defer { app.terminate() }
-        let about = app.descendants(matching:.any).matching(identifier:"cassini-about-window").firstMatch
+        let about = app.descendants(matching:.any).matching(identifier:"zirmeto-about-window").firstMatch
         XCTAssertTrue(about.waitForExistence(timeout:20),app.debugDescription)
         let licences = about.descendants(matching:.any).matching(identifier:"about-licences").firstMatch
         XCTAssertTrue(licences.waitForExistence(timeout:5),about.debugDescription)
@@ -146,9 +146,9 @@ final class LibraryBoards: XCTestCase {
 
     @MainActor func testStarsPersistAndSearchCarriesLibraryChoiceThenResetsOtherFilters() throws {
         let defaultsID = UUID().uuidString
-        let app = try launch("library",fixture:"main",extra:["-CassiniDefaultsID",defaultsID])
+        let app = try launch("library",fixture:"main",extra:["-ZirmetoDefaultsID",defaultsID])
         defer { app.terminate() }
-        var window = app.windows["cassini-library-window"]
+        var window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-star"].firstMatch.waitForExistence(timeout:20),app.debugDescription)
         window.buttons["meeting-star"].firstMatch.click()
         let filters = window.descendants(matching:.any)["library-filters"]
@@ -157,9 +157,9 @@ final class LibraryBoards: XCTestCase {
         XCTAssertFalse(window.staticTexts["library-starred-empty"].exists)
         capture(window,name:"library-starred")
         app.terminate()
-        let relaunched = try launch("library",fixture:"main",extra:["-CassiniDefaultsID",defaultsID])
+        let relaunched = try launch("library",fixture:"main",extra:["-ZirmetoDefaultsID",defaultsID])
         defer { relaunched.terminate() }
-        window = relaunched.windows["cassini-library-window"]
+        window = relaunched.windows["zirmeto-library-window"]
         let starredChoice = window.descendants(matching:.any)["library-filters"].radioButtons["Starred"]
         XCTAssertTrue(starredChoice.waitForExistence(timeout:20),relaunched.debugDescription)
         XCTAssertTrue(selected(starredChoice),starredChoice.debugDescription)
@@ -196,9 +196,9 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(unstar.waitForExistence(timeout:5),relaunched.debugDescription); unstar.click()
         XCTAssertTrue(window.staticTexts["library-starred-empty"].waitForExistence(timeout:5),relaunched.debugDescription)
         relaunched.terminate()
-        let empty = try launch("library",fixture:"main",extra:["-CassiniDefaultsID",defaultsID])
+        let empty = try launch("library",fixture:"main",extra:["-ZirmetoDefaultsID",defaultsID])
         defer { empty.terminate() }
-        let emptyWindow = empty.windows["cassini-library-window"]
+        let emptyWindow = empty.windows["zirmeto-library-window"]
         XCTAssertTrue(emptyWindow.staticTexts["library-starred-empty"].waitForExistence(timeout:20),empty.debugDescription)
         XCTAssertTrue(emptyWindow.staticTexts["meeting-empty-selection"].waitForExistence(timeout:5),"Refresh cannot select an unstarred meeting behind an empty Starred list")
     }
@@ -207,9 +207,9 @@ final class LibraryBoards: XCTestCase {
     /// asynchronous metadata commit. Retained partial words are not a live draft.
     @MainActor func testActiveTranscribingStatusDetailsAndStopKeepsProgress() throws {
         for usePopover in [false,true] {
-            let app = try launch("library",fixture:"main",extra:["--fixture-library-rename","-CassiniRenameID",UUID().uuidString])
+            let app = try launch("library",fixture:"main",extra:["--fixture-library-rename","-ZirmetoRenameID",UUID().uuidString])
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let client = window.outlines.staticTexts.matching(identifier:"meeting-Recording-a0000000-0000-4000-8000-000000000002").firstMatch
             XCTAssertTrue(client.waitForExistence(timeout:20),app.debugDescription)
             client.click()
@@ -254,7 +254,7 @@ final class LibraryBoards: XCTestCase {
     @MainActor func testFrenchLibraryAndFirstRunFitAtBoardSize() throws {
         let app=try launch("library",fixture:"main",language:"fr",locale:"fr_FR")
         defer {if app.state != .notRunning {app.terminate()}}
-        let window=app.windows["cassini-library-window"]
+        let window=app.windows["zirmeto-library-window"]
         let findButton=window.buttons["meeting-find-button"].firstMatch
         XCTAssertTrue(findButton.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertEqual(findButton.label,"Rechercher dans cette réunion")
@@ -270,7 +270,7 @@ final class LibraryBoards: XCTestCase {
         capture(window,name:"library-fr");app.terminate()
         let first=try launch("first-run",fixture:"empty",language:"fr",locale:"fr_FR")
         defer {first.terminate()}
-        let empty=first.windows["cassini-library-window"],record=empty.buttons["first-run-record"]
+        let empty=first.windows["zirmeto-library-window"],record=empty.buttons["first-run-record"]
         XCTAssertTrue(record.waitForExistence(timeout:20),first.debugDescription)
         XCTAssertEqual(record.label,"Enregistrer")
         XCTAssertEqual(empty.staticTexts["first-run-hero-title"].label,"Chaque mot transcrit.",first.debugDescription)
@@ -288,7 +288,7 @@ final class LibraryBoards: XCTestCase {
     @MainActor func testFrenchLibraryPhrasesWithAmericanRegionalSettings() throws {
         let app=try launch("library",fixture:"main",language:"fr",locale:"en_US")
         defer {if app.state != .notRunning {app.terminate()}}
-        let window=app.windows["cassini-library-window"]
+        let window=app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-find-button"].firstMatch.waitForExistence(timeout:20),app.debugDescription)
         let header=window.descendants(matching:.any).matching(identifier:"library-day-header-Recording-a0000000-0000-4000-8000-000000000003").firstMatch
         let today=NSPredicate {_,_ in header.exists && self.visibleText(header)=="Aujourd’hui"}
@@ -306,14 +306,14 @@ final class LibraryBoards: XCTestCase {
         // A separate test must still exercise Search if a Library check fails.
         let search=try launch("search",fixture:"main",language:"fr",locale:"en_US")
         defer {search.terminate()}
-        let count=search.windows["cassini-library-window"].staticTexts["search-count"]
+        let count=search.windows["zirmeto-library-window"].staticTexts["search-count"]
         let ready=NSPredicate {_,_ in count.exists && self.visibleText(count)=="4 occurrences dans 3 réunions"}
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:ready,object:nil)],timeout:20),.completed,"French Search count with US region: "+search.debugDescription)
     }
     @MainActor func testMoveToTrashMenusAndFirstRun() throws {
-        let extra = ["--fixture-library-recording","-CassiniCaptureID",UUID().uuidString]
+        let extra = ["--fixture-library-recording","-ZirmetoCaptureID",UUID().uuidString]
         let app = try launch("first-run",fixture:"empty",extra:extra); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["first-run-record"].waitForExistence(timeout:20))
         window.buttons["first-run-record"].click()
         window.sheets.buttons["record-first-start"].click()
@@ -349,7 +349,7 @@ final class LibraryBoards: XCTestCase {
     /// D52.3a: Recording details opens from the meeting's More menu and closes again.
     @MainActor func testRecordingDetailsFromTheMoreMenu() throws {
         let app = try launch("meeting",fixture:"main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-trash"].firstMatch.waitForExistence(timeout:20),app.debugDescription)
         app.menuBars.menuBarItems["File"].click()
         let item = app.menuItems["Recording details…"]
@@ -373,9 +373,9 @@ final class LibraryBoards: XCTestCase {
     /// codex #105: a call with many sources scrolls inside the sheet; How it ended and
     /// Done stay reachable and Done never leaves the sheet.
     @MainActor func testRecordingDetailsScrollsManySources() throws {
-        let app = try launch("library",fixture:"main",extra:["--fixture-library-rename","--fixture-library-many-sources","-CassiniRenameID",UUID().uuidString])
+        let app = try launch("library",fixture:"main",extra:["--fixture-library-rename","--fixture-library-many-sources","-ZirmetoRenameID",UUID().uuidString])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let budget = window.outlines.staticTexts.matching(NSPredicate(format:"value == %@ OR label == %@","Budget review","Budget review")).firstMatch
         XCTAssertTrue(budget.waitForExistence(timeout:20),app.debugDescription); budget.click()
         let read = window.buttons["meeting-find-button"].firstMatch
@@ -411,7 +411,7 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testMeetingTrashAndSearchKeyboardGuard() throws {
         let app = try launch("meeting",fixture:"main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let trash = window.buttons["meeting-trash"].firstMatch
         XCTAssertTrue(trash.waitForExistence(timeout:20),app.debugDescription)
         capture(window,name:"trash-meeting")
@@ -422,12 +422,12 @@ final class LibraryBoards: XCTestCase {
         app.typeKey(.escape,modifierFlags:[])
     }
     @MainActor func testCompanionSetupBoard() throws {
-        let app = try launch("meeting",fixture:"main",extra:["-CassiniCompanionBoard","YES"]); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let app = try launch("meeting",fixture:"main",extra:["-ZirmetoCompanionBoard","YES"]); defer { app.terminate() }
+        let window = app.windows["zirmeto-library-window"]
         let setup = window.buttons["Set up"]
         XCTAssertTrue(setup.waitForExistence(timeout:20),app.debugDescription); setup.click()
         XCTAssertTrue(window.sheets.staticTexts["Hear each person on their own"].waitForExistence(timeout:10),app.debugDescription)
-        XCTAssertTrue(text("Done. Cassini is in Chrome.",in:window))
+        XCTAssertTrue(text("Done. Zirmeto is in Chrome.",in:window))
         XCTAssertFalse(window.sheets.buttons["companion-connect"].exists,"D31 setup proceeds without a Connect button")
         XCTAssertTrue(text("Setting up the connection…",in:window))
         XCTAssertFalse(window.sheets.buttons["Done"].isEnabled)
@@ -437,7 +437,7 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testWhatIsRecordedBoard() throws {
         let app = try launch("recording",fixture:"main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"], change = window.buttons["recording-change-sources"]
+        let window = app.windows["zirmeto-library-window"], change = window.buttons["recording-change-sources"]
         XCTAssertTrue(change.waitForExistence(timeout:20),app.debugDescription); change.click()
         XCTAssertTrue(window.sheets.staticTexts["What is recorded"].waitForExistence(timeout:10),app.debugDescription)
         XCTAssertTrue(window.sheets.buttons["capture-choice-me"].exists)
@@ -450,9 +450,9 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testSpeakerNamesClearMergeUndoAndReopen() throws {
         let fixtureID=UUID().uuidString
-        let args=["--fixture-library-rename","-CassiniRenameID",fixtureID]
+        let args=["--fixture-library-rename","-ZirmetoRenameID",fixtureID]
         let app=try launch("library",fixture:"main",extra:args);defer {app.terminate()}
-        let window=app.windows["cassini-library-window"]
+        let window=app.windows["zirmeto-library-window"]
         let read=window.buttons["meeting-find-button"].firstMatch
         app.typeKey(.escape,modifierFlags:[])
         let budget=window.outlines.staticTexts.matching(NSPredicate(format:"value == %@ OR label == %@","Budget review","Budget review")).firstMatch
@@ -473,7 +473,7 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(remember.exists)
         XCTAssertFalse(remember.isEnabled,"Unprepared voices cannot be remembered")
         let explanation=app.staticTexts["speaker-remember-explanation"]
-        XCTAssertEqual(explanation.value as? String ?? explanation.label,"Cassini hasn’t prepared this meeting’s voices yet. You can still save the name.")
+        XCTAssertEqual(explanation.value as? String ?? explanation.label,"Zirmeto hasn’t prepared this meeting’s voices yet. You can still save the name.")
         XCTAssertFalse(window.buttons["meeting-back"].exists,"The direct pane has no intermediate Back action")
         XCTAssertFalse(window.buttons["meeting-export"].firstMatch.isEnabled)
         capture(window,name:"speakers")
@@ -528,7 +528,7 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(dario.waitForExistence(timeout:10),app.debugDescription)
         app.terminate()
         let reopened=try launch("library",fixture:"main",extra:args);defer {reopened.terminate()}
-        let again=reopened.windows["cassini-library-window"]
+        let again=reopened.windows["zirmeto-library-window"]
         reopened.typeKey(.escape,modifierFlags:[])
         let budgetAgain=again.staticTexts.matching(NSPredicate(format:"value == %@ OR label == %@","Budget review","Budget review")).firstMatch
         XCTAssertTrue(budgetAgain.waitForExistence(timeout:20));budgetAgain.click()
@@ -540,9 +540,9 @@ final class LibraryBoards: XCTestCase {
     }
 
     @MainActor func testSpeakerDialogActionsAtMinimumWindowHeight() throws {
-        let app=try launch("library",fixture:"main",extra:["--fixture-library-rename","-CassiniRenameID",UUID().uuidString,"-CassiniScreenshotSize","960x480"])
+        let app=try launch("library",fixture:"main",extra:["--fixture-library-rename","-ZirmetoRenameID",UUID().uuidString,"-ZirmetoScreenshotSize","960x480"])
         defer {app.terminate()}
-        let window=app.windows["cassini-library-window"]
+        let window=app.windows["zirmeto-library-window"]
         let budget=window.outlines.staticTexts.matching(NSPredicate(format:"value == %@ OR label == %@","Budget review","Budget review")).firstMatch
         XCTAssertTrue(budget.waitForExistence(timeout:20));budget.click()
         let read=window.buttons["meeting-find-button"].firstMatch
@@ -568,9 +568,9 @@ final class LibraryBoards: XCTestCase {
 
     @MainActor func testRenameFromFileAndWindowTitle() throws {
         let renameID = UUID().uuidString
-        let app = try launch("library",fixture:"main",extra:["--fixture-library-rename","-CassiniRenameID",renameID])
+        let app = try launch("library",fixture:"main",extra:["--fixture-library-rename","-ZirmetoRenameID",renameID])
         defer { if app.state != .notRunning { app.terminate() } }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let budget = window.outlines.staticTexts.matching(NSPredicate(format:"value == %@ OR label == %@","Budget review","Budget review")).firstMatch
         XCTAssertTrue(budget.waitForExistence(timeout:20),app.debugDescription); budget.click()
         budget.rightClick()
@@ -642,9 +642,9 @@ final class LibraryBoards: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:persisted,object:nil)],timeout:10),.completed,app.debugDescription)
         app.terminate()
 
-        let reopened = try launch("library",fixture:"main",extra:["--fixture-library-rename","-CassiniRenameID",renameID])
+        let reopened = try launch("library",fixture:"main",extra:["--fixture-library-rename","-ZirmetoRenameID",renameID])
         defer { reopened.terminate() }
-        let reopenedWindow = reopened.windows["cassini-library-window"]
+        let reopenedWindow = reopened.windows["zirmeto-library-window"]
         let persistedRow = reopenedWindow.outlines.staticTexts.matching(NSPredicate(format:"value == %@ OR label == %@","Quarterly planning","Quarterly planning")).firstMatch
         XCTAssertTrue(persistedRow.waitForExistence(timeout:20),reopened.debugDescription)
         persistedRow.click()
@@ -654,9 +654,9 @@ final class LibraryBoards: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:persistedAfterReopen,object:nil)],timeout:10),.completed,reopened.debugDescription)
     }
     @MainActor func testRenameReceivedFromRowMenus() throws {
-        let app = try launch("received",fixture:"received-only",extra:["--fixture-library-rename","-CassiniRenameID",UUID().uuidString])
+        let app = try launch("received",fixture:"received-only",extra:["--fixture-library-rename","-ZirmetoRenameID",UUID().uuidString])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let row = window.descendants(matching:.any).matching(NSPredicate(format:"identifier BEGINSWITH %@","meeting-Received-")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout:20),app.debugDescription)
         row.rightClick(); XCTAssertTrue(window.menuItems["library-rename"].isEnabled); window.menuItems["library-rename"].click()
@@ -677,12 +677,12 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(window.buttons["meeting-play"].isEnabled)
     }
     @MainActor func testConsentRecognisesAnAlreadyAllowedMicrophoneAndKeepsTheAppShortcut() throws {
-        let app = try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-CassiniCaptureID",UUID().uuidString,"-CassiniConsentAllowed","YES"])
+        let app = try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-ZirmetoCaptureID",UUID().uuidString,"-ZirmetoConsentAllowed","YES"])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["first-run-record"].waitForExistence(timeout:20))
         let shortcut = window.descendants(matching:.any).matching(identifier:"first-run-shortcut").firstMatch
-        XCTAssertEqual(shortcut.label,"⌘R records from anywhere in Cassini.")
+        XCTAssertEqual(shortcut.label,"⌘R records from anywhere in Zirmeto.")
         window.buttons["first-run-record"].click()
         XCTAssertTrue(window.sheets.staticTexts["Before you record"].waitForExistence(timeout:10))
         XCTAssertTrue(text("Allowed",in:window.sheets.firstMatch))
@@ -694,10 +694,10 @@ final class LibraryBoards: XCTestCase {
         let helpMenu = app.menuBars.menuBarItems["Help"]
         XCTAssertTrue(helpMenu.exists)
         helpMenu.click()
-        XCTAssertFalse(helpMenu.menus.menuItems["Cassini Help"].exists)
-        XCTAssertTrue(helpMenu.menus.menuItems["Cassini talk Help"].exists)
-        helpMenu.menus.menuItems["Cassini talk Help"].click()
-        let helpWindow = app.windows["cassini-help-window"]
+        XCTAssertFalse(helpMenu.menus.menuItems["Zirmeto Help"].exists)
+        XCTAssertTrue(helpMenu.menus.menuItems["Zirmeto Help"].exists)
+        helpMenu.menus.menuItems["Zirmeto Help"].click()
+        let helpWindow = app.windows["zirmeto-help-window"]
         XCTAssertTrue(helpWindow.waitForExistence(timeout:10),app.debugDescription)
         for topic in ["help-topic-record","help-topic-library","help-topic-trash","help-topic-voices"] {
             XCTAssertTrue(helpWindow.descendants(matching:.any)[topic].exists,topic)
@@ -707,13 +707,13 @@ final class LibraryBoards: XCTestCase {
         XCTAssertEqual(helpWindow.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS[c] %@ OR value CONTAINS[c] %@","30 days","30 days")).count,0)
         // Opening Help again reuses the single scene.
         helpMenu.click()
-        helpMenu.menus.menuItems["Cassini talk Help"].click()
-        XCTAssertEqual(app.windows.matching(identifier:"cassini-help-window").count,1)
+        helpMenu.menus.menuItems["Zirmeto Help"].click()
+        XCTAssertEqual(app.windows.matching(identifier:"zirmeto-help-window").count,1)
         helpWindow.buttons[XCUIIdentifierCloseWindow].click()
-        app.menuBars.menuBarItems["Cassini talk"].click()
+        app.menuBars.menuBarItems["Zirmeto"].click()
         XCTAssertEqual(app.menuItems.matching(identifier:"Saved Voices…").count,1)
         app.menuItems["Saved Voices…"].click()
-        let settingsWindow = app.windows["cassini-settings-window"]
+        let settingsWindow = app.windows["zirmeto-settings-window"]
         XCTAssertTrue(settingsWindow.waitForExistence(timeout:10),app.debugDescription)
         XCTAssertTrue(settingsWindow.buttons["saved-voices-back"].waitForExistence(timeout:10),app.debugDescription)
         XCTAssertTrue(settingsWindow.descendants(matching:.any)["saved-voices-footnote"].exists)
@@ -721,8 +721,8 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testBrowserStatesBeforeFirstConnectionAndAfterFailure() throws {
         for kind in ["absent","first","lost"] {
-            let app = try launch("library",fixture:"main",extra:["--fixture-library-rename","-CassiniRenameID",UUID().uuidString,"-CassiniBrowserCase",kind])
-            let window = app.windows["cassini-library-window"]
+            let app = try launch("library",fixture:"main",extra:["--fixture-library-rename","-ZirmetoRenameID",UUID().uuidString,"-ZirmetoBrowserCase",kind])
+            let window = app.windows["zirmeto-library-window"]
             XCTAssertTrue(waitForPresent(window.buttons["meeting-play"],timeout:20),app.debugDescription)
             XCTAssertFalse(window.descendants(matching:.any)["capture-failure-banner"].exists)
             if kind == "lost" {
@@ -730,7 +730,7 @@ final class LibraryBoards: XCTestCase {
                 XCTAssertTrue(window.staticTexts["library-browser-status"].exists)
             } else { XCTAssertFalse(window.staticTexts["library-browser-status"].exists) }
             app.typeKey(",",modifierFlags:.command)
-            let settings = app.windows["cassini-settings-window"]
+            let settings = app.windows["zirmeto-settings-window"]
             XCTAssertTrue(waitForPresent(settings,timeout:10))
             settings.toolbars.buttons["Browser companion"].click()
             if kind == "absent" {
@@ -758,9 +758,9 @@ final class LibraryBoards: XCTestCase {
         }
     }
     @MainActor func testListeningBarSteppingAndEscapeLeaveThePositionInPlace() throws {
-        let app = try launch("meeting",fixture:"main",extra:["-CassiniListeningPreview","playing","-CassiniListeningSpeaker","marta"])
+        let app = try launch("meeting",fixture:"main",extra:["-ZirmetoListeningPreview","playing","-ZirmetoListeningSpeaker","marta"])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let bar = window.descendants(matching:.any)["listening-bar"]
         XCTAssertTrue(bar.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertFalse(window.buttons["listen.previousTurn"].isEnabled)
@@ -797,9 +797,9 @@ final class LibraryBoards: XCTestCase {
         XCTAssertEqual(window.sliders["meeting-seek"].value as? String,before)
     }
     @MainActor func testListeningBarOffersPlayAgainAfterItsLastTurn() throws {
-        let app = try launch("meeting",fixture:"main",extra:["-CassiniListeningPreview","finished","-CassiniListeningSpeaker","guest"])
+        let app = try launch("meeting",fixture:"main",extra:["-ZirmetoListeningPreview","finished","-ZirmetoListeningSpeaker","guest"])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"], again = window.buttons["listen-again"]
+        let window = app.windows["zirmeto-library-window"], again = window.buttons["listen-again"]
         XCTAssertTrue(again.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertTrue(text("Turn 1 of 1 · 00:03:08",in:window))
         XCTAssertFalse(window.buttons["listen.nextTurn"].isEnabled)
@@ -810,9 +810,9 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(window.descendants(matching:.any)["listening-bar"].exists)
     }
     @MainActor func testListeningScrubberSnapsWithinSixPointsAndStopClearsSnapping() throws {
-        let app = try launch("meeting",fixture:"main",extra:["-CassiniListeningPreview","playing","-CassiniListeningSpeaker","guest"])
+        let app = try launch("meeting",fixture:"main",extra:["-ZirmetoListeningPreview","playing","-ZirmetoListeningSpeaker","guest"])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"], slider = window.sliders["meeting-seek"]
+        let window = app.windows["zirmeto-library-window"], slider = window.sliders["meeting-seek"]
         XCTAssertTrue(slider.waitForExistence(timeout:20),app.debugDescription)
         let thumb = slider.valueIndicators.firstMatch
         XCTAssertTrue(thumb.waitForExistence(timeout:5),slider.debugDescription)
@@ -839,9 +839,9 @@ final class LibraryBoards: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:free,object:nil)],timeout:5),.completed,"Stopping listening clears pointer snapping")
     }
     @MainActor func testScrubberDragClampsAtBothEndsWithAnOffCenterThumbGrab() throws {
-        let app = try launch("meeting",fixture:"main",extra:["-CassiniListeningPreview","finished","-CassiniListeningSpeaker","guest"])
+        let app = try launch("meeting",fixture:"main",extra:["-ZirmetoListeningPreview","finished","-ZirmetoListeningSpeaker","guest"])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"], slider = window.sliders["meeting-seek"]
+        let window = app.windows["zirmeto-library-window"], slider = window.sliders["meeting-seek"]
         XCTAssertTrue(slider.waitForExistence(timeout:20),app.debugDescription)
         let thumb = slider.valueIndicators.firstMatch
         XCTAssertTrue(thumb.waitForExistence(timeout:5),slider.debugDescription)
@@ -872,7 +872,7 @@ final class LibraryBoards: XCTestCase {
     @MainActor func testTranscriptTimePlaysAndSpeakerNameStartsListening() throws {
         let app = try launch("meeting",fixture:"main")
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let play = window.buttons["turn-play-2"], listen = window.buttons["turn-listen-2"]
         XCTAssertTrue(play.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertTrue(listen.isEnabled && play.isEnabled,"Read-only transcript actions stay available")
@@ -892,7 +892,7 @@ final class LibraryBoards: XCTestCase {
     @MainActor func testPlaybackMenuPlaysFocusedTranscriptAndYieldsToSheetsAndSearch() throws {
         let app = try launch("meeting",fixture:"main")
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let row = window.descendants(matching:.any).matching(identifier:"meeting-turn-0").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout:20),app.debugDescription)
         window.buttons["meeting-play"].click() // pause the frozen fixture first
@@ -938,11 +938,11 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testCompanionHealthUsesExplicitTabAdviceAndFileCheckedSetup() throws {
         for kind in ["health-ready","health-idle","health-reload","health-reload-no-action","health-reload-no-capability","health-reload-active","health-files","health-outdated","health-legacy"] {
-            let app = try launch("library",fixture:"main",extra:["--fixture-library-rename","-CassiniRenameID",UUID().uuidString,"-CassiniBrowserCase",kind])
-            let window = app.windows["cassini-library-window"]
+            let app = try launch("library",fixture:"main",extra:["--fixture-library-rename","-ZirmetoRenameID",UUID().uuidString,"-ZirmetoBrowserCase",kind])
+            let window = app.windows["zirmeto-library-window"]
             XCTAssertTrue(waitForPresent(window.buttons["meeting-play"],timeout:20),app.debugDescription)
             app.typeKey(",",modifierFlags:.command)
-            let settings = app.windows["cassini-settings-window"]
+            let settings = app.windows["zirmeto-settings-window"]
             XCTAssertTrue(waitForPresent(settings,timeout:10))
             settings.toolbars.buttons["Browser companion"].click()
             if kind == "health-ready" {
@@ -958,7 +958,7 @@ final class LibraryBoards: XCTestCase {
             let message = settings.staticTexts["companion-reload-message"]
             if kind == "health-reload" {
                 XCTAssertTrue(waitForPresent(message,timeout:10),app.debugDescription)
-                XCTAssertEqual(visibleText(message),"Reload the meeting tab so Cassini can record it.")
+                XCTAssertEqual(visibleText(message),"Reload the meeting tab so Zirmeto can record it.")
                 XCTAssertTrue(settings.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@","companion-reload-tab-")).firstMatch.isEnabled)
             } else { XCTAssertFalse(message.exists,"An idle or healthy browser must not get reload advice") }
             if kind != "health-reload" {
@@ -980,8 +980,8 @@ final class LibraryBoards: XCTestCase {
         }
     }
     @MainActor func testMeetingAccessibility() throws {
-        let app = try launch("meeting",fixture:"main",extra:["-CassiniFixtureActivity","none"]); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let app = try launch("meeting",fixture:"main",extra:["-ZirmetoFixtureActivity","none"]); defer { app.terminate() }
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-export"].firstMatch.waitForExistence(timeout:20),app.debugDescription)
         let tree = XCTAttachment(string:app.debugDescription)
         tree.name = "meeting-accessibility-tree"; tree.lifetime = .keepAlways; add(tree)
@@ -1019,8 +1019,8 @@ final class LibraryBoards: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:sought,object:nil)],timeout:5),.completed,"Seeking still updates playback and its accessible time")
     }
     @MainActor func testOpeningMeetingWithoutWords() throws {
-        let app = try launch("library",fixture:"main",extra:["--fixture-library-rename","--fixture-library-no-words","-CassiniRenameID",UUID().uuidString]); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let app = try launch("library",fixture:"main",extra:["--fixture-library-rename","--fixture-library-no-words","-ZirmetoRenameID",UUID().uuidString]); defer { app.terminate() }
+        let window = app.windows["zirmeto-library-window"]
         let weekly = window.outlines.staticTexts.matching(identifier:"meeting-Recording-a0000000-0000-4000-8000-000000000008").firstMatch
         XCTAssertTrue(weekly.waitForExistence(timeout:20)); weekly.click()
         XCTAssertTrue(window.buttons["meeting-write-down"].firstMatch.waitForExistence(timeout:5),"This private copy must have no transcript before testing opening")
@@ -1041,7 +1041,7 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testMeetingFindIsLocalAndKeepsTransportAndSidebar() throws {
         let app = try launch("library", fixture: "main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let findButton = window.buttons["meeting-find-button"].firstMatch
         XCTAssertTrue(findButton.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertFalse(window.textFields["meeting-find"].exists,"D108 §6: nothing is pinned under the toolbar at rest")
@@ -1085,8 +1085,8 @@ final class LibraryBoards: XCTestCase {
     }
 
     @MainActor func testMeetingScrolledHeaderKeepsFindAndFloatingPlayerReachable() throws {
-        let app = try launch("library",fixture:"main",extra:["-CassiniLongMeetingFixture","YES"]); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let app = try launch("library",fixture:"main",extra:["-ZirmetoLongMeetingFixture","YES"]); defer { app.terminate() }
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-find-button"].firstMatch.waitForExistence(timeout:20),app.debugDescription)
         if window.buttons["Not now"].exists { window.buttons["Not now"].click() }
         let scroll = window.scrollViews["meeting-transcript"]
@@ -1102,11 +1102,11 @@ final class LibraryBoards: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["CASSINI_HOSTED_SCREENSHOTS"] == "1" && ProcessInfo.processInfo.environment["CASSINI_LIBRARY_BOARDS"] == "1", "Hosted-only Library boards")
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["ZIRMETO_HOSTED_SCREENSHOTS"] == "1" && ProcessInfo.processInfo.environment["ZIRMETO_LIBRARY_BOARDS"] == "1", "Hosted-only Library boards")
     }
     @MainActor func testSettingsTranscriptionModelChoices() throws {
-        let app = try launch("settings-transcription",fixture:"main",extra:["-CassiniSettingsID",UUID().uuidString]); defer { app.terminate() }
-        let window = app.windows["cassini-settings-window"]
+        let app = try launch("settings-transcription",fixture:"main",extra:["-ZirmetoSettingsID",UUID().uuidString]); defer { app.terminate() }
+        let window = app.windows["zirmeto-settings-window"]
         XCTAssertTrue(window.descendants(matching:.any).matching(identifier:"settings-whistle-row").firstMatch.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertTrue(window.descendants(matching:.any).matching(identifier:"settings-speech-models-ready").firstMatch.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertTrue(text("Transcription",in:window))
@@ -1129,17 +1129,17 @@ final class LibraryBoards: XCTestCase {
         capture(window,name:"settings-transcription")
     }
     @MainActor func testParakeetRecommendationCapabilityAndPersistedDismissal() throws {
-        let low = try launch("settings-transcription",fixture:"main",extra:["-CassiniSettingsID",UUID().uuidString,
-            "-CassiniSpeechMemoryBytes",String((UInt64(8) << 30)-1)])
-        let lowWindow = low.windows["cassini-settings-window"]
+        let low = try launch("settings-transcription",fixture:"main",extra:["-ZirmetoSettingsID",UUID().uuidString,
+            "-ZirmetoSpeechMemoryBytes",String((UInt64(8) << 30)-1)])
+        let lowWindow = low.windows["zirmeto-settings-window"]
         XCTAssertTrue(lowWindow.descendants(matching:.any).matching(identifier:"settings-speech-models-ready").firstMatch.waitForExistence(timeout:20),low.debugDescription)
         XCTAssertFalse(lowWindow.descendants(matching:.any).matching(identifier:"settings-parakeet-suggestion").firstMatch.exists)
         low.terminate()
         for (language,locale) in [("en-GB","en_GB"),("fr-FR","fr_FR"),("pt-PT","pt_PT")] {
             let identity = UUID().uuidString
-            let arguments = ["-CassiniSettingsID",identity,"-CassiniSpeechMemoryBytes",String(UInt64(8) << 30)]
+            let arguments = ["-ZirmetoSettingsID",identity,"-ZirmetoSpeechMemoryBytes",String(UInt64(8) << 30)]
             let app = try launch("settings-transcription",fixture:"main",extra:arguments,language:language,locale:locale)
-            let window = app.windows["cassini-settings-window"]
+            let window = app.windows["zirmeto-settings-window"]
             XCTAssertTrue(window.descendants(matching:.any).matching(identifier:"settings-speech-models-ready").firstMatch.waitForExistence(timeout:20),app.debugDescription)
             let card = window.descendants(matching:.any).matching(identifier:"settings-parakeet-suggestion").firstMatch
             XCTAssertTrue(card.waitForExistence(timeout:5),app.debugDescription)
@@ -1158,15 +1158,15 @@ final class LibraryBoards: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:hidden,object:nil)],timeout:5),.completed)
             app.terminate()
             let relaunched = try launch("settings-transcription",fixture:"main",extra:arguments,language:language,locale:locale)
-            let restored = relaunched.windows["cassini-settings-window"]
+            let restored = relaunched.windows["zirmeto-settings-window"]
             XCTAssertTrue(restored.descendants(matching:.any).matching(identifier:"settings-speech-models-ready").firstMatch.waitForExistence(timeout:20),relaunched.debugDescription)
             XCTAssertFalse(restored.descendants(matching:.any).matching(identifier:"settings-parakeet-suggestion").firstMatch.exists)
             relaunched.terminate()
         }
     }
     @MainActor func testSettingsRecordingPreferenceAndTabs() throws {
-        let app = try launch("settings-recording",fixture:"main",extra:["-CassiniSettingsID",UUID().uuidString]); defer { app.terminate() }
-        let window = app.windows["cassini-settings-window"]
+        let app = try launch("settings-recording",fixture:"main",extra:["-ZirmetoSettingsID",UUID().uuidString]); defer { app.terminate() }
+        let window = app.windows["zirmeto-settings-window"]
         let toggle = window.descendants(matching:.any).matching(identifier:"settings-explain-recording")
             .matching(NSPredicate(format:"value != nil")).firstMatch
         XCTAssertTrue(window.buttons["settings-change-shortcut"].waitForExistence(timeout:20),app.debugDescription)
@@ -1225,7 +1225,7 @@ final class LibraryBoards: XCTestCase {
     @MainActor func testFirstRun() throws { try board("first-run", fixture: "empty") }
     @MainActor func testFirstRunChangeFolderUsesLibraryChooserAndCancels() throws {
         let app = try launch("first-run",fixture:"empty"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let pencil = window.buttons["first-run-change-folder"]
         XCTAssertTrue(pencil.waitForExistence(timeout:20),app.debugDescription)
         pencil.click()
@@ -1235,12 +1235,12 @@ final class LibraryBoards: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(
             predicate:NSPredicate(format:"exists == false"),object:chooser)],timeout:5),.completed)
         XCTAssertTrue(pencil.isEnabled)
-        XCTAssertTrue(text("Transcribed on this computer, kept in Music/Cassini",in:window))
+        XCTAssertTrue(text("Transcribed on this computer, kept in Music/Zirmeto",in:window))
     }
     @MainActor func testFirstRunHeroFitsMinimumWindow() throws {
-        let app = try launch("first-run",fixture:"empty",extra:["-CassiniScreenshotSize","760x480"],language:"fr",locale:"fr_FR")
+        let app = try launch("first-run",fixture:"empty",extra:["-ZirmetoScreenshotSize","760x480"],language:"fr",locale:"fr_FR")
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let record = window.buttons["first-run-record"]
         XCTAssertTrue(record.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertTrue(record.isHittable,"Record stays reachable in the compact hero")
@@ -1254,7 +1254,7 @@ final class LibraryBoards: XCTestCase {
 
     @MainActor func testSearchClickOpensSidebarBeforeTyping() throws {
         let app = try launch("library",fixture:"main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let searchField = sidebarSearchField(in: window)
         XCTAssertTrue(searchField.waitForExistence(timeout:20),app.debugDescription)
         searchField.click()
@@ -1296,7 +1296,7 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testMeetingTranscriptSelectionAndCopy() throws {
         let app = try launch("meeting",fixture:"main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let turn = window.descendants(matching:.any).matching(NSPredicate(format:"identifier BEGINSWITH %@","meeting-turn-")).firstMatch
         XCTAssertTrue(turn.waitForExistence(timeout:20),app.debugDescription)
         // The text is to the right of the speaker column. Select with the
@@ -1319,7 +1319,7 @@ final class LibraryBoards: XCTestCase {
         // Native Select All selects the focused text view (this first turn),
         // rather than unrelated turns elsewhere in the transcript.
         XCTAssertEqual(text,"Thanks for making the time. We wanted to go through the delivery dates before the end of the month.")
-        XCTAssertFalse(text.contains("cassini-seek:"),"Copy carries readable words, not playback URLs")
+        XCTAssertFalse(text.contains("zirmeto-seek:"),"Copy carries readable words, not playback URLs")
         XCTAssertTrue(window.buttons["meeting-export"].firstMatch.exists,"Copy keeps the meeting open")
         start.click()
         // This exact sentence in the shared main fixture starts at 161000 ms (2:41 player time).
@@ -1328,7 +1328,7 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testSearchBoardFiltersAndOpeningTheHit() throws {
         let app = try launch("search",fixture:"main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"], count = window.staticTexts["search-count"]
+        let window = app.windows["zirmeto-library-window"], count = window.staticTexts["search-count"]
         XCTAssertTrue(count.waitForExistence(timeout:20),window.debugDescription)
         let ready = NSPredicate { _,_ in self.visibleText(count) == "4 places in 3 meetings" }
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:ready,object:nil)],timeout:10),.completed)
@@ -1366,7 +1366,7 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testReceivedBoard() throws {
         let app = try launch("received",fixture:"received-only"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-find-button"].firstMatch.waitForExistence(timeout:20),window.debugDescription)
         XCTAssertTrue(window.staticTexts.matching(NSPredicate(format:"label CONTAINS %@ OR value CONTAINS %@","Imported · Transcribed on another device","Imported · Transcribed on another device")).firstMatch.exists,window.debugDescription)
         XCTAssertFalse(window.descendants(matching:.any)["received-folder-card"].exists)
@@ -1378,10 +1378,10 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testExportBoardAndKeyboardChoices() throws {
         let app = try launch("export",fixture:"main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"], sheet = window.sheets.firstMatch
+        let window = app.windows["zirmeto-library-window"], sheet = window.sheets.firstMatch
         XCTAssertTrue(sheet.buttons["export-confirm"].waitForExistence(timeout:20),app.debugDescription)
         XCTAssertEqual(sheet.frame.width,540,accuracy:2)
-        XCTAssertEqual(selected(sheet.radioButtons["Cassini file .opus"]),true)
+        XCTAssertEqual(selected(sheet.radioButtons["Zirmeto file .opus"]),true)
         XCTAssertFalse(sheet.radioButtons["Markdown .md"].isSelected)
         capture(window,name:"export")
         XCTAssertFalse(sheet.radioButtons["Plain text .txt"].exists)
@@ -1392,7 +1392,7 @@ final class LibraryBoards: XCTestCase {
             XCTAssertTrue(sheet.radioButtons[label].waitForExistence(timeout: 5), app.debugDescription)
             sheet.radioButtons[label].click()
             XCTAssertEqual(selected(sheet.radioButtons[label]), true)
-            XCTAssertEqual(selected(sheet.radioButtons["Cassini file .opus"]), false)
+            XCTAssertEqual(selected(sheet.radioButtons["Zirmeto file .opus"]), false)
         }
         sheet.radioButtons["Markdown .md"].click()
         XCTAssertEqual(selected(sheet.radioButtons["Markdown .md"]),true)
@@ -1401,7 +1401,7 @@ final class LibraryBoards: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:dismissed,object:nil)],timeout:5),.completed,app.debugDescription)
         app.typeKey("e",modifierFlags:[.command,.shift])
         XCTAssertTrue(sheet.buttons["export-confirm"].waitForExistence(timeout:5))
-        XCTAssertEqual(selected(sheet.radioButtons["Cassini file .opus"]),true)
+        XCTAssertEqual(selected(sheet.radioButtons["Zirmeto file .opus"]),true)
         sheet.buttons["export-confirm"].click()
         // NSSavePanel is exposed as a sheet on some supported macOS versions.
         XCTAssertTrue(nativeSaveButton(in:app).waitForExistence(timeout:10),app.debugDescription)
@@ -1424,10 +1424,10 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(app.buttons["export-confirm"].waitForExistence(timeout:10),app.debugDescription)
         app.buttons["export-choose-folder"].click()
         XCTAssertTrue(nativeSaveButton(in:app).waitForExistence(timeout:10),app.debugDescription)
-        // The runner can create/inspect its own folder; Cassini receives a
+        // The runner can create/inspect its own folder; Zirmeto receives a
         // file-only Powerbox grant, with no added entitlement or directory grant.
         let destination = FileManager.default.temporaryDirectory
-            .appendingPathComponent("CassiniPanelExport-" + UUID().uuidString)
+            .appendingPathComponent("ZirmetoPanelExport-" + UUID().uuidString)
         try FileManager.default.createDirectory(at:destination,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         defer { try? FileManager.default.removeItem(at:destination) }
         app.typeKey("g",modifierFlags:[.command,.shift])
@@ -1446,14 +1446,14 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(app.staticTexts["export-success"].waitForExistence(timeout:10),app.debugDescription)
         XCTAssertTrue(app.buttons["export-show"].exists)
         XCTAssertFalse(nativeSaveButton(in:app).exists)
-        capture(app.windows["cassini-library-window"],name:"export-success")
+        capture(app.windows["zirmeto-library-window"],name:"export-success")
         let bytes = try Data(contentsOf:output)
         XCTAssertEqual(bytes.prefix(4),Data("OggS".utf8))
         XCTAssertNotNil(bytes.range(of:Data("CASSINI_FORMAT=org.cassini.portable-meeting/1".utf8)))
     }
     @MainActor func testRecordingBoard() throws {
         let app = try launch("recording",fixture:"main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.staticTexts["recording-title"].waitForExistence(timeout:20),app.debugDescription)
         XCTAssertTrue(text("00:12:48",in:window))
         XCTAssertEqual(visibleText(window.staticTexts["recording-date"]),"Today, 14:05")
@@ -1506,7 +1506,7 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testKeyboardSelectionOfRecordingRetiresSavedCommands() throws {
         let app = try launch("recording", fixture: "main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.staticTexts["recording-title"].waitForExistence(timeout: 20))
         let saved = window.outlines.staticTexts.matching(identifier: "meeting-Recording-a0000000-0000-4000-8000-000000000002").firstMatch
         saved.click()
@@ -1523,9 +1523,9 @@ final class LibraryBoards: XCTestCase {
     }
 
     @MainActor func testRecordingNonSilentBoard() throws {
-        let app = try launch("recording",fixture:"main",extra:["-CassiniSilentMicrophone","NO"])
+        let app = try launch("recording",fixture:"main",extra:["-ZirmetoSilentMicrophone","NO"])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.staticTexts["recording-title"].waitForExistence(timeout:20))
         XCTAssertFalse(window.buttons["recording-check-microphone"].exists)
         XCTAssertFalse(window.staticTexts["library-toolbar-title"].exists)
@@ -1536,9 +1536,9 @@ final class LibraryBoards: XCTestCase {
         capture(window,name:"recording-non-silent")
     }
     @MainActor func testRecordingEditedTitleSurvivesSavedSelection() throws {
-        let app = try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-CassiniCaptureID",UUID().uuidString,"-CassiniHoldFinalization","YES"])
+        let app = try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-ZirmetoCaptureID",UUID().uuidString,"-ZirmetoHoldFinalization","YES"])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["first-run-record"].waitForExistence(timeout:20))
         window.buttons["first-run-record"].click()
         XCTAssertTrue(window.sheets.buttons["record-first-start"].waitForExistence(timeout:10))
@@ -1578,9 +1578,9 @@ final class LibraryBoards: XCTestCase {
         XCTAssertFalse(window.buttons["meeting-back"].exists)
     }
     @MainActor func testRecordingTitleAndHiddenControls() throws {
-        let app = try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-CassiniCaptureID",UUID().uuidString])
+        let app = try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-ZirmetoCaptureID",UUID().uuidString])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(waitForPresent(window.buttons["first-run-record"],timeout:20))
         window.buttons["first-run-record"].click()
         XCTAssertTrue(waitForPresent(window.sheets.buttons["record-first-start"],timeout:10))
@@ -1638,7 +1638,7 @@ final class LibraryBoards: XCTestCase {
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with:data) as? [String:Any])
         XCTAssertEqual(body["assertionHeld"] as? Bool,true)
         XCTAssertEqual(body["title"] as? String,"Title from the live page")
-        XCTAssertEqual(body["noSleep"] as? String,"Your Mac will not sleep while Cassini records.")
+        XCTAssertEqual(body["noSleep"] as? String,"Your Mac will not sleep while Zirmeto records.")
         let actions = try XCTUnwrap(body["actions"] as? [[String:Any]])
         XCTAssertEqual(actions.compactMap { $0["id"] as? String },["markMoment","stop","open","settings","quit"])
         XCTAssertEqual(actions.first(where: { ($0["id"] as? String) == "markMoment" })?["shortcut"] as? String,"⇧⌘M")
@@ -1668,7 +1668,7 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testRecordFirstBoard() throws {
         let app = try launch("record-first", fixture: "first-record"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.sheets.staticTexts["Before you record"].waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(window.sheets.checkBoxes["Don’t show again"].exists)
         XCTAssertTrue(window.sheets.buttons["record-first-start"].exists)
@@ -1690,15 +1690,15 @@ final class LibraryBoards: XCTestCase {
         XCTAssertFalse(window.buttons["recording-stop"].exists)
     }
     @MainActor func testQASettingsPagesAndSavedVoicesMenu() throws {
-        let app = try launch("settings-recording", fixture: "empty", extra: ["-CassiniSettingsID", UUID().uuidString])
+        let app = try launch("settings-recording", fixture: "empty", extra: ["-ZirmetoSettingsID", UUID().uuidString])
         defer { app.terminate() }
-        let window = app.windows["cassini-settings-window"]
+        let window = app.windows["zirmeto-settings-window"]
         XCTAssertTrue(window.buttons["settings-change-shortcut"].waitForExistence(timeout: 20), app.debugDescription)
         for title in ["Recording", "Transcription", "Library", "Browser companion", "Updates"] {
             window.toolbars.buttons[title].click()
             capture(window, name: "qa-settings-" + title)
         }
-        app.menuBars.menuBarItems["Cassini talk"].click()
+        app.menuBars.menuBarItems["Zirmeto"].click()
         let voices = app.menuItems["Saved Voices…"]
         XCTAssertTrue(voices.waitForExistence(timeout: 5), app.debugDescription)
         voices.click()
@@ -1713,10 +1713,10 @@ final class LibraryBoards: XCTestCase {
     /// Inputs are generated PCM; this checks the app workflow, not hardware consent.
     @MainActor func testQAConsecutiveRecordingsRetireLiveRows() throws {
         let app = try launch("first-run", fixture: "empty", extra: [
-            "--fixture-library-recording", "-CassiniCaptureID", UUID().uuidString
+            "--fixture-library-recording", "-ZirmetoCaptureID", UUID().uuidString
         ])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["first-run-record"].waitForExistence(timeout: 20), app.debugDescription)
         capture(window, name: "qa-first-launch")
         for number in 1...2 {
@@ -1747,10 +1747,10 @@ final class LibraryBoards: XCTestCase {
 
     @MainActor func testQAImportFormatsThroughOpenPanel() throws {
         let app = try launch("first-run", fixture: "empty", extra: [
-            "--fixture-library-recording", "-CassiniCaptureID", UUID().uuidString
+            "--fixture-library-recording", "-ZirmetoCaptureID", UUID().uuidString
         ])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["first-run-record"].waitForExistence(timeout: 20))
         let fixtures = try fixtureDirectory()
         for name in ["tone-wav.wav", "tone-m4a.m4a", "tone-mp3.mp3", "tone-flac.flac", "tone-opus.opus"] {
@@ -1784,7 +1784,7 @@ final class LibraryBoards: XCTestCase {
         }
         // A mixed batch must preserve successful imports and expose the failed
         // item, without manufacturing a meeting from a truncated container.
-        let batch = FileManager.default.temporaryDirectory.appendingPathComponent("CassiniQABatch-" + UUID().uuidString)
+        let batch = FileManager.default.temporaryDirectory.appendingPathComponent("ZirmetoQABatch-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: batch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: batch) }
         try FileManager.default.copyItem(at: fixtures.appendingPathComponent("qa-imports/tone-wav.wav"), to: batch.appendingPathComponent("duplicate.wav"))
@@ -1831,7 +1831,7 @@ final class LibraryBoards: XCTestCase {
 
         // Back up all six imported meetings through the actual Save panel,
         // then restore the resulting archive into a different fresh Library.
-        let backupDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("CassiniQABackup-" + UUID().uuidString)
+        let backupDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("ZirmetoQABackup-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: backupDirectory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: backupDirectory) }
         app.menuBars.menuBarItems["File"].click()
@@ -1858,10 +1858,10 @@ final class LibraryBoards: XCTestCase {
         app.terminate()
 
         let restoredApp = try launch("first-run", fixture: "empty", extra: [
-            "--fixture-library-recording", "-CassiniCaptureID", UUID().uuidString
+            "--fixture-library-recording", "-ZirmetoCaptureID", UUID().uuidString
         ])
         defer { restoredApp.terminate() }
-        let restoredWindow = restoredApp.windows["cassini-library-window"]
+        let restoredWindow = restoredApp.windows["zirmeto-library-window"]
         XCTAssertTrue(restoredWindow.buttons["first-run-record"].waitForExistence(timeout: 20))
         capture(restoredWindow, name: "qa-backup-fresh-library")
         restoredApp.typeKey("o", modifierFlags: .command)
@@ -1903,9 +1903,9 @@ final class LibraryBoards: XCTestCase {
 
     @MainActor func testCaptureWritesIntoLibraryAndSaves() throws {
         let id = UUID().uuidString
-        let app = try launch("first-run", fixture: "empty", extra: ["--fixture-library-recording", "-CassiniCaptureID", id,"-CassiniHoldFinalization","YES"])
+        let app = try launch("first-run", fixture: "empty", extra: ["--fixture-library-recording", "-ZirmetoCaptureID", id,"-ZirmetoHoldFinalization","YES"])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["first-run-record"].waitForExistence(timeout: 20), app.debugDescription)
         window.buttons["first-run-record"].click()
         XCTAssertTrue(window.sheets.buttons["record-first-start"].waitForExistence(timeout: 10))
@@ -1932,10 +1932,10 @@ final class LibraryBoards: XCTestCase {
         XCTAssertFalse(app.windows["open-panel"].exists)
     }
     @MainActor func testRecordFirstPreferenceSurvivesRelaunch() throws {
-        let extra = ["--fixture-library-recording", "-CassiniCaptureID", UUID().uuidString]
+        let extra = ["--fixture-library-recording", "-ZirmetoCaptureID", UUID().uuidString]
         var app = try launch("first-run", fixture: "empty", extra: extra)
         defer { if app.state != .notRunning { app.terminate() } }
-        var window = app.windows["cassini-library-window"]
+        var window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["first-run-record"].waitForExistence(timeout: 20))
         window.buttons["first-run-record"].click()
         let checkbox = window.sheets.checkBoxes["Don’t show again"]
@@ -1943,7 +1943,7 @@ final class LibraryBoards: XCTestCase {
         window.sheets.buttons["Not now"].click()
         app.terminate()
         app = try launch("first-run", fixture: "empty", extra: extra)
-        window = app.windows["cassini-library-window"]
+        window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["first-run-record"].waitForExistence(timeout: 20))
         app.typeKey("r", modifierFlags: .command)
         XCTAssertTrue(window.buttons["recording-stop"].waitForExistence(timeout: 10), app.debugDescription)
@@ -1953,26 +1953,26 @@ final class LibraryBoards: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: saved, object: nil)], timeout: 10), .completed)
     }
     @MainActor func testDiskReserveStopsAndKeepsTheRecording() throws {
-        let extra = ["--fixture-library-recording", "-CassiniCaptureID", UUID().uuidString,
-                     "-CassiniDiskFree", "1073741824", "-CassiniDiskTotal", "10000000000"]
+        let extra = ["--fixture-library-recording", "-ZirmetoCaptureID", UUID().uuidString,
+                     "-ZirmetoDiskFree", "1073741824", "-ZirmetoDiskTotal", "10000000000"]
         let app = try launch("first-run", fixture: "empty", extra: extra); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["first-run-record"].waitForExistence(timeout: 20), app.debugDescription)
         window.buttons["first-run-record"].click()
         XCTAssertTrue(window.sheets.staticTexts["Only 0 minutes of space left."].waitForExistence(timeout: 10))
         XCTAssertFalse(window.sheets.buttons["Choose another folder"].exists)
         window.sheets.buttons["record-first-start"].click()
-        let line = "Cassini stopped recording to keep some space free on this computer. Everything up to now is saved."
+        let line = "Zirmeto stopped recording to keep some space free on this computer. Everything up to now is saved."
         XCTAssertTrue(window.staticTexts[line].waitForExistence(timeout: 10), app.debugDescription)
         let saved = NSPredicate { _, _ in window.buttons["meeting-play"].exists && window.buttons["meeting-play"].isEnabled && !window.staticTexts["Saving…"].exists }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: saved, object: nil)], timeout: 10), .completed)
         XCTAssertFalse(window.buttons["recording-stop"].exists)
     }
     @MainActor func testStopWritesDownAndRetryKeepsAudio() throws {
-        let extra = ["--fixture-library-recording", "-CassiniCaptureID", UUID().uuidString,
-                     "-CassiniTranscriptionFixture", "YES", "-CassiniFailTranscriptionOnce", "YES"]
+        let extra = ["--fixture-library-recording", "-ZirmetoCaptureID", UUID().uuidString,
+                     "-ZirmetoTranscriptionFixture", "YES", "-ZirmetoFailTranscriptionOnce", "YES"]
         let app = try launch("first-run", fixture: "empty", extra: extra); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(waitForPresent(window.buttons["first-run-record"],timeout: 20), app.debugDescription)
         window.buttons["first-run-record"].click()
         XCTAssertTrue(waitForPresent(window.sheets.buttons["record-first-start"],timeout: 10))
@@ -2000,10 +2000,10 @@ final class LibraryBoards: XCTestCase {
         capture(window, name: "qa-transcription-ready")
     }
     @MainActor func testQuitPausesWritingDownAndResumesOnRelaunch() throws {
-        let base = ["--fixture-library-recording", "-CassiniCaptureID", UUID().uuidString, "-CassiniTranscriptionFixture", "YES"]
-        var app = try launch("first-run",fixture:"empty",extra:base + ["-CassiniSlowTranscription","YES"])
+        let base = ["--fixture-library-recording", "-ZirmetoCaptureID", UUID().uuidString, "-ZirmetoTranscriptionFixture", "YES"]
+        var app = try launch("first-run",fixture:"empty",extra:base + ["-ZirmetoSlowTranscription","YES"])
         defer { if app.state != .notRunning { app.terminate() } }
-        var window = app.windows["cassini-library-window"]
+        var window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(waitForPresent(window.buttons["first-run-record"],timeout:20),app.debugDescription)
         window.buttons["first-run-record"].click()
         XCTAssertTrue(waitForPresent(window.sheets.buttons["record-first-start"],timeout:10))
@@ -2018,7 +2018,7 @@ final class LibraryBoards: XCTestCase {
         let exited = NSPredicate { _,_ in app.state == .notRunning }
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:exited,object:nil)],timeout:5),.completed)
         app = try launch("first-run",fixture:"empty",extra:base)
-        window = app.windows["cassini-library-window"]
+        window = app.windows["zirmeto-library-window"]
         let resumed = NSPredicate { _,_ in window.descendants(matching:.any).matching(NSPredicate(format:"identifier BEGINSWITH %@","meeting-turn-")).firstMatch.exists && !window.descendants(matching:.any)["meeting-transcribing"].exists }
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:resumed,object:nil)],timeout:40),.completed,app.debugDescription)
         XCTAssertFalse(window.buttons["Try again"].exists)
@@ -2026,9 +2026,9 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testMeetingSummaryIsFirstAndFindOpensTranscript() throws {
         // D108: Mac is transcript-only (no Summary / Transcript tabs).
-        let app = try launch("meeting", fixture: "main", extra: ["-CassiniSummaryFixture", "YES", "-CassiniTranscribingPreview", "YES"])
+        let app = try launch("meeting", fixture: "main", extra: ["-ZirmetoSummaryFixture", "YES", "-ZirmetoTranscribingPreview", "YES"])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-find-button"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(window.descendants(matching: .any)["meeting-tabs"].exists)
         XCTAssertTrue(window.descendants(matching: .any)["meeting-transcribing"].exists)
@@ -2047,9 +2047,9 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testSummaryTimestampRevealsOffscreenTranscriptWhilePaused() throws {
         // D108: Mac is transcript-only; verify the long meeting opens directly to its transcript.
-        let app = try launch("library", fixture: "main", extra: ["-CassiniLongMeetingFixture", "YES", "-CassiniSummaryFixture", "YES"])
+        let app = try launch("library", fixture: "main", extra: ["-ZirmetoLongMeetingFixture", "YES", "-ZirmetoSummaryFixture", "YES"])
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-find-button"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(window.descendants(matching: .any)["meeting-tabs"].exists)
         let play = window.buttons["meeting-play"]
@@ -2058,7 +2058,7 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testMeetingBoard() throws {
         let app = try launch("meeting", fixture: "main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-export"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(window.staticTexts["meeting-elapsed"].waitForExistence(timeout: 10))
         XCTAssertTrue(window.buttons["meeting-find-button"].firstMatch.exists)
@@ -2095,7 +2095,7 @@ final class LibraryBoards: XCTestCase {
     @MainActor func testLibraryWindowReopensSelectedMeetingWithBulkExport() throws {
         let app = try launch("library", fixture: "main")
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let client = window.outlines.staticTexts.matching(identifier:"meeting-Recording-a0000000-0000-4000-8000-000000000002").firstMatch
         XCTAssertTrue(client.waitForExistence(timeout:20))
         client.click()
@@ -2112,7 +2112,7 @@ final class LibraryBoards: XCTestCase {
         window.buttons["_XCUI:CloseWindow"].click()
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:window)],timeout:5),.completed)
         app.menuBars.menuBarItems["Window"].click()
-        app.menuItems["Cassini talk"].click()
+        app.menuItems["Zirmeto"].click()
         XCTAssertTrue(window.waitForExistence(timeout:10))
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:selected,object:nil)],timeout:10),.completed)
         XCTAssertTrue(window.buttons["meeting-find-button"].firstMatch.exists)
@@ -2121,7 +2121,7 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testTranscriptCanBeClosedAndReopened() throws {
         let app = try launch("library", fixture: "main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let budget = window.outlines.staticTexts.matching(identifier:"meeting-Recording-a0000000-0000-4000-8000-000000000001").firstMatch
         let client = window.outlines.staticTexts.matching(identifier:"meeting-Recording-a0000000-0000-4000-8000-000000000002").firstMatch
         XCTAssertTrue(budget.waitForExistence(timeout:20))
@@ -2144,8 +2144,8 @@ final class LibraryBoards: XCTestCase {
         }
     }
     @MainActor func testOpenAndFinderRoutingWithLibraryClosed() async throws {
-        let app = try launch("first-run", fixture: "empty",extra:["--fixture-library-recording","-CassiniCaptureID",UUID().uuidString]); defer { app.terminate() }
-        let library = app.windows["cassini-library-window"]
+        let app = try launch("first-run", fixture: "empty",extra:["--fixture-library-recording","-ZirmetoCaptureID",UUID().uuidString]); defer { app.terminate() }
+        let library = app.windows["zirmeto-library-window"]
         XCTAssertTrue(library.waitForExistence(timeout: 20))
         library.buttons["_XCUI:CloseWindow"].click()
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: library)
@@ -2182,7 +2182,7 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testReceivedReadAndPlayReuseOneViewer() throws {
         let app = try launch("library", fixture: "main"); defer { app.terminate() }
-        let library = app.windows["cassini-library-window"]
+        let library = app.windows["zirmeto-library-window"]
         let received = library.descendants(matching: .any).matching(identifier: "meeting-Received-a0000000-0000-4000-8000-000000000006").firstMatch
         XCTAssertTrue(received.waitForExistence(timeout: 20), app.debugDescription)
         received.click()
@@ -2199,7 +2199,7 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testSuggestionDismissalPersistsAcrossNavigation() throws {
         let app = try launch("library", fixture: "main"); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-find-button"].firstMatch.waitForExistence(timeout:20))
         XCTAssertTrue(window.buttons["Not now"].waitForExistence(timeout:10))
         window.buttons["Not now"].click()
@@ -2220,7 +2220,7 @@ final class LibraryBoards: XCTestCase {
     @MainActor func testCloseAndQuitConfirmationKeyboardRoles() throws {
         let app = try launch("first-run", fixture: "empty", extra: ["--fixture-recording-active"])
         defer { if app.state != .notRunning { app.terminate() } }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.waitForExistence(timeout: 20))
         app.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(window.sheets.staticTexts["A recording is running"].waitForExistence(timeout: 10))
@@ -2240,7 +2240,7 @@ final class LibraryBoards: XCTestCase {
     @MainActor func testCloseConfirmationKeepsTheWindowUntilStopAndKeepIsChosen() throws {
         let app = try launch("first-run", fixture: "empty", extra: ["--fixture-recording-active"])
         defer { if app.state != .notRunning { app.terminate() } }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.waitForExistence(timeout:20))
         app.typeKey("w",modifierFlags:.command)
         XCTAssertTrue(window.sheets.buttons["Keep recording"].waitForExistence(timeout:10),app.debugDescription)
@@ -2255,12 +2255,12 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testFailedReadClosesLoadingViewer() throws {
         let app = XCUIApplication(); defer { app.terminate() }
-        app.launchEnvironment["CASSINI_HOSTED_SCREENSHOTS"] = "1"
+        app.launchEnvironment["ZIRMETO_HOSTED_SCREENSHOTS"] = "1"
         // Legacy fixture routing intentionally points to a nonexistent file.
         // That mode skips the real Library scanner and never starts playback.
         let absent = try fixtureDirectory().appendingPathComponent("absent-fixture")
-        app.launchArguments = ["-CassiniScreenshot", "first-run", "-CassiniFixture", try fixtureDirectory().appendingPathComponent("Library/empty").path, "-CassiniOpenFile", absent.appendingPathComponent("meeting.opus").path,
-                               "-CassiniNow", "2026-10-27T13:18:00Z", "-ApplePersistenceIgnoreState", "YES",
+        app.launchArguments = ["-ZirmetoScreenshot", "first-run", "-ZirmetoFixture", try fixtureDirectory().appendingPathComponent("Library/empty").path, "-ZirmetoOpenFile", absent.appendingPathComponent("meeting.opus").path,
+                               "-ZirmetoNow", "2026-10-27T13:18:00Z", "-ApplePersistenceIgnoreState", "YES",
                                "-AppleLanguages", "(en-GB)", "-AppleLocale", "en_GB"]
         app.launch()
         let okay = app.dialogs.firstMatch.buttons["OK"]
@@ -2268,7 +2268,7 @@ final class LibraryBoards: XCTestCase {
         okay.click()
         let settled = NSPredicate { _, _ in app.progressIndicators.count == 0 && app.windows.count == 1 }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 10), .completed, app.debugDescription)
-        XCTAssertTrue(app.windows["cassini-library-window"].exists)
+        XCTAssertTrue(app.windows["zirmeto-library-window"].exists)
     }
     @MainActor private func finderOpen(_ url: URL) async throws {
         let appURL = try fixtureDirectory().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -2280,45 +2280,45 @@ final class LibraryBoards: XCTestCase {
     @MainActor func launch(_ name: String, fixture: String, extra: [String] = [], language:String="en-GB",locale:String="en_GB") throws -> XCUIApplication {
         let app = XCUIApplication()
         let root = try fixtureDirectory().appendingPathComponent("Library/" + fixture)
-        let dark = ProcessInfo.processInfo.environment["CASSINI_SCREENSHOT_SCHEME"] == "dark"
-        app.launchEnvironment["CASSINI_HOSTED_SCREENSHOTS"] = "1"
-        app.launchArguments = ["-CassiniScreenshot", name, "-CassiniFixture", root.path,
-                               "-CassiniNow", "2026-10-27T13:18:00Z", "-ApplePersistenceIgnoreState", "YES",
+        let dark = ProcessInfo.processInfo.environment["ZIRMETO_SCREENSHOT_SCHEME"] == "dark"
+        app.launchEnvironment["ZIRMETO_HOSTED_SCREENSHOTS"] = "1"
+        app.launchArguments = ["-ZirmetoScreenshot", name, "-ZirmetoFixture", root.path,
+                               "-ZirmetoNow", "2026-10-27T13:18:00Z", "-ApplePersistenceIgnoreState", "YES",
                                "-AppleLanguages", "(\(language))", "-AppleLocale", locale, "-AppleInterfaceStyle", dark ? "Dark" : "Light"]
-        if let accent = ProcessInfo.processInfo.environment["CASSINI_SCREENSHOT_ACCENT"], !accent.isEmpty {
+        if let accent = ProcessInfo.processInfo.environment["ZIRMETO_SCREENSHOT_ACCENT"], !accent.isEmpty {
             app.launchArguments += ["-AppleAccentColor", accent]
         }
-        if dark { app.launchArguments += ["-CassiniScreenshotScheme", "dark"] }
-        if !extra.contains("-CassiniSettingsID") && !extra.contains("-CassiniCaptureID") && !extra.contains("-CassiniDefaultsID") {
-            app.launchArguments += ["-CassiniDefaultsID", UUID().uuidString]
+        if dark { app.launchArguments += ["-ZirmetoScreenshotScheme", "dark"] }
+        if !extra.contains("-ZirmetoSettingsID") && !extra.contains("-ZirmetoCaptureID") && !extra.contains("-ZirmetoDefaultsID") {
+            app.launchArguments += ["-ZirmetoDefaultsID", UUID().uuidString]
         }
         app.launchArguments += extra
-        if extra.contains("--fixture-library-recording"), !extra.contains("-CassiniDiskFree") {
-            app.launchArguments += ["-CassiniDiskFree",String(20 << 30),"-CassiniDiskTotal",String(100 << 30)]
+        if extra.contains("--fixture-library-recording"), !extra.contains("-ZirmetoDiskFree") {
+            app.launchArguments += ["-ZirmetoDiskFree",String(20 << 30),"-ZirmetoDiskTotal",String(100 << 30)]
         }
         app.launch()
         if extra.contains("--fixture-library-recording") || extra.contains("--fixture-library-rename"),
            !app.windows.firstMatch.waitForExistence(timeout: 2) {
             app.menuBars.menuBarItems["Window"].click()
-            app.menuBars.menuBarItems["Window"].menus.menuItems["Cassini talk"].click()
+            app.menuBars.menuBarItems["Window"].menus.menuItems["Zirmeto"].click()
         }
         return app
     }
     @MainActor private func board(_ name: String, fixture: String) throws {
         let app = try launch(name, fixture: fixture); defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
         if name != "library" {
             // First-run hides the window title, so its AX label is empty.
             // Window's own menu still exposes the actual NSWindow title.
             app.menuBars.menuBarItems["Window"].click()
-            XCTAssertTrue(app.menuItems["Cassini talk"].exists, app.debugDescription)
+            XCTAssertTrue(app.menuItems["Zirmeto"].exists, app.debugDescription)
             app.typeKey(.escape, modifierFlags: [])
         }
-        let productMenu = app.menuBars.menuBarItems["Cassini talk"]
+        let productMenu = app.menuBars.menuBarItems["Zirmeto"]
         XCTAssertTrue(productMenu.exists, app.debugDescription)
         productMenu.click()
-        XCTAssertTrue(app.menuItems["About Cassini talk"].exists, app.debugDescription)
+        XCTAssertTrue(app.menuItems["About Zirmeto"].exists, app.debugDescription)
         XCTAssertTrue(app.menuItems["Check for Updates…"].exists, app.debugDescription)
         app.typeKey(.escape, modifierFlags: [])
         let expectedControl = name == "library" ? "meeting-play" : "first-run-record"
@@ -2360,7 +2360,7 @@ final class LibraryBoards: XCTestCase {
                 XCTAssertTrue(window.frame.contains(line.frame),window.debugDescription)
                 XCTAssertLessThan(line.frame.height,100,"Each headline stays on one line")
             }
-            XCTAssertTrue(text("Transcribed on this computer, kept in Music/Cassini", in: window))
+            XCTAssertTrue(text("Transcribed on this computer, kept in Music/Zirmeto", in: window))
             let pencil = window.buttons["first-run-change-folder"]
             XCTAssertEqual(pencil.label,"Change Library folder")
             XCTAssertTrue(pencil.isEnabled)
@@ -2460,9 +2460,9 @@ final class LibraryBoards: XCTestCase {
     /// sidebar card while the speaker editor is open must not open a context menu or
     /// discard unsaved speaker drafts.
     @MainActor func testContextMenuBlockedDuringSpeakerEditing() throws {
-        let app = try launch("library", fixture: "main", extra: ["--fixture-library-rename", "-CassiniRenameID", UUID().uuidString, "-CassiniDefaultsID", UUID().uuidString])
+        let app = try launch("library", fixture: "main", extra: ["--fixture-library-rename", "-ZirmetoRenameID", UUID().uuidString, "-ZirmetoDefaultsID", UUID().uuidString])
         defer { if app.state != .notRunning { app.terminate() } }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let budget = window.outlines.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", "Budget review", "Budget review")).firstMatch
         XCTAssertTrue(budget.waitForExistence(timeout: 20), app.debugDescription)
         let cardFrame = budget.frame
@@ -2519,9 +2519,9 @@ final class LibraryBoards: XCTestCase {
     }
 
     @MainActor private func verifyUnselectedRowContextMenu(viaVoiceOverShowMenu: Bool) throws {
-        let app = try launch("library", fixture: "main", extra: ["--fixture-library-rename", "-CassiniRenameID", UUID().uuidString, "-CassiniDefaultsID", UUID().uuidString])
+        let app = try launch("library", fixture: "main", extra: ["--fixture-library-rename", "-ZirmetoRenameID", UUID().uuidString, "-ZirmetoDefaultsID", UUID().uuidString])
         defer { if app.state != .notRunning { app.terminate() } }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let menuTargets = window.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "meeting-menu-")
         )
@@ -2550,7 +2550,7 @@ final class LibraryBoards: XCTestCase {
         if viaVoiceOverShowMenu {
             var locatedTarget: AXUIElement?
             _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "io.codemyriad.cassini")
+                let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "io.codemyriad.zirmeto")
                     .filter { !$0.isTerminated }
                     .sorted { $0.isActive && !$1.isActive }
                 for running in apps {
@@ -2571,7 +2571,7 @@ final class LibraryBoards: XCTestCase {
                 return false
             }, object: nil)], timeout: 5)
             guard let axMenuTarget = locatedTarget else {
-                let pids = NSRunningApplication.runningApplications(withBundleIdentifier: "io.codemyriad.cassini")
+                let pids = NSRunningApplication.runningApplications(withBundleIdentifier: "io.codemyriad.zirmeto")
                     .map { "\($0.processIdentifier)(active=\($0.isActive),term=\($0.isTerminated))" }
                 XCTFail("Could not locate AXUIElement for \(unselectedMenuId) (trusted=\(AXIsProcessTrusted()), pids=\(pids))")
                 return
@@ -2640,10 +2640,10 @@ final class LibraryBoards: XCTestCase {
     private func fixtureDirectory() throws -> URL {
         var ancestor = Bundle(for: Self.self).bundleURL
         for _ in 0..<8 {
-            let directory = ancestor.appendingPathComponent("Cassini.app/Contents/Resources/Fixtures")
+            let directory = ancestor.appendingPathComponent("Zirmeto.app/Contents/Resources/Fixtures")
             if FileManager.default.fileExists(atPath: directory.appendingPathComponent("Library/main/activity.json").path) { return directory }
             ancestor.deleteLastPathComponent()
         }
-        throw NSError(domain: "CassiniLibraryBoards", code: 1)
+        throw NSError(domain: "ZirmetoLibraryBoards", code: 1)
     }
 }

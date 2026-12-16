@@ -1,6 +1,6 @@
 # Recording spectrogram
 
-The implementation follows `cassini-spectro-v1` in the coordination repository,
+The implementation follows `zirmeto-spectro-v1` in the coordination repository,
 `ux-draft/spectro/README.md`. It adds no capture, network connection, permission
 probe, silence decision or accessibility announcement.
 
@@ -37,7 +37,7 @@ Surface packing unit tests use ordinary RAM, without creating a window/surface.
 
 `scripts/build-spectrogram-probe.py` links an optimised standalone harness from
 same-build Release SDK objects and the production native renderer source; it
-never rebuilds the app or SDK and is never bundled with Cassini. Debug-only app
+never rebuilds the app or SDK and is never bundled with Zirmeto. Debug-only app
 fixtures are excluded from that tool. `scripts/test-spectrogram-app.py` executes
 it only on disposable GitHub-hosted Macs.
 Its generated PCM uses a strict dispatch timer at the next integer sample boundary,

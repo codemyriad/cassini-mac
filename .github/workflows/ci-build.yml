@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 76
     env:
       # The architecture of this row's products, whatever machine builds them.
-      CASSINI_CI_ARCH: ${{ matrix.arch }}
+      ZIRMETO_CI_ARCH: ${{ matrix.arch }}
     defaults:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" /bin/bash --noprofile --norc -eo pipefail {0}
@@ -110,11 +110,11 @@ jobs:
         if: matrix.arch == 'arm64' && inputs.parakeet_models
         with:
           path: build/ParakeetModel
-          key: parakeet-model-v2-4179-${{ hashFiles('Parakeet/model-manifest.json', 'Sources/CassiniModels/**', 'Sources/cassini-model-fetch/**') }}
+          key: parakeet-model-v2-4179-${{ hashFiles('Parakeet/model-manifest.json', 'Sources/ZirmetoModels/**', 'Sources/zirmeto-model-fetch/**') }}
       - name: Fetch and verify optional model once for ARM and Intel goldens
         if: matrix.arch == 'arm64' && inputs.parakeet_models
         run: |
-          .build/debug/cassini-model-fetch --output build/ParakeetModel
+          .build/debug/zirmeto-model-fetch --output build/ParakeetModel
           python3 scripts/ci-products.py pack parakeet build/ci-upload/parakeet
       - uses: actions/upload-artifact@v7
         if: matrix.arch == 'arm64' && inputs.parakeet_models
@@ -138,7 +138,7 @@ jobs:
       - name: Prepare identical bundled Library fixtures
         if: matrix.arch == 'arm64'
         run: |
-          python3 Tests/CassiniLibraryTests/LibraryVectors/make.py UITests/Fixtures/Library
+          python3 Tests/ZirmetoLibraryTests/LibraryVectors/make.py UITests/Fixtures/Library
           python3 - <<'PY'
           from pathlib import Path
           import shutil
@@ -149,20 +149,20 @@ jobs:
       - name: Build universal app and UI test bundles once
         if: matrix.arch == 'arm64'
         env:
-          CASSINI_CI_ASSETS: ${{ github.workspace }}/build
+          ZIRMETO_CI_ASSETS: ${{ github.workspace }}/build
         run: |
           set -o pipefail
-          xcodebuild build-for-testing -project Cassini.xcodeproj -scheme CassiniScreenshots -configuration Debug \
+          xcodebuild build-for-testing -project Zirmeto.xcodeproj -scheme ZirmetoScreenshots -configuration Debug \
             -destination 'platform=macOS' -derivedDataPath build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CASSINI_APP_HARDENED_RUNTIME=NO 2>&1 | tee build/debug-build.log
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES ZIRMETO_APP_HARDENED_RUNTIME=NO 2>&1 | tee build/debug-build.log
           # Test actions add sandbox exceptions independently of base entitlements.
           # A normal incremental action reuses compiled objects and generates the
           # final product signatures/manifests without post-build re-signing.
-          xcodebuild build -project Cassini.xcodeproj -scheme Cassini -configuration Debug \
+          xcodebuild build -project Zirmeto.xcodeproj -scheme Zirmeto -configuration Debug \
             -destination 'platform=macOS' -derivedDataPath build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CASSINI_APP_HARDENED_RUNTIME=NO 2>&1 | tee build/debug-product-build.log
-          codesign --verify --deep --strict build/Build/Products/Debug/Cassini.app
-          python3 scripts/check-signing-identifiers.py build/Build/Products/Debug/Cassini.app
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES ZIRMETO_APP_HARDENED_RUNTIME=NO 2>&1 | tee build/debug-product-build.log
+          codesign --verify --deep --strict build/Build/Products/Debug/Zirmeto.app
+          python3 scripts/check-signing-identifiers.py build/Build/Products/Debug/Zirmeto.app
           python3 scripts/ci-products.py pack debug build/ci-upload/debug
       - uses: actions/upload-artifact@v7
         if: matrix.arch == 'arm64'

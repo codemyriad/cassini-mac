@@ -105,7 +105,7 @@ def make_png(width: int, height: int, rgba: tuple[int, int, int, int], text_note
 
 
 class VendoredSourceContract(unittest.TestCase):
-    def test_header_names_cassini_ux_commit_and_canonical_bytes_match(self) -> None:
+    def test_header_names_zirmeto_ux_commit_and_canonical_bytes_match(self) -> None:
         lines = PR_SHOTS.read_bytes().splitlines(keepends=True)
         self.assertEqual(lines[0], b"#!/usr/bin/env python3\n")
         self.assertEqual(lines[1].decode("utf-8").rstrip("\n"), EXPECTED_HEADER)
@@ -411,7 +411,7 @@ class BaselineFallbackReportingContract(unittest.TestCase):
             sha = "a" * 40
             changes_path = self.write_changes(work / "changes.json", base_sha=sha, requested_base_sha=sha)
             summary_path = work / "summary.md"
-            summary_path.write_text("<!-- cassini-pr-shots:start -->\n### UI screenshots\n", encoding="utf-8")
+            summary_path.write_text("<!-- zirmeto-pr-shots:start -->\n### UI screenshots\n", encoding="utf-8")
             out = io.StringIO()
             result = self.reporter.report_baseline(
                 changes_path,
@@ -441,7 +441,7 @@ class BaselineFallbackReportingContract(unittest.TestCase):
                 head_runner="macos-15",
             )
             summary_path = work / "summary.md"
-            summary_path.write_text("<!-- cassini-pr-shots:start -->\n### UI screenshots\n", encoding="utf-8")
+            summary_path.write_text("<!-- zirmeto-pr-shots:start -->\n### UI screenshots\n", encoding="utf-8")
             out = io.StringIO()
             result = self.reporter.report_baseline(
                 changes_path,
@@ -510,7 +510,7 @@ class BaselineFallbackReportingContract(unittest.TestCase):
             ):
                 with self.subTest(failure=label):
                     summary_path = work / f"summary_{label}.md"
-                    summary_path.write_text("<!-- cassini-shots:start -->\n### UI screenshots\n", encoding="utf-8")
+                    summary_path.write_text("<!-- zirmeto-shots:start -->\n### UI screenshots\n", encoding="utf-8")
                     out = io.StringIO()
                     err = io.StringIO()
                     with patch.object(self.reporter.subprocess, "run", side_effect=exc) as mocked_run, contextlib.redirect_stderr(err):

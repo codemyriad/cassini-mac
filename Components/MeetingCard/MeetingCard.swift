@@ -83,7 +83,7 @@ struct MeetingCardPaint {
         pressed: Bool = false,
         windowActive: Bool = true
     ) {
-        ink = CassiniTokens.inkEntry.resolvedNSColor(dark: dark)
+        ink = ZirmetoTokens.inkEntry.resolvedNSColor(dark: dark)
         let selectionAccent = Self.resolvedSelectionColor(dark: dark)
         let inactiveRing = Self.resolvedUnemphasizedSelectionColor(dark: dark)
 

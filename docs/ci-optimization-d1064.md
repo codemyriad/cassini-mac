@@ -15,7 +15,7 @@ restore compiled Swift objects from a different source fingerprint.
   yields in `cassini-ios/scripts/test.sh`) and holder/wait diagnostics. On the
   fleet the shared root is `/Users/m1`
   (including the separate GUI account); elsewhere it is the current home.
-  `CASSINI_HEAVY_LOCK` or `CASSINI_HEAVY_LOCK_ROOT` can override this. The GUI
+  `ZIRMETO_HEAVY_LOCK` or `ZIRMETO_HEAVY_LOCK_ROOT` can override this. The GUI
   account may lock the owner's existing 0644 file read-only. Provision that file
   before starting a multi-account host; failure to access it fails the job.
   The wrapper preserves architecture selection, child exit status and the lock

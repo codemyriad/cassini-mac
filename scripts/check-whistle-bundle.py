@@ -8,9 +8,9 @@ import sys
 
 app = Path(sys.argv[1])
 resources = app/'Contents/Resources/Whistle'
-worker = app/'Contents/MacOS/cassini-whistle-worker'
+worker = app/'Contents/MacOS/zirmeto-whistle-worker'
 library = app/'Contents/Frameworks/libneedle3.dylib'
-for obsolete in [resources/'libneedle3.dylib', app/'Contents/Resources/cassini-whistle-worker', app/'Contents/Resources/cassini-browser-host']:
+for obsolete in [resources/'libneedle3.dylib', app/'Contents/Resources/zirmeto-whistle-worker', app/'Contents/Resources/zirmeto-browser-host']:
     assert not obsolete.exists(), 'Obsolete code in Resources: '+str(obsolete)
 pins = json.loads((resources/'pins.json').read_text())
 shipped = json.loads((resources/'bundle-sha256.json').read_text())

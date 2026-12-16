@@ -47,8 +47,8 @@ CPU_TYPES = {0x01000007: 'x86_64', 0x0100000c: 'arm64'}
 
 def product_arch():
     """The architecture of this job's SwiftPM products. A rented Apple Silicon Mac builds and
-    runs the x86_64 products too, so the job names it (CASSINI_CI_ARCH), not the machine."""
-    name = os.environ.get('CASSINI_CI_ARCH') or os.uname().machine
+    runs the x86_64 products too, so the job names it (ZIRMETO_CI_ARCH), not the machine."""
+    name = os.environ.get('ZIRMETO_CI_ARCH') or os.uname().machine
     if name not in CPU_TYPES.values():
         raise ValueError('Unsupported product architecture: ' + name)
     return name
@@ -87,7 +87,7 @@ def check_swiftpm_arch(expected):
         raise ValueError('No %s test bundle among the SwiftPM products' % expected)
 
 
-RELEASE_SDK_OBJECTS = ('CassiniSpectrogram', 'CassiniRecording', 'CassiniBrowserControl', 'CassiniLibrary', 'CassiniKit')
+RELEASE_SDK_OBJECTS = ('ZirmetoSpectrogram', 'ZirmetoRecording', 'ZirmetoBrowserControl', 'ZirmetoLibrary', 'ZirmetoKit')
 
 
 def check_release_arch():
@@ -97,7 +97,7 @@ def check_release_arch():
     the actual slices of every Mach-O (frameworks and dSYMs included) and static library.
     """
     folder = ROOT/'build/Build/Products/Release'
-    required = {folder/'Cassini.app/Contents/MacOS/Cassini'} | {folder/(name+'.o') for name in RELEASE_SDK_OBJECTS}
+    required = {folder/'Zirmeto.app/Contents/MacOS/Zirmeto'} | {folder/(name+'.o') for name in RELEASE_SDK_OBJECTS}
     for path in sorted(required):
         if not path.is_file():
             raise ValueError('Missing Release binary: ' + str(path.relative_to(ROOT)))
@@ -229,7 +229,7 @@ def restore(kind, source):
 
 def stage_assets(kind, destination):
     """Only the producer uses this opt-in path; shipped code never uses CI state."""
-    source = Path(os.environ['CASSINI_CI_ASSETS'])/kind
+    source = Path(os.environ['ZIRMETO_CI_ASSETS'])/kind
     hashes = json.loads((source/'unsigned-sha256.json').read_text())
     if kind == 'Opus' and json.loads((source/'pins.json').read_text()) != json.loads((ROOT/'Opus/pins.json').read_text()):
         raise ValueError('Opus pin mismatch')

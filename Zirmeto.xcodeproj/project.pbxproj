@@ -1,0 +1,2601 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0130CE412CCA54B2C1BDFBEC /* TestRecordingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C59CB62176BA2240C76DA86 /* TestRecordingController.swift */; };
+		060EE4E0CC7BDF71BE60AC1D /* RecordingOverview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3603D8B702C22E7035B613CC /* RecordingOverview.swift */; };
+		0801D63D65B8CEF6600A877F /* LibrarySearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7D2C9AE0C0C1CC85D270BB /* LibrarySearchView.swift */; };
+		0993FA2973125708E6E9727E /* WhatIsRecordedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 493B60B096D031A55BC54864 /* WhatIsRecordedView.swift */; };
+		09FF222A8906BB1101448068 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3323A2F597CF690349C6B8C /* main.swift */; };
+		0B6BCBD86C3DB4DE410B64CF /* LibraryLocationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34535028E93902028522FD50 /* LibraryLocationModel.swift */; };
+		0D92ED1885E3C15E5482F790 /* ExportSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CFDFBED5CFF6924BDF895A8 /* ExportSelfTest.swift */; };
+		11FF25016564C0A1750B8641 /* ZirmetoTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = D2F761FDCABCC9F844AB3AFF /* ZirmetoTranscription */; };
+		137937AE2E3240A6B5CB141C /* TranscriptTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7480882332EEE8C270AB671F /* TranscriptTextView.swift */; };
+		14F1FA4602170B8BA0501316 /* ZirmetoTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB44372470BD97C4687A2B05 /* ZirmetoTokens.swift */; };
+		164C9949FF793B6793EF5BC9 /* ZirmetoQuickLook.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F4170CE135FEC55FBB8EB11C /* ZirmetoQuickLook.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		16E8B13A764F3F04D0F27EE1 /* CaptureDiskWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 127092BBB0CAF57C83F84D65 /* CaptureDiskWatch.swift */; };
+		184B39919EE900669A4FD01E /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52CCD520AEB3FB56F74F1B43 /* AppDelegate.swift */; };
+		19C74EAACD15BF2B242D1066 /* D1197FocusAndControlsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 619FD0364227F044A7E6F07C /* D1197FocusAndControlsTests.swift */; };
+		1C57C608B655DF2546FF4CEF /* SavedVoicesFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDD767A4EE78D305D477D1A1 /* SavedVoicesFixture.swift */; };
+		1D01F0FC29FED44F688C1508 /* ZirmetoWhistle in Frameworks */ = {isa = PBXBuildFile; productRef = 6DC84AF01711048FD74E3E5D /* ZirmetoWhistle */; };
+		1DD201913F05E4F9B99EB3FE /* SavedVoicesController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4888227EC3BD2F85C8FFEBD /* SavedVoicesController.swift */; };
+		1E7E5FE05B163A40B3E99944 /* LiveTranscriptSectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A97BF4794D15745D698B8252 /* LiveTranscriptSectionView.swift */; };
+		1EEAD6E0D3422512F62D7200 /* TrashSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18471E0D1FE5E9C8D968ECB5 /* TrashSelfTest.swift */; };
+		1EF5EE8DD217C7B2C937D7A2 /* DocumentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0E7443641B578BD53031A57 /* DocumentView.swift */; };
+		1F5029B7E3EA531CA10D2756 /* ZirmetoTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 939FFE6582BA0ADDF5FEFBFE /* ZirmetoTheme.swift */; };
+		2021B3CC935BCBD8E60B1F06 /* SpeechModelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C306DD8AAAA314655363059 /* SpeechModelController.swift */; };
+		21FDC3DCD81599DBF88E6F36 /* D1198MeetingListTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 704CD99352777C3E77AFCCF7 /* D1198MeetingListTests.swift */; };
+		22DEC1862FD86191258EB31B /* SettingsSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E31D8C73A37ABF71375ADEB /* SettingsSelfTest.swift */; };
+		22F5143C34BEF708A88983FA /* ZirmetoModelDownloads.xpc in CopyFiles */ = {isa = PBXBuildFile; fileRef = D9F22F540895E669D17F8ED7 /* ZirmetoModelDownloads.xpc */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		238E15DAFC4D4A48D9E9A8DB /* MeetingExportCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13D10107C4468265FDC81753 /* MeetingExportCoordinator.swift */; };
+		23E0928A5117AEF938754D5C /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F444D211DCFDF4CEED6F3B3 /* main.swift */; };
+		24ACB63B30EA326B28B2AFCD /* ZirmetoWhistle in Frameworks */ = {isa = PBXBuildFile; productRef = EACFD867438F1A03B9466A10 /* ZirmetoWhistle */; };
+		259BCE13C81CCC60F2EF4FF1 /* ZirmetoParakeet in Frameworks */ = {isa = PBXBuildFile; productRef = FDCA3FCC9866CF0D091AB44B /* ZirmetoParakeet */; };
+		262D1D2D45BFD802117208E6 /* ZirmetoSpectrogram in Frameworks */ = {isa = PBXBuildFile; productRef = D0E8928ACCAAD5D1D5FCDB1B /* ZirmetoSpectrogram */; };
+		273268D9968D6B4962355E33 /* ZirmetoParakeet in Frameworks */ = {isa = PBXBuildFile; productRef = 1947AD34F2B1987477CE825B /* ZirmetoParakeet */; };
+		28EBD075457685A189DB8294 /* MeetingTitleAlignment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33FBCB636E5DA2360918642A /* MeetingTitleAlignment.swift */; };
+		299168E71A07944506989ECF /* MeetingRenameFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34778E4E58B9D407C49813FD /* MeetingRenameFixture.swift */; };
+		29F5BCCF6F54A4CEF61E131E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 4A2328A25C9E4B5E0E8EDF6B /* Assets.xcassets */; };
+		2A8000A33AF6F42AB1C84630 /* RecordingHotKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B20A9D6688D36A9354AA691 /* RecordingHotKey.swift */; };
+		2B2BF2CC6853F826BEB95524 /* ZirmetoBrowserControl in Frameworks */ = {isa = PBXBuildFile; productRef = 50EE5E4677EE1B9C8344F820 /* ZirmetoBrowserControl */; };
+		2C7B916D96DA171EB76FAA50 /* MeetingStatusBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F05CA18A9C54423B3F06E110 /* MeetingStatusBadge.swift */; };
+		2D48038E00B4A0F182C4D8FE /* RecordingComfortSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDFBB9B092BB7A03771AF92E /* RecordingComfortSelfTest.swift */; };
+		2E10429165E3007976185FB1 /* ZirmetoTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = 2DBCBD7E1D6BFC34FE3E6FFA /* ZirmetoTranscription */; };
+		2E29E950ACC3CDEA61C12461 /* TestRecordingInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 389A99CE7E7A8B7EFCC10826 /* TestRecordingInput.swift */; };
+		2FDAAB7B5B910A3B4E6F1E09 /* BadgeLabelPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FADD93CD5EFB25348FD278A4 /* BadgeLabelPresenter.swift */; };
+		305A1C99522B22795540C210 /* ZirmetoWhistle in Frameworks */ = {isa = PBXBuildFile; productRef = 64B46FF60172AA9811C4742A /* ZirmetoWhistle */; };
+		31F6B817B291D9F91D266F74 /* MeetingExportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AD45243E1E649B1F22103E4 /* MeetingExportSheet.swift */; };
+		335E85C4B4CE9D0332A91D88 /* LegacyOpening.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD057B32C9901BC49239FFBC /* LegacyOpening.swift */; };
+		3404B180174C1199AE014DAA /* SpeakerEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A3A8BCA8A85FBCBD311363F /* SpeakerEditorView.swift */; };
+		34F29BC7B0D273489995F825 /* ZirmetoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6CC5AF01F2B185E4E45B0DF /* ZirmetoApp.swift */; };
+		35C7BC8731E46E056BC1C8D2 /* ZirmetoRecording in Frameworks */ = {isa = PBXBuildFile; productRef = 8CA2FF37AA01A8D733FBC056 /* ZirmetoRecording */; };
+		3875C6AE4043440976D7EB41 /* ScrollEdgeChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A2B31D50154D030702C119B /* ScrollEdgeChrome.swift */; };
+		398E0A13017E0EA1FECDF436 /* ZirmetoKit in Frameworks */ = {isa = PBXBuildFile; productRef = 8FED7CB606A482972996CDB5 /* ZirmetoKit */; };
+		39E0B15ED7A1BC02093C216F /* RecordingSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 858A17B830285C2819946691 /* RecordingSelfTest.swift */; };
+		3A376D5042C616DB3FDC923F /* ScreenshotFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 888C6DFF47B6CE64EA6EED03 /* ScreenshotFixture.swift */; };
+		3B6D0A18A1DAF82517C54273 /* ZirmetoPlayback in Frameworks */ = {isa = PBXBuildFile; productRef = E0ABF1926525946F2D0642F1 /* ZirmetoPlayback */; };
+		3E24FB942DE21DD890F33692 /* ZirmetoBrowserControl in Frameworks */ = {isa = PBXBuildFile; productRef = 16B255D1F3EA6CCDF64D889F /* ZirmetoBrowserControl */; };
+		3FCC47A9A4E865651687EAA6 /* MeetingRenameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88F83DA445E2AA9E87FC5658 /* MeetingRenameView.swift */; };
+		404A38A6B5C049E4D6119C08 /* WindowlessApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 737E76F3CEFE42EF03B76C3B /* WindowlessApp.swift */; };
+		404CE829F20B0F58DAC414E1 /* ZirmetoSearch in Frameworks */ = {isa = PBXBuildFile; productRef = 8BD08799CC3FBB7E2F4951ED /* ZirmetoSearch */; };
+		404CE829F20B0F58DAC414E2 /* ZirmetoSummary in Frameworks */ = {isa = PBXBuildFile; productRef = 8BD08799CC3FBB7E2F4951EE /* ZirmetoSummary */; };
+		40C516E74B343AD6588FB12A /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94C9C1C73010D4F2A7AEF6D4 /* main.swift */; };
+		40F5CCB4E0A6211762C66102 /* TranscriptionQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F9E1CAC4B07C1D07ADD0CE /* TranscriptionQueue.swift */; };
+		41DE717D776BEF7E1CD6BF16 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = F7FE2A1C7242DF314538998C /* Fixtures */; };
+		43982607BC63030CE9219DD9 /* ListeningSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8BF0ACED41A65493BF24B94 /* ListeningSelfTest.swift */; };
+		44CFFFC71378B43F6E26F87D /* SessionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EE4F0FC3ED652A457981BA2 /* SessionModel.swift */; };
+		4894B39EC42F7D4E8AE78059 /* ZirmetoWhistle in Frameworks */ = {isa = PBXBuildFile; productRef = 3C45C68D469B5B6F4F552DD8 /* ZirmetoWhistle */; };
+		4A444EA6F34B850173529772 /* ZirmetoModels in Frameworks */ = {isa = PBXBuildFile; productRef = 4BFD420B8922F647B49598D0 /* ZirmetoModels */; };
+		4B13F891F062EF653D0D14A2 /* MeetingNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AE03673C71C9FFE43B11FF3 /* MeetingNavigation.swift */; };
+		4B54FD387B6421C2B7C362D1 /* LibraryRowViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A56C457ACB5BB4D26B04B4B /* LibraryRowViews.swift */; };
+		4E06BA27648F932A1FE67682 /* MeetingDateTimeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CA5A34E51AE2D142793AF8E /* MeetingDateTimeView.swift */; };
+		53B81ABFE589A48A808D5BE7 /* RecordingRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = A251AA6D1A631420C5CC6EDF /* RecordingRuntime.swift */; };
+		54D2347F1AE4784A46C3E6B0 /* CaptureNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = B35AF9D7D59A27E9AAF9EBA6 /* CaptureNotices.swift */; };
+		5625FA5266F3668423F7B055 /* MeetingFindModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50794BA59A443D732C5F9C0C /* MeetingFindModel.swift */; };
+		5A50888A70EF3FF62908C1B5 /* TranscriptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88787BACB86B7C8D434EC09F /* TranscriptView.swift */; };
+		5AEE54C80E1A65540C07FAA9 /* ZirmetoParakeet in Frameworks */ = {isa = PBXBuildFile; productRef = 866646BFE442416F8F866A3E /* ZirmetoParakeet */; };
+		5B22C485F9011F2995FB4C70 /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09080E2F396E98099308B88B /* InspectorView.swift */; };
+		5B47447A5DB5A5E03A6D33DC /* MeetingTrashCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65BF49C592097C68C439F4F6 /* MeetingTrashCoordinator.swift */; };
+		5C9F95FD374B615DF23666C1 /* MeetingRenameCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A85AD4C9B8EEFC8765DCF5B /* MeetingRenameCoordinator.swift */; };
+		5D26A6DAC57B4DEE28E6A371 /* ParakeetRecommendationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D211868ADA557EE5CEEAD15B /* ParakeetRecommendationView.swift */; };
+		5E1841D1613AAED7F30A1514 /* ZirmetoExport in Frameworks */ = {isa = PBXBuildFile; productRef = E2F0EABE703FEB5B21F3AA3E /* ZirmetoExport */; };
+		5E86EA8ECF79614FC2CE15EB /* TranscribingStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6BB999B2E42CC20BFAA36A6 /* TranscribingStatusView.swift */; };
+		5F28E1C9F291EA53E2515B24 /* ApplicationWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506E918B34C0727F130585B5 /* ApplicationWindows.swift */; };
+		5F5697F456915E6B95635EE6 /* ZirmetoLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = 8D1C06CE965B3587FB394DA0 /* ZirmetoLibrary */; };
+		60BC1B23E49629A05F34E2FD /* ZirmetoCohere in Frameworks */ = {isa = PBXBuildFile; productRef = EF286411F65975681AA4F3B8 /* ZirmetoCohere */; };
+		630AA0820A971571C6EE9EA0 /* D1200MeetingAndRecordingPageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 708BA262C3614C594CC48C60 /* D1200MeetingAndRecordingPageTests.swift */; };
+		632D3A78813971C44A184A9C /* PlayerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0885E2CAB1DA1A45AD4C3EAD /* PlayerBar.swift */; };
+		639A8A35443010C4D3776217 /* AudioProcessTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = D295CC7B2C3B5C3830DE45C0 /* AudioProcessTap.swift */; };
+		63B8705E0C2C6C01FF0B331D /* ZirmetoLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = B52B47E53FE17F1664D4546F /* ZirmetoLibrary */; };
+		63F72BC82DB7C4034B45BD6B /* ZirmetoCohere in Frameworks */ = {isa = PBXBuildFile; productRef = C6DD1FC181BA7EB371DE0A23 /* ZirmetoCohere */; };
+		66D88998A0953337261A8C61 /* UX in Resources */ = {isa = PBXBuildFile; fileRef = FFDAA113CF52CBA710233AC3 /* UX */; };
+		6783F576899FEBDAFA27D7EC /* MeetingCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14D797660C8DCEB7D4A23580 /* MeetingCard.swift */; };
+		68278762F3B55EA7F2FB4B42 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC01E1B7B594D265434100B /* SidebarView.swift */; };
+		69A66149FC3CFB5582EE4781 /* SemanticModelRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C41F714214F00C5FD99C342 /* SemanticModelRow.swift */; };
+		6B9B7E092AFFFFEB1C3869BA /* WindowScreenshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6E46C3F38B578B6D1B0DADA /* WindowScreenshots.swift */; };
+		6C77F53004DE2C3A6595832F /* SavedVoicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D7D17B00184F229FCCC30B /* SavedVoicesView.swift */; };
+		6D2A5DC34D78E97BC4DC039C /* CaptureActivityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CD8CFA53B579FA8BAEF8DC9 /* CaptureActivityStore.swift */; };
+		6D57DA2EFFCE7EDA4F10CB65 /* LocalCompanionGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3B03C13929645F7CB3E9829 /* LocalCompanionGuide.swift */; };
+		73356EFFDF01D974F26825A6 /* RecordFirstView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34EE191DCB541B08F4D08855 /* RecordFirstView.swift */; };
+		73430AD2E1F30C774BD10517 /* Commands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EAC82AC94B942EF58DB6679 /* Commands.swift */; };
+		7415B9957147C67914ABA6A7 /* RecordingStatusMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2479FBA25ED20072E91C08C /* RecordingStatusMenu.swift */; };
+		74C7999B367996ACD0709B8B /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A2CF8935408378DD526CC43 /* main.swift */; };
+		75CD3E441B477E26E2D33504 /* SummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40168E838DC5368995A71BB6 /* SummaryView.swift */; };
+		765878BA50ACA89ED97BE186 /* AboutPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F8919B62DBA0DF2F26658E4 /* AboutPanel.swift */; };
+		77079A7BA6973B190C204924 /* CaptureNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62D3BE66F2D4FC1D27B39700 /* CaptureNotifications.swift */; };
+		774E8A72ECF24F17C054463D /* RecordingConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85AB63CED296253A35A37DFE /* RecordingConfirmation.swift */; };
+		78623145E9B8575B41095038 /* LibrarySearchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A6F2297FE37D3DA4DEC5C7 /* LibrarySearchModel.swift */; };
+		790D435DDC0EB2BD8BF7528C /* ModelNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62CA464C33184235910192AA /* ModelNotices.swift */; };
+		79B4C94661D09C30ACA76087 /* RecordingSpectrogram.swift in Sources */ = {isa = PBXBuildFile; fileRef = 878FF5450C13E86819770336 /* RecordingSpectrogram.swift */; };
+		7A999A8EBB43F15C0D77F339 /* D1196BluetoothUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95FD54DB4716A36551E73FCC /* D1196BluetoothUITests.swift */; };
+		7ACE33EE1C18DFF5D2F94B1A /* D1199SidebarAndToolbarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB83EC8922E7A6D7465893F3 /* D1199SidebarAndToolbarTests.swift */; };
+		7DEEB1101C8F4A2EA8DAD64C /* RecordingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24D2DFA78E17F21F6A7785E1 /* RecordingController.swift */; };
+		7FEDDB35DB9D3DF0432AA7A4 /* CaptureFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6363021D88C03DAD2BB0F6AE /* CaptureFixture.swift */; };
+		8180537AAB57C31634363BE9 /* SessionPlaybackController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB5F13A0E9BCCB3758F8E8FC /* SessionPlaybackController.swift */; };
+		83C90549C9660900C7A3C922 /* ScrollEdgeChromeSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F013FF486F3F95A96DC36CC /* ScrollEdgeChromeSelfTest.swift */; };
+		84D382C1DF65DD24F290AE25 /* ParakeetSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3642D8E0899EF402629B208 /* ParakeetSelfTest.swift */; };
+		84FBD188C482FD06454A3449 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = C82FB6146E9C7AEFEDAA4F5D /* main.swift */; };
+		85B35D705E4590A9CDD6D8F2 /* ZirmetoParakeet in Frameworks */ = {isa = PBXBuildFile; productRef = E3036C5140A663632ED4521E /* ZirmetoParakeet */; };
+		8AFE73B057FCAFAFC3C2F918 /* Service.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD983E49204B3A8B5C9E4266 /* Service.swift */; };
+		8C7248B17DDE16B9B72FC6CC /* RecordingDetailsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DDE6CF7B745BF0D21C9075B /* RecordingDetailsSheet.swift */; };
+		8D0EC15B860C6F7D9ABB1A1E /* ZirmetoLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = BD01EA4273B792B5B1516579 /* ZirmetoLibrary */; };
+		8D3C47D4FBC1A29C47CBF3FC /* ImportLifecycleSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = C450C53BD71DDF75DA2BEC27 /* ImportLifecycleSelfTest.swift */; };
+		8D80BC25A6FB4F926F37BBD9 /* LibraryBoards.swift in Sources */ = {isa = PBXBuildFile; fileRef = C66314F1ADDF8D8554337717 /* LibraryBoards.swift */; };
+		8D98D370E8999895D3A2F2C0 /* WhistleSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF44CFE16B2926034520B457 /* WhistleSelfTest.swift */; };
+		8EDE5F3489BA8DA0718C8B33 /* Licenses in Resources */ = {isa = PBXBuildFile; fileRef = CD9CA177C260FB3ED32BE1F0 /* Licenses */; };
+		8F81CB90D10877C15C1C85E4 /* PreviewViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 202F303D76A9CA142F725248 /* PreviewViewController.swift */; };
+		90072894377A325E3C29E094 /* COPYING in Resources */ = {isa = PBXBuildFile; fileRef = 04C66E21DEC62887CBA957E0 /* COPYING */; };
+		96BE55568AC429C3FA5694CB /* ZirmetoBrowserSetup in Frameworks */ = {isa = PBXBuildFile; productRef = 27EA16EC6FE0C1604D96B82B /* ZirmetoBrowserSetup */; };
+		9919156A4B5CE6BC09BF9949 /* BrowserSetupClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2E8630330DB380A4E701A12 /* BrowserSetupClient.swift */; };
+		9ADB134940081C297FC5223C /* LibraryMoveCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1EC26D268607793ED6FB7DD /* LibraryMoveCoordinator.swift */; };
+		9DA6B8CE06B604EA48E553F3 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 884DDBCFE2CA6B77E53BCC76 /* main.swift */; };
+		9E41F9238C947BD499DCA591 /* ZirmetoLibraryWatchers in Frameworks */ = {isa = PBXBuildFile; productRef = 5ABA35F9DA9389B4A5887020 /* ZirmetoLibraryWatchers */; };
+		9E454B5321428BEF3754294C /* BrowserCompanionFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6057C1ECA71241CE051BA12F /* BrowserCompanionFixture.swift */; };
+		9F63B1003386EC1B5E39B9E7 /* LocalCompanionInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CA66E878FEBF819098A3639 /* LocalCompanionInstall.swift */; };
+		A87658B886B3833CC84E648E /* BrowserConnectionStateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D666ED6908642C435C16A217 /* BrowserConnectionStateView.swift */; };
+		A8C1DF98D7F24D53ACAC430F /* LibraryFirstRunView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B07EDAFAEE46FF07C482B079 /* LibraryFirstRunView.swift */; };
+		A8FD45E097815DB8B07DC50F /* CatalogStatusBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C2C1D29EDA62D2E3D0DE95A /* CatalogStatusBadge.swift */; };
+		AAA1D65641FCA1EFECFB7E70 /* PlayerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0128F0DA36A8F1649E4BFACB /* PlayerController.swift */; };
+		AAAFD4C9CDFA56C0C75FD0B2 /* BrowserCompanionHealthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C79EA1C1907B4B2BDF29DBF6 /* BrowserCompanionHealthView.swift */; };
+		AAF4AC43DEC388D60EF5F6FF /* SearchSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69E1FB2AB082E4582CBD8EB9 /* SearchSelfTest.swift */; };
+		AC44705EDD769A45EF41F310 /* ApplicationUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 010BCF4BD08EDB89185F0894 /* ApplicationUpdates.swift */; };
+		AE76EA44AAC9E6380B6D493D /* ZirmetoRecording in Frameworks */ = {isa = PBXBuildFile; productRef = E6FC20266D6A5D5475AFA517 /* ZirmetoRecording */; };
+		AF7A513A354BA6AD1AD8521E /* RecordingPageModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19C4A85BA1F7C8A0364F585D /* RecordingPageModel.swift */; };
+		AFCADCBFBD90CED0B128DF06 /* RecordingPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21929C6877BBEF114C88FE47 /* RecordingPageView.swift */; };
+		B0B667760F5908817913BB2A /* Brand in Resources */ = {isa = PBXBuildFile; fileRef = 344454A519DCFA4640F4369E /* Brand */; };
+		B1140D30A9C8ACB1BD9CFAE0 /* ZirmetoTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = 4B29F141E80EE557BC812017 /* ZirmetoTranscription */; };
+		B3CCAF6719846F77FB32CB01 /* BrowserReturnSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6F47C104E5AB6E114B1AB81 /* BrowserReturnSelfTest.swift */; };
+		B4129142ED87A563465125F6 /* MeetingPositionSlider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 250F63FE808D64851D185A62 /* MeetingPositionSlider.swift */; };
+		B5FCE1CA68FEAD624AB367CC /* ZirmetoModels in Frameworks */ = {isa = PBXBuildFile; productRef = C80379698D37573301F269A0 /* ZirmetoModels */; };
+		B600CAE3C546AA4815EA7F2D /* CaptureCollection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56BFD91EE1AA0C18EDF77D85 /* CaptureCollection.swift */; };
+		B6C47B7A570CE6F8A61B56DD /* ModelNetworkSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7C126544A829D6E9C14235B /* ModelNetworkSelfTest.swift */; };
+		B8E9025E2FBCA691CBF6DA86 /* LibraryBadgeCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89B82369054823AC34F0C526 /* LibraryBadgeCatalog.swift */; };
+		BA598A5ED4B02C5782263AD0 /* SemanticModelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAD36A6958C27DEAE8B5D652 /* SemanticModelController.swift */; };
+		BB752AE2AD9A7A34BD98A1B0 /* VoicePreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BF0CD5C5A22C560720F0995 /* VoicePreferences.swift */; };
+		BBA405927990B28446051D29 /* RecordingInputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63E9253548AF3DCF4EB9FCF2 /* RecordingInputs.swift */; };
+		BCDAA96FFAC6FE4344426B37 /* ZirmetoBrandMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96535153135210D2F5E1E324 /* ZirmetoBrandMark.swift */; };
+		C455EC9E42F5F34E0DBA1FE6 /* RecordingDiskWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76B4EEA381ED8F730214EAE2 /* RecordingDiskWatch.swift */; };
+		C4CD20B6F43C98C3D7CE9348 /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71DF7EA2524442AFAEC56D70 /* LibraryStore.swift */; };
+		C6EAB498475456889A827C9F /* UpdateDeferralSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41EF55724D148FFB94A0BE77 /* UpdateDeferralSelfTest.swift */; };
+		C716177C37D0DAD16234555A /* SettingsFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D368DF652664BF931A5F050 /* SettingsFixture.swift */; };
+		C74C72D9CE3B8283151F5D44 /* BrowserBackgroundSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BF3BCB920D3A33FC3C3A9DC /* BrowserBackgroundSelfTest.swift */; };
+		C920349A20ECCF6C7C8A690C /* ModelDownloadClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5DA66A372B10969E76428C3 /* ModelDownloadClient.swift */; };
+		CCFA0DA9889584855CF34F1A /* LibraryKeyboardMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D7A75EA903A55281DA87E2F /* LibraryKeyboardMenu.swift */; };
+		CD968E7E3DE3B2E0A8FBBBE7 /* ZirmetoTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = 8619A2398C4578FF74CB7EF6 /* ZirmetoTranscription */; };
+		CDA370EF184F19BD536EBB3E /* Quartz.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FDC2D28CF9C48F3E7198A41F /* Quartz.framework */; };
+		CDBCA4DEC8524A0332D55FE1 /* TranscriptBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B79AA192F091A681F72D72CE /* TranscriptBuilder.swift */; };
+		D3AFEB58E280CA3B45A66695 /* VoicesQuestionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94DD3DD2819C040061339AD5 /* VoicesQuestionView.swift */; };
+		D452A448B93E2DBB03D96E4A /* LibraryImportCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95B6363B151904ED6F7CAD8B /* LibraryImportCoordinator.swift */; };
+		D49F9D953C8407319F47424E /* LegacyDocumentModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB744CF6A1F227F05C2E43D7 /* LegacyDocumentModel.swift */; };
+		D5C35F39B82EBD10D86C54C6 /* LibraryDropZone.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2BD17D5179958CB9DAD7A4C /* LibraryDropZone.swift */; };
+		D8A1037C9E49E4B62FD090F1 /* MeetingTranscriptText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DEEE9B7ECB69C54C0B2D9DB /* MeetingTranscriptText.swift */; };
+		DA28439058DB6791E960157B /* ListeningBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FD1CB695C71500E69641ABD /* ListeningBar.swift */; };
+		DAC9053F510941A335654DF9 /* ZirmetoBrowserSetup in Frameworks */ = {isa = PBXBuildFile; productRef = 55A344505230DCDE22F61882 /* ZirmetoBrowserSetup */; };
+		DB3A13E18D7EAAF1EB00345F /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 85BE5D6170D2153509667ADF /* AppIcon.icon */; };
+		DCB14460A988FBEB731D578E /* IdleStatusMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = B55A10D9DBC9E3EA0C329FC4 /* IdleStatusMenu.swift */; };
+		DE00F0F9AA375C8A07856830 /* MeetingDateTimeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11AB76C2E01F49B09A3D57AA /* MeetingDateTimeCoordinator.swift */; };
+		DFC84D8E8256FA87A1CB3A51 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = C970A893030751577FFB2ABC /* InfoPlist.strings */; };
+		E0A49316E91E04F56C05A113 /* ZirmetoKit in Frameworks */ = {isa = PBXBuildFile; productRef = 6A70F100BBB78693556A7214 /* ZirmetoKit */; };
+		E157D0423525533C691EE6B2 /* ZirmetoLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = C9478324303A5448C8F218B3 /* ZirmetoLibrary */; };
+		E46E58DE325E1AA975257BC2 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE1EF30C6B5383E3FF70F120 /* LibraryView.swift */; };
+		E494989AFB7C975E633A394B /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 5B93DF2C6D4523431D910123 /* Sparkle */; };
+		E67667C2EC868952208B32A0 /* SpectrogramMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF5D549FD4380E26CB5FD852 /* SpectrogramMotion.swift */; };
+		E85E5AC9314DC09B92742E98 /* ZirmetoBrowserSetup.xpc in CopyFiles */ = {isa = PBXBuildFile; fileRef = 7C5B7D75EB99ED4AC8A540EF /* ZirmetoBrowserSetup.xpc */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		E99BF457F63EA5D99EC25ACC /* CaptureSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 502CF30C95EA3E2D8D9C4281 /* CaptureSelfTest.swift */; };
+		E9BFA89A95D97AC2F6E86F90 /* CompanionSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B05A2E901F296D79F6E22F /* CompanionSetupView.swift */; };
+		EA8FB77234F46013E8ED7019 /* LibraryToolbarAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8820D0C27F6927A51DB80E9E /* LibraryToolbarAction.swift */; };
+		EB7AA8FB9930082B004FA579 /* UXText.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6C12D84FB78BFC6CC8C985F /* UXText.swift */; };
+		EC00299C56C824D5C5965CD3 /* TestRecordingSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B5159D754BE1761575F1A63 /* TestRecordingSelfTest.swift */; };
+		ECBD70F4D77DBC68F303E9B1 /* AcceptanceHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9063DC13C3A6DFACCF01A9D /* AcceptanceHelpers.swift */; };
+		ECF1884477A253784A867E2C /* MeetingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F5113D3C4C431936150BE52 /* MeetingView.swift */; };
+		ED4C813AEF17E27AD01C0D57 /* Service.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1306467A5EEEC9D698F5B4E9 /* Service.swift */; };
+		ED5162CC4576829212ED5CDA /* LiveFolderSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 398B916BA60017DC5A45A118 /* LiveFolderSelfTest.swift */; };
+		EE975A484BE81C6423AD39B9 /* LiveTranscriptFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = B524F6D387869089EDF9A8DB /* LiveTranscriptFeed.swift */; };
+		EFE62DD40AF7F90F7E55A0EF /* MeetingFindBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00B7DC9DDF9C68ED4B73C48 /* MeetingFindBar.swift */; };
+		F07B5EDE369FCD6AD1FC318F /* ZirmetoBrowserControl in Frameworks */ = {isa = PBXBuildFile; productRef = 15BEED4B6B9896781C2C0BDA /* ZirmetoBrowserControl */; };
+		F0E35B2C5243D78A5D769FA4 /* BulkZipExportCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E73F80C83974956E45C29A80 /* BulkZipExportCoordinator.swift */; };
+		F1C535ADDEC2069F9E186664 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3149977C4C1C582F5CEF23B /* main.swift */; };
+		F5E1E52D36CFBBBCD84214E9 /* HelpView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAA7EF4CCB56A70A5A3E771F /* HelpView.swift */; };
+		F7DBBE6A79E3A64D36024304 /* LibraryChromeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DB57DCC00B8E510CE106682 /* LibraryChromeViews.swift */; };
+		F89C74B1D04411E3507F6841 /* MeetingPaneHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8AA5716A52C3FF809A44878 /* MeetingPaneHeader.swift */; };
+		F9F6A2D20774B5BFE1C2EED5 /* MeetingPreparationSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26BC2FFC5C2A6E0C555FEBC1 /* MeetingPreparationSelfTest.swift */; };
+		FA8DB59547EC83DF9D117F9B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 642BF5E60FF9A1A28395F1C6 /* SettingsView.swift */; };
+		FC03DD79491FF3EFD61CE9D7 /* MeetingNativeInputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34A161ECA8F0B18EA992202A /* MeetingNativeInputs.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		12C2A921B646B74D9E872212 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C39BCFB13CC6F2A45A64A265 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 35AE0DF87E673BB5F6A1123B;
+			remoteInfo = ZirmetoModelDownloads;
+		};
+		1A680D7F965FE2C34B869FB7 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C39BCFB13CC6F2A45A64A265 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 066BEC5721CC7F4E24BE0BEA;
+			remoteInfo = ZirmetoBrowserSetup;
+		};
+		39D32C9A727F995ED2E10102 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C39BCFB13CC6F2A45A64A265 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E85C0A4827A16FA92FE7A9ED;
+			remoteInfo = ZirmetoControlHost;
+		};
+		908E0CA879957A74B8D8AAF7 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C39BCFB13CC6F2A45A64A265 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6C9C22596A39A1E9361A3DA9;
+			remoteInfo = ZirmetoParakeetWorker;
+		};
+		AB3403AE33ADB98B3AF50531 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C39BCFB13CC6F2A45A64A265 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3BC8CB932A66C2EAB5C28E19;
+			remoteInfo = Zirmeto;
+		};
+		D19267F691C9A66DCAD77442 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C39BCFB13CC6F2A45A64A265 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9E68C4796A3220044679B9A1;
+			remoteInfo = ZirmetoCohereWorker;
+		};
+		E265FB362C825BF71FD6165E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C39BCFB13CC6F2A45A64A265 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A255F0386FD6C65F24C9256C;
+			remoteInfo = ZirmetoWhistleWorker;
+		};
+		EC77D11D2A696AFE4B9A419C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C39BCFB13CC6F2A45A64A265 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 58C288029757D34E5DB220F9;
+			remoteInfo = ZirmetoQuickLook;
+		};
+		FE7DCE50D12F89AC2276B665 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C39BCFB13CC6F2A45A64A265 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 337305A78732EA88BD0EC62D;
+			remoteInfo = ZirmetoBrowserHost;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		2D274D122F504037F2C02487 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				164C9949FF793B6793EF5BC9 /* ZirmetoQuickLook.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		59AB919EBDADC73FC1F7EB43 /* CopyFiles */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices";
+			dstSubfolderSpec = 16;
+			files = (
+				22F5143C34BEF708A88983FA /* ZirmetoModelDownloads.xpc in CopyFiles */,
+				E85E5AC9314DC09B92742E98 /* ZirmetoBrowserSetup.xpc in CopyFiles */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		010BCF4BD08EDB89185F0894 /* ApplicationUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationUpdates.swift; sourceTree = "<group>"; };
+		0128F0DA36A8F1649E4BFACB /* PlayerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerController.swift; sourceTree = "<group>"; };
+		04C66E21DEC62887CBA957E0 /* COPYING */ = {isa = PBXFileReference; path = COPYING; sourceTree = "<group>"; };
+		0885E2CAB1DA1A45AD4C3EAD /* PlayerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerBar.swift; sourceTree = "<group>"; };
+		09080E2F396E98099308B88B /* InspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorView.swift; sourceTree = "<group>"; };
+		0A2CF8935408378DD526CC43 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		0C41F714214F00C5FD99C342 /* SemanticModelRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SemanticModelRow.swift; sourceTree = "<group>"; };
+		0CFDFBED5CFF6924BDF895A8 /* ExportSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportSelfTest.swift; sourceTree = "<group>"; };
+		0D7A75EA903A55281DA87E2F /* LibraryKeyboardMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryKeyboardMenu.swift; sourceTree = "<group>"; };
+		0E31D8C73A37ABF71375ADEB /* SettingsSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSelfTest.swift; sourceTree = "<group>"; };
+		0F013FF486F3F95A96DC36CC /* ScrollEdgeChromeSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollEdgeChromeSelfTest.swift; sourceTree = "<group>"; };
+		1CFFB311E2FEF185C8FAD703 /* zirmeto-mac-d-1335 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "zirmeto-mac-d-1335"; path = .; sourceTree = SOURCE_ROOT; };
+		11AB76C2E01F49B09A3D57AA /* MeetingDateTimeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingDateTimeCoordinator.swift; sourceTree = "<group>"; };
+		127092BBB0CAF57C83F84D65 /* CaptureDiskWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureDiskWatch.swift; sourceTree = "<group>"; };
+		12F78C037DFC84998CC4C0EA /* ZirmetoWindowScreenshots.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ZirmetoWindowScreenshots.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		1306467A5EEEC9D698F5B4E9 /* Service.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Service.swift; sourceTree = "<group>"; };
+		13D10107C4468265FDC81753 /* MeetingExportCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingExportCoordinator.swift; sourceTree = "<group>"; };
+		14D797660C8DCEB7D4A23580 /* MeetingCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingCard.swift; sourceTree = "<group>"; };
+		18471E0D1FE5E9C8D968ECB5 /* TrashSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrashSelfTest.swift; sourceTree = "<group>"; };
+		19C4A85BA1F7C8A0364F585D /* RecordingPageModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingPageModel.swift; sourceTree = "<group>"; };
+		1A56C457ACB5BB4D26B04B4B /* LibraryRowViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryRowViews.swift; sourceTree = "<group>"; };
+		1A85AD4C9B8EEFC8765DCF5B /* MeetingRenameCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingRenameCoordinator.swift; sourceTree = "<group>"; };
+		1D368DF652664BF931A5F050 /* SettingsFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsFixture.swift; sourceTree = "<group>"; };
+		1EE4F0FC3ED652A457981BA2 /* SessionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionModel.swift; sourceTree = "<group>"; };
+		202F303D76A9CA142F725248 /* PreviewViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewViewController.swift; sourceTree = "<group>"; };
+		21929C6877BBEF114C88FE47 /* RecordingPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingPageView.swift; sourceTree = "<group>"; };
+		24D2DFA78E17F21F6A7785E1 /* RecordingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingController.swift; sourceTree = "<group>"; };
+		250F63FE808D64851D185A62 /* MeetingPositionSlider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingPositionSlider.swift; sourceTree = "<group>"; };
+		26BC2FFC5C2A6E0C555FEBC1 /* MeetingPreparationSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingPreparationSelfTest.swift; sourceTree = "<group>"; };
+		2B5159D754BE1761575F1A63 /* TestRecordingSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestRecordingSelfTest.swift; sourceTree = "<group>"; };
+		2EAC82AC94B942EF58DB6679 /* Commands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands.swift; sourceTree = "<group>"; };
+		33FBCB636E5DA2360918642A /* MeetingTitleAlignment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingTitleAlignment.swift; sourceTree = "<group>"; };
+		344454A519DCFA4640F4369E /* Brand */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Brand; path = Zirmeto/Resources/Brand; sourceTree = SOURCE_ROOT; };
+		34535028E93902028522FD50 /* LibraryLocationModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryLocationModel.swift; sourceTree = "<group>"; };
+		34778E4E58B9D407C49813FD /* MeetingRenameFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingRenameFixture.swift; sourceTree = "<group>"; };
+		34A161ECA8F0B18EA992202A /* MeetingNativeInputs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingNativeInputs.swift; sourceTree = "<group>"; };
+		34EE191DCB541B08F4D08855 /* RecordFirstView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordFirstView.swift; sourceTree = "<group>"; };
+		3603D8B702C22E7035B613CC /* RecordingOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingOverview.swift; sourceTree = "<group>"; };
+		389A99CE7E7A8B7EFCC10826 /* TestRecordingInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestRecordingInput.swift; sourceTree = "<group>"; };
+		394709470D1488C8C15792DC /* ZirmetoParakeetWorker */ = {isa = PBXFileReference; includeInIndex = 0; path = ZirmetoParakeetWorker; sourceTree = BUILT_PRODUCTS_DIR; };
+		398B916BA60017DC5A45A118 /* LiveFolderSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveFolderSelfTest.swift; sourceTree = "<group>"; };
+		3F444D211DCFDF4CEED6F3B3 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		3F8919B62DBA0DF2F26658E4 /* AboutPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutPanel.swift; sourceTree = "<group>"; };
+		40168E838DC5368995A71BB6 /* SummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryView.swift; sourceTree = "<group>"; };
+		41EF55724D148FFB94A0BE77 /* UpdateDeferralSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateDeferralSelfTest.swift; sourceTree = "<group>"; };
+		493B60B096D031A55BC54864 /* WhatIsRecordedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatIsRecordedView.swift; sourceTree = "<group>"; };
+		4A2328A25C9E4B5E0E8EDF6B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		4BF0CD5C5A22C560720F0995 /* VoicePreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicePreferences.swift; sourceTree = "<group>"; };
+		4C59CB62176BA2240C76DA86 /* TestRecordingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestRecordingController.swift; sourceTree = "<group>"; };
+		4CD8CFA53B579FA8BAEF8DC9 /* CaptureActivityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureActivityStore.swift; sourceTree = "<group>"; };
+		4D7D2C9AE0C0C1CC85D270BB /* LibrarySearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySearchView.swift; sourceTree = "<group>"; };
+		4DB57DCC00B8E510CE106682 /* LibraryChromeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryChromeViews.swift; sourceTree = "<group>"; };
+		502CF30C95EA3E2D8D9C4281 /* CaptureSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSelfTest.swift; sourceTree = "<group>"; };
+		506E918B34C0727F130585B5 /* ApplicationWindows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationWindows.swift; sourceTree = "<group>"; };
+		50794BA59A443D732C5F9C0C /* MeetingFindModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingFindModel.swift; sourceTree = "<group>"; };
+		52CCD520AEB3FB56F74F1B43 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		56BFD91EE1AA0C18EDF77D85 /* CaptureCollection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureCollection.swift; sourceTree = "<group>"; };
+		570F1F8682BEC459742309A0 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		5B20A9D6688D36A9354AA691 /* RecordingHotKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingHotKey.swift; sourceTree = "<group>"; };
+		5CC01E1B7B594D265434100B /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
+		5F5113D3C4C431936150BE52 /* MeetingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingView.swift; sourceTree = "<group>"; };
+		6057C1ECA71241CE051BA12F /* BrowserCompanionFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserCompanionFixture.swift; sourceTree = "<group>"; };
+		619FD0364227F044A7E6F07C /* D1197FocusAndControlsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D1197FocusAndControlsTests.swift; sourceTree = "<group>"; };
+		62CA464C33184235910192AA /* ModelNotices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelNotices.swift; sourceTree = "<group>"; };
+		62D3BE66F2D4FC1D27B39700 /* CaptureNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureNotifications.swift; sourceTree = "<group>"; };
+		6363021D88C03DAD2BB0F6AE /* CaptureFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureFixture.swift; sourceTree = "<group>"; };
+		63E9253548AF3DCF4EB9FCF2 /* RecordingInputs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingInputs.swift; sourceTree = "<group>"; };
+		642BF5E60FF9A1A28395F1C6 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		65BF49C592097C68C439F4F6 /* MeetingTrashCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingTrashCoordinator.swift; sourceTree = "<group>"; };
+		69E1FB2AB082E4582CBD8EB9 /* SearchSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchSelfTest.swift; sourceTree = "<group>"; };
+		6CA5A34E51AE2D142793AF8E /* MeetingDateTimeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingDateTimeView.swift; sourceTree = "<group>"; };
+		6DDE6CF7B745BF0D21C9075B /* RecordingDetailsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingDetailsSheet.swift; sourceTree = "<group>"; };
+		704CD99352777C3E77AFCCF7 /* D1198MeetingListTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D1198MeetingListTests.swift; sourceTree = "<group>"; };
+		708BA262C3614C594CC48C60 /* D1200MeetingAndRecordingPageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D1200MeetingAndRecordingPageTests.swift; sourceTree = "<group>"; };
+		71DF7EA2524442AFAEC56D70 /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStore.swift; sourceTree = "<group>"; };
+		737E76F3CEFE42EF03B76C3B /* WindowlessApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowlessApp.swift; sourceTree = "<group>"; };
+		7480882332EEE8C270AB671F /* TranscriptTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptTextView.swift; sourceTree = "<group>"; };
+		76B4EEA381ED8F730214EAE2 /* RecordingDiskWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingDiskWatch.swift; sourceTree = "<group>"; };
+		7A3A8BCA8A85FBCBD311363F /* SpeakerEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeakerEditorView.swift; sourceTree = "<group>"; };
+		7AE03673C71C9FFE43B11FF3 /* MeetingNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingNavigation.swift; sourceTree = "<group>"; };
+		7C5B7D75EB99ED4AC8A540EF /* ZirmetoBrowserSetup.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = ZirmetoBrowserSetup.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
+		7C875179CCF95DB9CEB757E1 /* zirmeto-mac-d-1369 */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "zirmeto-mac-d-1369"; path = .; sourceTree = SOURCE_ROOT; };
+		84F9E1CAC4B07C1D07ADD0CE /* TranscriptionQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionQueue.swift; sourceTree = "<group>"; };
+		858A17B830285C2819946691 /* RecordingSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingSelfTest.swift; sourceTree = "<group>"; };
+		85AB63CED296253A35A37DFE /* RecordingConfirmation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingConfirmation.swift; sourceTree = "<group>"; };
+		85BE5D6170D2153509667ADF /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		878FF5450C13E86819770336 /* RecordingSpectrogram.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingSpectrogram.swift; sourceTree = "<group>"; };
+		8820D0C27F6927A51DB80E9E /* LibraryToolbarAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryToolbarAction.swift; sourceTree = "<group>"; };
+		884DDBCFE2CA6B77E53BCC76 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		88787BACB86B7C8D434EC09F /* TranscriptView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptView.swift; sourceTree = "<group>"; };
+		888C6DFF47B6CE64EA6EED03 /* ScreenshotFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotFixture.swift; sourceTree = "<group>"; };
+		88F83DA445E2AA9E87FC5658 /* MeetingRenameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingRenameView.swift; sourceTree = "<group>"; };
+		89B82369054823AC34F0C526 /* LibraryBadgeCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryBadgeCatalog.swift; sourceTree = "<group>"; };
+		8A2B31D50154D030702C119B /* ScrollEdgeChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollEdgeChrome.swift; sourceTree = "<group>"; };
+		8AD45243E1E649B1F22103E4 /* MeetingExportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingExportSheet.swift; sourceTree = "<group>"; };
+		8BF3BCB920D3A33FC3C3A9DC /* BrowserBackgroundSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserBackgroundSelfTest.swift; sourceTree = "<group>"; };
+		8C306DD8AAAA314655363059 /* SpeechModelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelController.swift; sourceTree = "<group>"; };
+		8DEEE9B7ECB69C54C0B2D9DB /* MeetingTranscriptText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingTranscriptText.swift; sourceTree = "<group>"; };
+		939FFE6582BA0ADDF5FEFBFE /* ZirmetoTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZirmetoTheme.swift; sourceTree = "<group>"; };
+		94C9C1C73010D4F2A7AEF6D4 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		94DD3DD2819C040061339AD5 /* VoicesQuestionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicesQuestionView.swift; sourceTree = "<group>"; };
+		951931138AC4567A0258C588 /* it */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = it; path = it.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		95B6363B151904ED6F7CAD8B /* LibraryImportCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryImportCoordinator.swift; sourceTree = "<group>"; };
+		95FD54DB4716A36551E73FCC /* D1196BluetoothUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D1196BluetoothUITests.swift; sourceTree = "<group>"; };
+		96535153135210D2F5E1E324 /* ZirmetoBrandMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZirmetoBrandMark.swift; sourceTree = "<group>"; };
+		9C2C1D29EDA62D2E3D0DE95A /* CatalogStatusBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogStatusBadge.swift; sourceTree = "<group>"; };
+		9CA66E878FEBF819098A3639 /* LocalCompanionInstall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalCompanionInstall.swift; sourceTree = "<group>"; };
+		9FD1CB695C71500E69641ABD /* ListeningBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningBar.swift; sourceTree = "<group>"; };
+		A251AA6D1A631420C5CC6EDF /* RecordingRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingRuntime.swift; sourceTree = "<group>"; };
+		A2BD17D5179958CB9DAD7A4C /* LibraryDropZone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryDropZone.swift; sourceTree = "<group>"; };
+		A4848E62436E1A36A53ADAF9 /* ZirmetoCohereWorker */ = {isa = PBXFileReference; includeInIndex = 0; path = ZirmetoCohereWorker; sourceTree = BUILT_PRODUCTS_DIR; };
+		A6C12D84FB78BFC6CC8C985F /* UXText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UXText.swift; sourceTree = "<group>"; };
+		A8D7D17B00184F229FCCC30B /* SavedVoicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedVoicesView.swift; sourceTree = "<group>"; };
+		A97BF4794D15745D698B8252 /* LiveTranscriptSectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTranscriptSectionView.swift; sourceTree = "<group>"; };
+		AE1EF30C6B5383E3FF70F120 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		AE3EF9C87501A9AA7ECF2828 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		AE55575B68548E992AE03E83 /* ZirmetoBrowserHost */ = {isa = PBXFileReference; includeInIndex = 0; path = ZirmetoBrowserHost; sourceTree = BUILT_PRODUCTS_DIR; };
+		B07EDAFAEE46FF07C482B079 /* LibraryFirstRunView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryFirstRunView.swift; sourceTree = "<group>"; };
+		B0E7443641B578BD53031A57 /* DocumentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentView.swift; sourceTree = "<group>"; };
+		B1B05A2E901F296D79F6E22F /* CompanionSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionSetupView.swift; sourceTree = "<group>"; };
+		B35AF9D7D59A27E9AAF9EBA6 /* CaptureNotices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureNotices.swift; sourceTree = "<group>"; };
+		B3B03C13929645F7CB3E9829 /* LocalCompanionGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalCompanionGuide.swift; sourceTree = "<group>"; };
+		B524F6D387869089EDF9A8DB /* LiveTranscriptFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTranscriptFeed.swift; sourceTree = "<group>"; };
+		B55A10D9DBC9E3EA0C329FC4 /* IdleStatusMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdleStatusMenu.swift; sourceTree = "<group>"; };
+		B79AA192F091A681F72D72CE /* TranscriptBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptBuilder.swift; sourceTree = "<group>"; };
+		B8AA5716A52C3FF809A44878 /* MeetingPaneHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingPaneHeader.swift; sourceTree = "<group>"; };
+		B9063DC13C3A6DFACCF01A9D /* AcceptanceHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AcceptanceHelpers.swift; sourceTree = "<group>"; };
+		BF44CFE16B2926034520B457 /* WhistleSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhistleSelfTest.swift; sourceTree = "<group>"; };
+		BF5D549FD4380E26CB5FD852 /* SpectrogramMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpectrogramMotion.swift; sourceTree = "<group>"; };
+		C00B7DC9DDF9C68ED4B73C48 /* MeetingFindBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingFindBar.swift; sourceTree = "<group>"; };
+		C2AF16181F491E3932E02CCA /* ZirmetoWhistleWorker */ = {isa = PBXFileReference; includeInIndex = 0; path = ZirmetoWhistleWorker; sourceTree = BUILT_PRODUCTS_DIR; };
+		C450C53BD71DDF75DA2BEC27 /* ImportLifecycleSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportLifecycleSelfTest.swift; sourceTree = "<group>"; };
+		C4888227EC3BD2F85C8FFEBD /* SavedVoicesController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedVoicesController.swift; sourceTree = "<group>"; };
+		C66314F1ADDF8D8554337717 /* LibraryBoards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryBoards.swift; sourceTree = "<group>"; };
+		C6F47C104E5AB6E114B1AB81 /* BrowserReturnSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserReturnSelfTest.swift; sourceTree = "<group>"; };
+		C79EA1C1907B4B2BDF29DBF6 /* BrowserCompanionHealthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserCompanionHealthView.swift; sourceTree = "<group>"; };
+		C82FB6146E9C7AEFEDAA4F5D /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		CB44372470BD97C4687A2B05 /* ZirmetoTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZirmetoTokens.swift; sourceTree = "<group>"; };
+		CB83EC8922E7A6D7465893F3 /* D1199SidebarAndToolbarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D1199SidebarAndToolbarTests.swift; sourceTree = "<group>"; };
+		CD057B32C9901BC49239FFBC /* LegacyOpening.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyOpening.swift; sourceTree = "<group>"; };
+		CD9CA177C260FB3ED32BE1F0 /* Licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Licenses; path = Zirmeto/Resources/Licenses; sourceTree = SOURCE_ROOT; };
+		CDD767A4EE78D305D477D1A1 /* SavedVoicesFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedVoicesFixture.swift; sourceTree = "<group>"; };
+		D211868ADA557EE5CEEAD15B /* ParakeetRecommendationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParakeetRecommendationView.swift; sourceTree = "<group>"; };
+		D2479FBA25ED20072E91C08C /* RecordingStatusMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingStatusMenu.swift; sourceTree = "<group>"; };
+		D295CC7B2C3B5C3830DE45C0 /* AudioProcessTap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioProcessTap.swift; sourceTree = "<group>"; };
+		D2E8630330DB380A4E701A12 /* BrowserSetupClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserSetupClient.swift; sourceTree = "<group>"; };
+		D4243D71191CB5031B1766BF /* pt-PT */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-PT"; path = "pt-PT.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		D5DA66A372B10969E76428C3 /* ModelDownloadClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelDownloadClient.swift; sourceTree = "<group>"; };
+		D666ED6908642C435C16A217 /* BrowserConnectionStateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserConnectionStateView.swift; sourceTree = "<group>"; };
+		D6BB999B2E42CC20BFAA36A6 /* TranscribingStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscribingStatusView.swift; sourceTree = "<group>"; };
+		D7C126544A829D6E9C14235B /* ModelNetworkSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelNetworkSelfTest.swift; sourceTree = "<group>"; };
+		D8A6F2297FE37D3DA4DEC5C7 /* LibrarySearchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySearchModel.swift; sourceTree = "<group>"; };
+		D9F22F540895E669D17F8ED7 /* ZirmetoModelDownloads.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = ZirmetoModelDownloads.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
+		DAA7EF4CCB56A70A5A3E771F /* HelpView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpView.swift; sourceTree = "<group>"; };
+		DB5F13A0E9BCCB3758F8E8FC /* SessionPlaybackController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionPlaybackController.swift; sourceTree = "<group>"; };
+		DB744CF6A1F227F05C2E43D7 /* LegacyDocumentModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyDocumentModel.swift; sourceTree = "<group>"; };
+		DDFBB9B092BB7A03771AF92E /* RecordingComfortSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingComfortSelfTest.swift; sourceTree = "<group>"; };
+		E22751BB6D19130E58C0C831 /* ZirmetoControlHost */ = {isa = PBXFileReference; includeInIndex = 0; path = ZirmetoControlHost; sourceTree = BUILT_PRODUCTS_DIR; };
+		E284419A62A77AD5FD73134E /* Zirmeto.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Zirmeto.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E3642D8E0899EF402629B208 /* ParakeetSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParakeetSelfTest.swift; sourceTree = "<group>"; };
+		E73F80C83974956E45C29A80 /* BulkZipExportCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BulkZipExportCoordinator.swift; sourceTree = "<group>"; };
+		EAD36A6958C27DEAE8B5D652 /* SemanticModelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SemanticModelController.swift; sourceTree = "<group>"; };
+		F05CA18A9C54423B3F06E110 /* MeetingStatusBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingStatusBadge.swift; sourceTree = "<group>"; };
+		F1EC26D268607793ED6FB7DD /* LibraryMoveCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryMoveCoordinator.swift; sourceTree = "<group>"; };
+		F3149977C4C1C582F5CEF23B /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		F3323A2F597CF690349C6B8C /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		F4170CE135FEC55FBB8EB11C /* ZirmetoQuickLook.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ZirmetoQuickLook.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F61C01B7C4AE5F555E096220 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		F6CC5AF01F2B185E4E45B0DF /* ZirmetoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZirmetoApp.swift; sourceTree = "<group>"; };
+		F6E46C3F38B578B6D1B0DADA /* WindowScreenshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowScreenshots.swift; sourceTree = "<group>"; };
+		F7FE2A1C7242DF314538998C /* Fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Fixtures; path = UITests/Fixtures; sourceTree = SOURCE_ROOT; };
+		F8BF0ACED41A65493BF24B94 /* ListeningSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningSelfTest.swift; sourceTree = "<group>"; };
+		FADD93CD5EFB25348FD278A4 /* BadgeLabelPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BadgeLabelPresenter.swift; sourceTree = "<group>"; };
+		FC7EB5ED8D02011D731C1976 /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		FD983E49204B3A8B5C9E4266 /* Service.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Service.swift; sourceTree = "<group>"; };
+		FDC2D28CF9C48F3E7198A41F /* Quartz.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Quartz.framework; path = System/Library/Frameworks/Quartz.framework; sourceTree = SDKROOT; };
+		FFDAA113CF52CBA710233AC3 /* UX */ = {isa = PBXFileReference; lastKnownFileType = folder; name = UX; path = Zirmeto/Resources/UX; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1BC375264F8976DEF8A8C1D7 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2B2BF2CC6853F826BEB95524 /* ZirmetoBrowserControl in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2F2CC79F2741CA276C8AF30D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				85B35D705E4590A9CDD6D8F2 /* ZirmetoParakeet in Frameworks */,
+				B1140D30A9C8ACB1BD9CFAE0 /* ZirmetoTranscription in Frameworks */,
+				4894B39EC42F7D4E8AE78059 /* ZirmetoWhistle in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D29B3453BB805F4C5540E88 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				60BC1B23E49629A05F34E2FD /* ZirmetoCohere in Frameworks */,
+				5AEE54C80E1A65540C07FAA9 /* ZirmetoParakeet in Frameworks */,
+				CD968E7E3DE3B2E0A8FBBBE7 /* ZirmetoTranscription in Frameworks */,
+				24ACB63B30EA326B28B2AFCD /* ZirmetoWhistle in Frameworks */,
+				5F5697F456915E6B95635EE6 /* ZirmetoLibrary in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5BCBFECB753B7437A3FEFD9A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3E24FB942DE21DD890F33692 /* ZirmetoBrowserControl in Frameworks */,
+				35C7BC8731E46E056BC1C8D2 /* ZirmetoRecording in Frameworks */,
+				8D0EC15B860C6F7D9ABB1A1E /* ZirmetoLibrary in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5D65EB2404A88F14F80114BB /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				305A1C99522B22795540C210 /* ZirmetoWhistle in Frameworks */,
+				273268D9968D6B4962355E33 /* ZirmetoParakeet in Frameworks */,
+				11FF25016564C0A1750B8641 /* ZirmetoTranscription in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		907D49AD26CB9E233530135B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4A444EA6F34B850173529772 /* ZirmetoModels in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B5AB5C6CC848958B5C12107C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E494989AFB7C975E633A394B /* Sparkle in Frameworks */,
+				E0A49316E91E04F56C05A113 /* ZirmetoKit in Frameworks */,
+				63B8705E0C2C6C01FF0B331D /* ZirmetoLibrary in Frameworks */,
+				9E41F9238C947BD499DCA591 /* ZirmetoLibraryWatchers in Frameworks */,
+				3B6D0A18A1DAF82517C54273 /* ZirmetoPlayback in Frameworks */,
+				1D01F0FC29FED44F688C1508 /* ZirmetoWhistle in Frameworks */,
+				2E10429165E3007976185FB1 /* ZirmetoTranscription in Frameworks */,
+				AE76EA44AAC9E6380B6D493D /* ZirmetoRecording in Frameworks */,
+				262D1D2D45BFD802117208E6 /* ZirmetoSpectrogram in Frameworks */,
+				F07B5EDE369FCD6AD1FC318F /* ZirmetoBrowserControl in Frameworks */,
+				DAC9053F510941A335654DF9 /* ZirmetoBrowserSetup in Frameworks */,
+				5E1841D1613AAED7F30A1514 /* ZirmetoExport in Frameworks */,
+				B5FCE1CA68FEAD624AB367CC /* ZirmetoModels in Frameworks */,
+				259BCE13C81CCC60F2EF4FF1 /* ZirmetoParakeet in Frameworks */,
+				63F72BC82DB7C4034B45BD6B /* ZirmetoCohere in Frameworks */,
+				404CE829F20B0F58DAC414E1 /* ZirmetoSearch in Frameworks */,
+				404CE829F20B0F58DAC414E2 /* ZirmetoSummary in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B82B191826A6C94AA992647C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				398E0A13017E0EA1FECDF436 /* ZirmetoKit in Frameworks */,
+				E157D0423525533C691EE6B2 /* ZirmetoLibrary in Frameworks */,
+				CDA370EF184F19BD536EBB3E /* Quartz.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E9E3AB5A4997B71BDF1569FF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				96BE55568AC429C3FA5694CB /* ZirmetoBrowserSetup in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0B079030956ED1313FAA99AE /* Library */ = {
+			isa = PBXGroup;
+			children = (
+				DB744CF6A1F227F05C2E43D7 /* LegacyDocumentModel.swift */,
+				CD057B32C9901BC49239FFBC /* LegacyOpening.swift */,
+				89B82369054823AC34F0C526 /* LibraryBadgeCatalog.swift */,
+				4DB57DCC00B8E510CE106682 /* LibraryChromeViews.swift */,
+				A2BD17D5179958CB9DAD7A4C /* LibraryDropZone.swift */,
+				B07EDAFAEE46FF07C482B079 /* LibraryFirstRunView.swift */,
+				95B6363B151904ED6F7CAD8B /* LibraryImportCoordinator.swift */,
+				0D7A75EA903A55281DA87E2F /* LibraryKeyboardMenu.swift */,
+				1A56C457ACB5BB4D26B04B4B /* LibraryRowViews.swift */,
+				71DF7EA2524442AFAEC56D70 /* LibraryStore.swift */,
+				8820D0C27F6927A51DB80E9E /* LibraryToolbarAction.swift */,
+				AE1EF30C6B5383E3FF70F120 /* LibraryView.swift */,
+				33FBCB636E5DA2360918642A /* MeetingTitleAlignment.swift */,
+				65BF49C592097C68C439F4F6 /* MeetingTrashCoordinator.swift */,
+				DB5F13A0E9BCCB3758F8E8FC /* SessionPlaybackController.swift */,
+				18471E0D1FE5E9C8D968ECB5 /* TrashSelfTest.swift */,
+				A6C12D84FB78BFC6CC8C985F /* UXText.swift */,
+			);
+			path = Library;
+			sourceTree = "<group>";
+		};
+		1508F39FBA91373D21E9505B /* Export */ = {
+			isa = PBXGroup;
+			children = (
+				E73F80C83974956E45C29A80 /* BulkZipExportCoordinator.swift */,
+				0CFDFBED5CFF6924BDF895A8 /* ExportSelfTest.swift */,
+				13D10107C4468265FDC81753 /* MeetingExportCoordinator.swift */,
+				8AD45243E1E649B1F22103E4 /* MeetingExportSheet.swift */,
+			);
+			path = Export;
+			sourceTree = "<group>";
+		};
+		1E18315C73CDF41E4D6F5935 /* Meeting */ = {
+			isa = PBXGroup;
+			children = (
+				9FD1CB695C71500E69641ABD /* ListeningBar.swift */,
+				F8BF0ACED41A65493BF24B94 /* ListeningSelfTest.swift */,
+				11AB76C2E01F49B09A3D57AA /* MeetingDateTimeCoordinator.swift */,
+				6CA5A34E51AE2D142793AF8E /* MeetingDateTimeView.swift */,
+				C00B7DC9DDF9C68ED4B73C48 /* MeetingFindBar.swift */,
+				50794BA59A443D732C5F9C0C /* MeetingFindModel.swift */,
+				7AE03673C71C9FFE43B11FF3 /* MeetingNavigation.swift */,
+				B8AA5716A52C3FF809A44878 /* MeetingPaneHeader.swift */,
+				250F63FE808D64851D185A62 /* MeetingPositionSlider.swift */,
+				26BC2FFC5C2A6E0C555FEBC1 /* MeetingPreparationSelfTest.swift */,
+				1A85AD4C9B8EEFC8765DCF5B /* MeetingRenameCoordinator.swift */,
+				34778E4E58B9D407C49813FD /* MeetingRenameFixture.swift */,
+				88F83DA445E2AA9E87FC5658 /* MeetingRenameView.swift */,
+				8DEEE9B7ECB69C54C0B2D9DB /* MeetingTranscriptText.swift */,
+				5F5113D3C4C431936150BE52 /* MeetingView.swift */,
+				85AB63CED296253A35A37DFE /* RecordingConfirmation.swift */,
+				6DDE6CF7B745BF0D21C9075B /* RecordingDetailsSheet.swift */,
+				7A3A8BCA8A85FBCBD311363F /* SpeakerEditorView.swift */,
+			);
+			path = Meeting;
+			sourceTree = "<group>";
+		};
+		21FE0DE0B9C6833034BB53DF /* BrowserSetup */ = {
+			isa = PBXGroup;
+			children = (
+				F3149977C4C1C582F5CEF23B /* main.swift */,
+				1306467A5EEEC9D698F5B4E9 /* Service.swift */,
+			);
+			path = BrowserSetup;
+			sourceTree = "<group>";
+		};
+		31AB581C9E11BF19B5E97181 /* Zirmeto */ = {
+			isa = PBXGroup;
+			children = (
+				52CCD520AEB3FB56F74F1B43 /* AppDelegate.swift */,
+				85BE5D6170D2153509667ADF /* AppIcon.icon */,
+				506E918B34C0727F130585B5 /* ApplicationWindows.swift */,
+				4A2328A25C9E4B5E0E8EDF6B /* Assets.xcassets */,
+				F6CC5AF01F2B185E4E45B0DF /* ZirmetoApp.swift */,
+				2EAC82AC94B942EF58DB6679 /* Commands.swift */,
+				0128F0DA36A8F1649E4BFACB /* PlayerController.swift */,
+				888C6DFF47B6CE64EA6EED03 /* ScreenshotFixture.swift */,
+				1EE4F0FC3ED652A457981BA2 /* SessionModel.swift */,
+				BF44CFE16B2926034520B457 /* WhistleSelfTest.swift */,
+				4F9F5B4ECE87D5355EA96B41 /* Browser */,
+				1508F39FBA91373D21E9505B /* Export */,
+				DAC36E55CFE32BF7F4E1662A /* Help */,
+				0B079030956ED1313FAA99AE /* Library */,
+				1E18315C73CDF41E4D6F5935 /* Meeting */,
+				5C0E9974647CBCED16F981A7 /* Recording */,
+				ED21289CD25E4D8251164DC1 /* Resources */,
+				3402C62D4D91E46FB22301B3 /* Search */,
+				90F1B4677963923A7D5A066E /* Settings */,
+				469346E837573CCB9E5D18CE /* Theme */,
+				EF77A83F63AFE90F92F4A514 /* Transcript */,
+				937002C1FBFE88E2BDF8A0AF /* Transcription */,
+				68B274567A048794627409BD /* Views */,
+			);
+			path = Zirmeto;
+			sourceTree = "<group>";
+		};
+		3402C62D4D91E46FB22301B3 /* Search */ = {
+			isa = PBXGroup;
+			children = (
+				D8A6F2297FE37D3DA4DEC5C7 /* LibrarySearchModel.swift */,
+				4D7D2C9AE0C0C1CC85D270BB /* LibrarySearchView.swift */,
+				69E1FB2AB082E4582CBD8EB9 /* SearchSelfTest.swift */,
+			);
+			path = Search;
+			sourceTree = "<group>";
+		};
+		39275540D1CCFE29CB0FFDCC /* Localization */ = {
+			isa = PBXGroup;
+			children = (
+				C970A893030751577FFB2ABC /* InfoPlist.strings */,
+			);
+			path = Localization;
+			sourceTree = "<group>";
+		};
+		469346E837573CCB9E5D18CE /* Theme */ = {
+			isa = PBXGroup;
+			children = (
+				96535153135210D2F5E1E324 /* ZirmetoBrandMark.swift */,
+				939FFE6582BA0ADDF5FEFBFE /* ZirmetoTheme.swift */,
+				CB44372470BD97C4687A2B05 /* ZirmetoTokens.swift */,
+				8A2B31D50154D030702C119B /* ScrollEdgeChrome.swift */,
+				0F013FF486F3F95A96DC36CC /* ScrollEdgeChromeSelfTest.swift */,
+			);
+			path = Theme;
+			sourceTree = "<group>";
+		};
+		4CEE0F2691B52878B4CCCFB0 /* zirmeto-parakeet-worker */ = {
+			isa = PBXGroup;
+			children = (
+				0A2CF8935408378DD526CC43 /* main.swift */,
+			);
+			path = "zirmeto-parakeet-worker";
+			sourceTree = "<group>";
+		};
+		4D71210F6A0F4AA3205CFC9C /* BadgeLabels */ = {
+			isa = PBXGroup;
+			children = (
+				FADD93CD5EFB25348FD278A4 /* BadgeLabelPresenter.swift */,
+				9C2C1D29EDA62D2E3D0DE95A /* CatalogStatusBadge.swift */,
+			);
+			path = BadgeLabels;
+			sourceTree = "<group>";
+		};
+		4DEB3EE65094BF4B52C2C032 /* QuickLook */ = {
+			isa = PBXGroup;
+			children = (
+				202F303D76A9CA142F725248 /* PreviewViewController.swift */,
+			);
+			path = QuickLook;
+			sourceTree = "<group>";
+		};
+		4F9F5B4ECE87D5355EA96B41 /* Browser */ = {
+			isa = PBXGroup;
+			children = (
+				8BF3BCB920D3A33FC3C3A9DC /* BrowserBackgroundSelfTest.swift */,
+				6057C1ECA71241CE051BA12F /* BrowserCompanionFixture.swift */,
+				C79EA1C1907B4B2BDF29DBF6 /* BrowserCompanionHealthView.swift */,
+				D666ED6908642C435C16A217 /* BrowserConnectionStateView.swift */,
+				C6F47C104E5AB6E114B1AB81 /* BrowserReturnSelfTest.swift */,
+				D2E8630330DB380A4E701A12 /* BrowserSetupClient.swift */,
+				4CD8CFA53B579FA8BAEF8DC9 /* CaptureActivityStore.swift */,
+				56BFD91EE1AA0C18EDF77D85 /* CaptureCollection.swift */,
+				127092BBB0CAF57C83F84D65 /* CaptureDiskWatch.swift */,
+				6363021D88C03DAD2BB0F6AE /* CaptureFixture.swift */,
+				B35AF9D7D59A27E9AAF9EBA6 /* CaptureNotices.swift */,
+				62D3BE66F2D4FC1D27B39700 /* CaptureNotifications.swift */,
+				502CF30C95EA3E2D8D9C4281 /* CaptureSelfTest.swift */,
+				B1B05A2E901F296D79F6E22F /* CompanionSetupView.swift */,
+				398B916BA60017DC5A45A118 /* LiveFolderSelfTest.swift */,
+				B3B03C13929645F7CB3E9829 /* LocalCompanionGuide.swift */,
+				34A161ECA8F0B18EA992202A /* MeetingNativeInputs.swift */,
+				3603D8B702C22E7035B613CC /* RecordingOverview.swift */,
+				493B60B096D031A55BC54864 /* WhatIsRecordedView.swift */,
+			);
+			path = Browser;
+			sourceTree = "<group>";
+		};
+		5C0E9974647CBCED16F981A7 /* Recording */ = {
+			isa = PBXGroup;
+			children = (
+				D295CC7B2C3B5C3830DE45C0 /* AudioProcessTap.swift */,
+				B55A10D9DBC9E3EA0C329FC4 /* IdleStatusMenu.swift */,
+				A97BF4794D15745D698B8252 /* LiveTranscriptSectionView.swift */,
+				34EE191DCB541B08F4D08855 /* RecordFirstView.swift */,
+				DDFBB9B092BB7A03771AF92E /* RecordingComfortSelfTest.swift */,
+				24D2DFA78E17F21F6A7785E1 /* RecordingController.swift */,
+				76B4EEA381ED8F730214EAE2 /* RecordingDiskWatch.swift */,
+				63E9253548AF3DCF4EB9FCF2 /* RecordingInputs.swift */,
+				19C4A85BA1F7C8A0364F585D /* RecordingPageModel.swift */,
+				21929C6877BBEF114C88FE47 /* RecordingPageView.swift */,
+				A251AA6D1A631420C5CC6EDF /* RecordingRuntime.swift */,
+				858A17B830285C2819946691 /* RecordingSelfTest.swift */,
+				878FF5450C13E86819770336 /* RecordingSpectrogram.swift */,
+				D2479FBA25ED20072E91C08C /* RecordingStatusMenu.swift */,
+				4C59CB62176BA2240C76DA86 /* TestRecordingController.swift */,
+				389A99CE7E7A8B7EFCC10826 /* TestRecordingInput.swift */,
+				2B5159D754BE1761575F1A63 /* TestRecordingSelfTest.swift */,
+			);
+			path = Recording;
+			sourceTree = "<group>";
+		};
+		5E2706E284F6A1560BDA9158 /* ModelDownloads */ = {
+			isa = PBXGroup;
+			children = (
+				C82FB6146E9C7AEFEDAA4F5D /* main.swift */,
+				FD983E49204B3A8B5C9E4266 /* Service.swift */,
+			);
+			path = ModelDownloads;
+			sourceTree = "<group>";
+		};
+		68B274567A048794627409BD /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				B0E7443641B578BD53031A57 /* DocumentView.swift */,
+				09080E2F396E98099308B88B /* InspectorView.swift */,
+				0885E2CAB1DA1A45AD4C3EAD /* PlayerBar.swift */,
+				5CC01E1B7B594D265434100B /* SidebarView.swift */,
+				40168E838DC5368995A71BB6 /* SummaryView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		6BC8C5D65DCBDEE13A7A92BB /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				99B4EEB5A5F6FD88B65F3B2B /* zirmeto-browser-host */,
+				FE842C78DFB78F512BD5674E /* zirmeto-cohere-worker */,
+				8E6A3FC652D8DF3564EEE675 /* zirmeto-control-host */,
+				4CEE0F2691B52878B4CCCFB0 /* zirmeto-parakeet-worker */,
+				70500D86D145AB501353A3F9 /* zirmeto-whistle-worker */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		6D343769850BB64F706D7EA4 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				FDC2D28CF9C48F3E7198A41F /* Quartz.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		70500D86D145AB501353A3F9 /* zirmeto-whistle-worker */ = {
+			isa = PBXGroup;
+			children = (
+				94C9C1C73010D4F2A7AEF6D4 /* main.swift */,
+			);
+			path = "zirmeto-whistle-worker";
+			sourceTree = "<group>";
+		};
+		7A0CBA6613208A0381F40D54 /* StatusBadge */ = {
+			isa = PBXGroup;
+			children = (
+				F05CA18A9C54423B3F06E110 /* MeetingStatusBadge.swift */,
+			);
+			path = StatusBadge;
+			sourceTree = "<group>";
+		};
+		8E6A3FC652D8DF3564EEE675 /* zirmeto-control-host */ = {
+			isa = PBXGroup;
+			children = (
+				F3323A2F597CF690349C6B8C /* main.swift */,
+			);
+			path = "zirmeto-control-host";
+			sourceTree = "<group>";
+		};
+		90F1B4677963923A7D5A066E /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				3F8919B62DBA0DF2F26658E4 /* AboutPanel.swift */,
+				010BCF4BD08EDB89185F0894 /* ApplicationUpdates.swift */,
+				34535028E93902028522FD50 /* LibraryLocationModel.swift */,
+				F1EC26D268607793ED6FB7DD /* LibraryMoveCoordinator.swift */,
+				D5DA66A372B10969E76428C3 /* ModelDownloadClient.swift */,
+				D7C126544A829D6E9C14235B /* ModelNetworkSelfTest.swift */,
+				62CA464C33184235910192AA /* ModelNotices.swift */,
+				D211868ADA557EE5CEEAD15B /* ParakeetRecommendationView.swift */,
+				E3642D8E0899EF402629B208 /* ParakeetSelfTest.swift */,
+				5B20A9D6688D36A9354AA691 /* RecordingHotKey.swift */,
+				C4888227EC3BD2F85C8FFEBD /* SavedVoicesController.swift */,
+				CDD767A4EE78D305D477D1A1 /* SavedVoicesFixture.swift */,
+				A8D7D17B00184F229FCCC30B /* SavedVoicesView.swift */,
+				EAD36A6958C27DEAE8B5D652 /* SemanticModelController.swift */,
+				0C41F714214F00C5FD99C342 /* SemanticModelRow.swift */,
+				1D368DF652664BF931A5F050 /* SettingsFixture.swift */,
+				0E31D8C73A37ABF71375ADEB /* SettingsSelfTest.swift */,
+				642BF5E60FF9A1A28395F1C6 /* SettingsView.swift */,
+				8C306DD8AAAA314655363059 /* SpeechModelController.swift */,
+				41EF55724D148FFB94A0BE77 /* UpdateDeferralSelfTest.swift */,
+				4BF0CD5C5A22C560720F0995 /* VoicePreferences.swift */,
+				94DD3DD2819C040061339AD5 /* VoicesQuestionView.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
+		937002C1FBFE88E2BDF8A0AF /* Transcription */ = {
+			isa = PBXGroup;
+			children = (
+				C450C53BD71DDF75DA2BEC27 /* ImportLifecycleSelfTest.swift */,
+				B524F6D387869089EDF9A8DB /* LiveTranscriptFeed.swift */,
+				D6BB999B2E42CC20BFAA36A6 /* TranscribingStatusView.swift */,
+				84F9E1CAC4B07C1D07ADD0CE /* TranscriptionQueue.swift */,
+			);
+			path = Transcription;
+			sourceTree = "<group>";
+		};
+		99B4EEB5A5F6FD88B65F3B2B /* zirmeto-browser-host */ = {
+			isa = PBXGroup;
+			children = (
+				884DDBCFE2CA6B77E53BCC76 /* main.swift */,
+			);
+			path = "zirmeto-browser-host";
+			sourceTree = "<group>";
+		};
+		A21407D313CA8AD78A33135C = {
+			isa = PBXGroup;
+			children = (
+				04C66E21DEC62887CBA957E0 /* COPYING */,
+				21FE0DE0B9C6833034BB53DF /* BrowserSetup */,
+				31AB581C9E11BF19B5E97181 /* Zirmeto */,
+				CE15E5E39EE738A001D36E40 /* Components */,
+				5E2706E284F6A1560BDA9158 /* ModelDownloads */,
+				F04E817D85F11D039AFB3A19 /* Packages */,
+				4DEB3EE65094BF4B52C2C032 /* QuickLook */,
+				6BC8C5D65DCBDEE13A7A92BB /* Sources */,
+				B27C67F13E56BC61617D9F5E /* UITests */,
+				6D343769850BB64F706D7EA4 /* Frameworks */,
+				DFC117ADD93673E5DAC754C8 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B27C67F13E56BC61617D9F5E /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				F7FE2A1C7242DF314538998C /* Fixtures */,
+				C66314F1ADDF8D8554337717 /* LibraryBoards.swift */,
+				9CA66E878FEBF819098A3639 /* LocalCompanionInstall.swift */,
+				BF5D549FD4380E26CB5FD852 /* SpectrogramMotion.swift */,
+				737E76F3CEFE42EF03B76C3B /* WindowlessApp.swift */,
+				F6E46C3F38B578B6D1B0DADA /* WindowScreenshots.swift */,
+				DD094116E9E16D7DD59DEF6D /* Acceptance */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		CE15E5E39EE738A001D36E40 /* Components */ = {
+			isa = PBXGroup;
+			children = (
+				4D71210F6A0F4AA3205CFC9C /* BadgeLabels */,
+				DAAC119F564E36F3EB65BBF4 /* MeetingCard */,
+				7A0CBA6613208A0381F40D54 /* StatusBadge */,
+			);
+			path = Components;
+			sourceTree = "<group>";
+		};
+		DAAC119F564E36F3EB65BBF4 /* MeetingCard */ = {
+			isa = PBXGroup;
+			children = (
+				14D797660C8DCEB7D4A23580 /* MeetingCard.swift */,
+			);
+			path = MeetingCard;
+			sourceTree = "<group>";
+		};
+		DAC36E55CFE32BF7F4E1662A /* Help */ = {
+			isa = PBXGroup;
+			children = (
+				DAA7EF4CCB56A70A5A3E771F /* HelpView.swift */,
+			);
+			path = Help;
+			sourceTree = "<group>";
+		};
+		DD094116E9E16D7DD59DEF6D /* Acceptance */ = {
+			isa = PBXGroup;
+			children = (
+				B9063DC13C3A6DFACCF01A9D /* AcceptanceHelpers.swift */,
+				95FD54DB4716A36551E73FCC /* D1196BluetoothUITests.swift */,
+				619FD0364227F044A7E6F07C /* D1197FocusAndControlsTests.swift */,
+				704CD99352777C3E77AFCCF7 /* D1198MeetingListTests.swift */,
+				CB83EC8922E7A6D7465893F3 /* D1199SidebarAndToolbarTests.swift */,
+				708BA262C3614C594CC48C60 /* D1200MeetingAndRecordingPageTests.swift */,
+			);
+			path = Acceptance;
+			sourceTree = "<group>";
+		};
+		DFC117ADD93673E5DAC754C8 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				E284419A62A77AD5FD73134E /* Zirmeto.app */,
+				AE55575B68548E992AE03E83 /* ZirmetoBrowserHost */,
+				7C5B7D75EB99ED4AC8A540EF /* ZirmetoBrowserSetup.xpc */,
+				A4848E62436E1A36A53ADAF9 /* ZirmetoCohereWorker */,
+				E22751BB6D19130E58C0C831 /* ZirmetoControlHost */,
+				D9F22F540895E669D17F8ED7 /* ZirmetoModelDownloads.xpc */,
+				394709470D1488C8C15792DC /* ZirmetoParakeetWorker */,
+				F4170CE135FEC55FBB8EB11C /* ZirmetoQuickLook.appex */,
+				C2AF16181F491E3932E02CCA /* ZirmetoWhistleWorker */,
+				12F78C037DFC84998CC4C0EA /* ZirmetoWindowScreenshots.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		ED21289CD25E4D8251164DC1 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				344454A519DCFA4640F4369E /* Brand */,
+				CD9CA177C260FB3ED32BE1F0 /* Licenses */,
+				FFDAA113CF52CBA710233AC3 /* UX */,
+				39275540D1CCFE29CB0FFDCC /* Localization */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		EF77A83F63AFE90F92F4A514 /* Transcript */ = {
+			isa = PBXGroup;
+			children = (
+				B79AA192F091A681F72D72CE /* TranscriptBuilder.swift */,
+				7480882332EEE8C270AB671F /* TranscriptTextView.swift */,
+				88787BACB86B7C8D434EC09F /* TranscriptView.swift */,
+			);
+			path = Transcript;
+			sourceTree = "<group>";
+		};
+		F04E817D85F11D039AFB3A19 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				7C875179CCF95DB9CEB757E1 /* zirmeto-mac-d-1369 */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		FE842C78DFB78F512BD5674E /* zirmeto-cohere-worker */ = {
+			isa = PBXGroup;
+			children = (
+				3F444D211DCFDF4CEED6F3B3 /* main.swift */,
+			);
+			path = "zirmeto-cohere-worker";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		066BEC5721CC7F4E24BE0BEA /* ZirmetoBrowserSetup */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 305F48072F983548981708EF /* Build configuration list for PBXNativeTarget "ZirmetoBrowserSetup" */;
+			buildPhases = (
+				F9871C80DF281CF621551E94 /* Sources */,
+				E9E3AB5A4997B71BDF1569FF /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZirmetoBrowserSetup;
+			packageProductDependencies = (
+				27EA16EC6FE0C1604D96B82B /* ZirmetoBrowserSetup */,
+			);
+			productName = ZirmetoBrowserSetup;
+			productReference = 7C5B7D75EB99ED4AC8A540EF /* ZirmetoBrowserSetup.xpc */;
+			productType = "com.apple.product-type.xpc-service";
+		};
+		337305A78732EA88BD0EC62D /* ZirmetoBrowserHost */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DB7171EE8837846BBCE53821 /* Build configuration list for PBXNativeTarget "ZirmetoBrowserHost" */;
+			buildPhases = (
+				3A92C1430AF9A6AF83998199 /* Sources */,
+				5BCBFECB753B7437A3FEFD9A /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZirmetoBrowserHost;
+			packageProductDependencies = (
+				16B255D1F3EA6CCDF64D889F /* ZirmetoBrowserControl */,
+				8CA2FF37AA01A8D733FBC056 /* ZirmetoRecording */,
+				BD01EA4273B792B5B1516579 /* ZirmetoLibrary */,
+			);
+			productName = ZirmetoBrowserHost;
+			productReference = AE55575B68548E992AE03E83 /* ZirmetoBrowserHost */;
+			productType = "com.apple.product-type.tool";
+		};
+		35AE0DF87E673BB5F6A1123B /* ZirmetoModelDownloads */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D683D92E1050DF703C0D4F2B /* Build configuration list for PBXNativeTarget "ZirmetoModelDownloads" */;
+			buildPhases = (
+				7899F94C07E1840108473CB7 /* Sources */,
+				907D49AD26CB9E233530135B /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZirmetoModelDownloads;
+			packageProductDependencies = (
+				4BFD420B8922F647B49598D0 /* ZirmetoModels */,
+			);
+			productName = ZirmetoModelDownloads;
+			productReference = D9F22F540895E669D17F8ED7 /* ZirmetoModelDownloads.xpc */;
+			productType = "com.apple.product-type.xpc-service";
+		};
+		3BC8CB932A66C2EAB5C28E19 /* Zirmeto */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F6FB9031D1D22E57A3DEB8E9 /* Build configuration list for PBXNativeTarget "Zirmeto" */;
+			buildPhases = (
+				8BD6D6D4143C547CAB428148 /* Sources */,
+				CECD4E5BC03078B95BD33FB3 /* Resources */,
+				59AB919EBDADC73FC1F7EB43 /* CopyFiles */,
+				B5AB5C6CC848958B5C12107C /* Frameworks */,
+				2D274D122F504037F2C02487 /* Embed Foundation Extensions */,
+				6F4C3518C3994A356EBC5EEE /* Render offline companion paste hint */,
+				4E5336EE9AC66FB8CAA80456 /* Bundle reviewed browser companion */,
+				3F9F988F2C15EA3EC59A74AB /* Bundle pinned Opus encoder */,
+				9C428EA4197ADEEDAC5EAE08 /* Bundle native messaging host */,
+				DEE247171CA78941CC0C3C16 /* Bundle pinned Whistle worker and engine */,
+				7C3547D8657842CC3B35CB1A /* Bundle pinned Parakeet runtime and worker */,
+				3066501CF5133F9D13374768 /* Bundle pinned Cohere runtime and worker */,
+				E2F8287E7166009436638562 /* Sign Sparkle nested helpers */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				E5835FC6C714F00AC6CE390D /* PBXTargetDependency */,
+				0056C5EB357048D87D4D6820 /* PBXTargetDependency */,
+				0B5079A4FDE148843B092A21 /* PBXTargetDependency */,
+				C6E92C5523586C91E4B4F83E /* PBXTargetDependency */,
+				DBD0534EBB20FEFE7D7BA39E /* PBXTargetDependency */,
+				60364AD621F147D064829FF2 /* PBXTargetDependency */,
+				6311F0EF4CD9B8C4F76BC43A /* PBXTargetDependency */,
+				F57A23E95B36861A255649CB /* PBXTargetDependency */,
+			);
+			name = Zirmeto;
+			packageProductDependencies = (
+				5B93DF2C6D4523431D910123 /* Sparkle */,
+				6A70F100BBB78693556A7214 /* ZirmetoKit */,
+				B52B47E53FE17F1664D4546F /* ZirmetoLibrary */,
+				5ABA35F9DA9389B4A5887020 /* ZirmetoLibraryWatchers */,
+				E0ABF1926525946F2D0642F1 /* ZirmetoPlayback */,
+				6DC84AF01711048FD74E3E5D /* ZirmetoWhistle */,
+				2DBCBD7E1D6BFC34FE3E6FFA /* ZirmetoTranscription */,
+				E6FC20266D6A5D5475AFA517 /* ZirmetoRecording */,
+				D0E8928ACCAAD5D1D5FCDB1B /* ZirmetoSpectrogram */,
+				15BEED4B6B9896781C2C0BDA /* ZirmetoBrowserControl */,
+				55A344505230DCDE22F61882 /* ZirmetoBrowserSetup */,
+				E2F0EABE703FEB5B21F3AA3E /* ZirmetoExport */,
+				C80379698D37573301F269A0 /* ZirmetoModels */,
+				FDCA3FCC9866CF0D091AB44B /* ZirmetoParakeet */,
+				C6DD1FC181BA7EB371DE0A23 /* ZirmetoCohere */,
+				8BD08799CC3FBB7E2F4951ED /* ZirmetoSearch */,
+				8BD08799CC3FBB7E2F4951EE /* ZirmetoSummary */,
+			);
+			productName = Zirmeto;
+			productReference = E284419A62A77AD5FD73134E /* Zirmeto.app */;
+			productType = "com.apple.product-type.application";
+		};
+		58C288029757D34E5DB220F9 /* ZirmetoQuickLook */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 23B83B4BC8B0D9275ECC3401 /* Build configuration list for PBXNativeTarget "ZirmetoQuickLook" */;
+			buildPhases = (
+				E47158ABA1C76FF1E9A8CE59 /* Sources */,
+				B82B191826A6C94AA992647C /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZirmetoQuickLook;
+			packageProductDependencies = (
+				8FED7CB606A482972996CDB5 /* ZirmetoKit */,
+				C9478324303A5448C8F218B3 /* ZirmetoLibrary */,
+			);
+			productName = ZirmetoQuickLook;
+			productReference = F4170CE135FEC55FBB8EB11C /* ZirmetoQuickLook.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		6C9C22596A39A1E9361A3DA9 /* ZirmetoParakeetWorker */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A448DD7205AA42428A0BE4F /* Build configuration list for PBXNativeTarget "ZirmetoParakeetWorker" */;
+			buildPhases = (
+				0428B01C97DEDFF045EFA003 /* Sources */,
+				2F2CC79F2741CA276C8AF30D /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZirmetoParakeetWorker;
+			packageProductDependencies = (
+				E3036C5140A663632ED4521E /* ZirmetoParakeet */,
+				4B29F141E80EE557BC812017 /* ZirmetoTranscription */,
+				3C45C68D469B5B6F4F552DD8 /* ZirmetoWhistle */,
+			);
+			productName = ZirmetoParakeetWorker;
+			productReference = 394709470D1488C8C15792DC /* ZirmetoParakeetWorker */;
+			productType = "com.apple.product-type.tool";
+		};
+		98402AC0833C5B17C291802D /* ZirmetoWindowScreenshots */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7EDA2B304E4A49EC2FC4FDAB /* Build configuration list for PBXNativeTarget "ZirmetoWindowScreenshots" */;
+			buildPhases = (
+				EEBCAE0C73B46FD61EF9B45B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				336ECD70AE06E26F4BDE890A /* PBXTargetDependency */,
+			);
+			name = ZirmetoWindowScreenshots;
+			packageProductDependencies = (
+			);
+			productName = ZirmetoWindowScreenshots;
+			productReference = 12F78C037DFC84998CC4C0EA /* ZirmetoWindowScreenshots.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		9E68C4796A3220044679B9A1 /* ZirmetoCohereWorker */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D8417112E4341BED9E75A8B6 /* Build configuration list for PBXNativeTarget "ZirmetoCohereWorker" */;
+			buildPhases = (
+				A16C2ADBBDA0B4BC1B53CBE0 /* Sources */,
+				4D29B3453BB805F4C5540E88 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZirmetoCohereWorker;
+			packageProductDependencies = (
+				EF286411F65975681AA4F3B8 /* ZirmetoCohere */,
+				866646BFE442416F8F866A3E /* ZirmetoParakeet */,
+				8619A2398C4578FF74CB7EF6 /* ZirmetoTranscription */,
+				EACFD867438F1A03B9466A10 /* ZirmetoWhistle */,
+				8D1C06CE965B3587FB394DA0 /* ZirmetoLibrary */,
+			);
+			productName = ZirmetoCohereWorker;
+			productReference = A4848E62436E1A36A53ADAF9 /* ZirmetoCohereWorker */;
+			productType = "com.apple.product-type.tool";
+		};
+		A255F0386FD6C65F24C9256C /* ZirmetoWhistleWorker */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A6D4BBDF70DB904D200A0D67 /* Build configuration list for PBXNativeTarget "ZirmetoWhistleWorker" */;
+			buildPhases = (
+				24E285AB75D821C19C6AC9B9 /* Sources */,
+				5D65EB2404A88F14F80114BB /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZirmetoWhistleWorker;
+			packageProductDependencies = (
+				64B46FF60172AA9811C4742A /* ZirmetoWhistle */,
+				1947AD34F2B1987477CE825B /* ZirmetoParakeet */,
+				D2F761FDCABCC9F844AB3AFF /* ZirmetoTranscription */,
+			);
+			productName = ZirmetoWhistleWorker;
+			productReference = C2AF16181F491E3932E02CCA /* ZirmetoWhistleWorker */;
+			productType = "com.apple.product-type.tool";
+		};
+		E85C0A4827A16FA92FE7A9ED /* ZirmetoControlHost */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1755F404992F98BA4D9F2B55 /* Build configuration list for PBXNativeTarget "ZirmetoControlHost" */;
+			buildPhases = (
+				3A0613F0EDF0E54E12219DF1 /* Sources */,
+				1BC375264F8976DEF8A8C1D7 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZirmetoControlHost;
+			packageProductDependencies = (
+				50EE5E4677EE1B9C8344F820 /* ZirmetoBrowserControl */,
+			);
+			productName = ZirmetoControlHost;
+			productReference = E22751BB6D19130E58C0C831 /* ZirmetoControlHost */;
+			productType = "com.apple.product-type.tool";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C39BCFB13CC6F2A45A64A265 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					066BEC5721CC7F4E24BE0BEA = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					337305A78732EA88BD0EC62D = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					35AE0DF87E673BB5F6A1123B = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					3BC8CB932A66C2EAB5C28E19 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					58C288029757D34E5DB220F9 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					6C9C22596A39A1E9361A3DA9 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					98402AC0833C5B17C291802D = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+						TestTargetID = 3BC8CB932A66C2EAB5C28E19;
+					};
+					9E68C4796A3220044679B9A1 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					A255F0386FD6C65F24C9256C = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					E85C0A4827A16FA92FE7A9ED = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = F93C13B2032A94B31C318972 /* Build configuration list for PBXProject "Zirmeto" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+				es,
+				fr,
+				it,
+				"pt-BR",
+				"pt-PT",
+			);
+			mainGroup = A21407D313CA8AD78A33135C;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				0C6D86CF9AE62DBA3498C2F1 /* XCRemoteSwiftPackageReference "Sparkle" */,
+				FA765852457975946F2DB68B /* XCLocalSwiftPackageReference "." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = DFC117ADD93673E5DAC754C8 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				3BC8CB932A66C2EAB5C28E19 /* Zirmeto */,
+				98402AC0833C5B17C291802D /* ZirmetoWindowScreenshots */,
+				337305A78732EA88BD0EC62D /* ZirmetoBrowserHost */,
+				E85C0A4827A16FA92FE7A9ED /* ZirmetoControlHost */,
+				066BEC5721CC7F4E24BE0BEA /* ZirmetoBrowserSetup */,
+				A255F0386FD6C65F24C9256C /* ZirmetoWhistleWorker */,
+				6C9C22596A39A1E9361A3DA9 /* ZirmetoParakeetWorker */,
+				9E68C4796A3220044679B9A1 /* ZirmetoCohereWorker */,
+				58C288029757D34E5DB220F9 /* ZirmetoQuickLook */,
+				35AE0DF87E673BB5F6A1123B /* ZirmetoModelDownloads */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		CECD4E5BC03078B95BD33FB3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DB3A13E18D7EAAF1EB00345F /* AppIcon.icon in Resources */,
+				29F5BCCF6F54A4CEF61E131E /* Assets.xcassets in Resources */,
+				B0B667760F5908817913BB2A /* Brand in Resources */,
+				90072894377A325E3C29E094 /* COPYING in Resources */,
+				41DE717D776BEF7E1CD6BF16 /* Fixtures in Resources */,
+				DFC84D8E8256FA87A1CB3A51 /* InfoPlist.strings in Resources */,
+				8EDE5F3489BA8DA0718C8B33 /* Licenses in Resources */,
+				66D88998A0953337261A8C61 /* UX in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		3066501CF5133F9D13374768 /* Bundle pinned Cohere runtime and worker */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle pinned Cohere runtime and worker";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "bash \"$SRCROOT/scripts/bundle-cohere.sh\"";
+		};
+		3F9F988F2C15EA3EC59A74AB /* Bundle pinned Opus encoder */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle pinned Opus encoder";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "bash \"$SRCROOT/scripts/bundle-opus.sh\"";
+		};
+		4E5336EE9AC66FB8CAA80456 /* Bundle reviewed browser companion */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle reviewed browser companion";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${ZIRMETO_PYTHON:-python3}\" \"$SRCROOT/scripts/bundle-browser-companion.py\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/BrowserCompanion\"";
+		};
+		6F4C3518C3994A356EBC5EEE /* Render offline companion paste hint */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/Zirmeto/Resources/Zirmeto.html",
+				"$(SRCROOT)/Zirmeto/Resources/UX/strings.json",
+				"$(SRCROOT)/Zirmeto/Resources/Brand/tokens.json",
+				"$(SRCROOT)/Zirmeto/Resources/Brand/saturn-nav.svg",
+				"$(SRCROOT)/scripts/bundle-companion-page.py",
+			);
+			name = "Render offline companion paste hint";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Zirmeto.html",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${ZIRMETO_PYTHON:-python3}\" \"$SRCROOT/scripts/bundle-companion-page.py\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Zirmeto.html\"";
+		};
+		7C3547D8657842CC3B35CB1A /* Bundle pinned Parakeet runtime and worker */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle pinned Parakeet runtime and worker";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "bash \"$SRCROOT/scripts/bundle-parakeet.sh\"";
+		};
+		9C428EA4197ADEEDAC5EAE08 /* Bundle native messaging host */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/zirmeto-browser-host",
+				"$(BUILT_PRODUCTS_DIR)/zirmeto-control-host",
+			);
+			name = "Bundle native messaging host";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/zirmeto-browser-host",
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/zirmeto-control-host",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "mkdir -p \"$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH\"\ncp \"$BUILT_PRODUCTS_DIR/zirmeto-browser-host\" \"$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/zirmeto-browser-host\"\ncp \"$BUILT_PRODUCTS_DIR/zirmeto-control-host\" \"$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/zirmeto-control-host\"\n";
+		};
+		DEE247171CA78941CC0C3C16 /* Bundle pinned Whistle worker and engine */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle pinned Whistle worker and engine";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "bash \"$SRCROOT/scripts/bundle-whistle.sh\"";
+		};
+		E2F8287E7166009436638562 /* Sign Sparkle nested helpers */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Sign Sparkle nested helpers";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "bash \"$SRCROOT/scripts/sign-sparkle.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0428B01C97DEDFF045EFA003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				74C7999B367996ACD0709B8B /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		24E285AB75D821C19C6AC9B9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				40C516E74B343AD6588FB12A /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3A0613F0EDF0E54E12219DF1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				09FF222A8906BB1101448068 /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3A92C1430AF9A6AF83998199 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9DA6B8CE06B604EA48E553F3 /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7899F94C07E1840108473CB7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8AFE73B057FCAFAFC3C2F918 /* Service.swift in Sources */,
+				84FBD188C482FD06454A3449 /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8BD6D6D4143C547CAB428148 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				765878BA50ACA89ED97BE186 /* AboutPanel.swift in Sources */,
+				184B39919EE900669A4FD01E /* AppDelegate.swift in Sources */,
+				AC44705EDD769A45EF41F310 /* ApplicationUpdates.swift in Sources */,
+				5F28E1C9F291EA53E2515B24 /* ApplicationWindows.swift in Sources */,
+				639A8A35443010C4D3776217 /* AudioProcessTap.swift in Sources */,
+				2FDAAB7B5B910A3B4E6F1E09 /* BadgeLabelPresenter.swift in Sources */,
+				C74C72D9CE3B8283151F5D44 /* BrowserBackgroundSelfTest.swift in Sources */,
+				9E454B5321428BEF3754294C /* BrowserCompanionFixture.swift in Sources */,
+				AAAFD4C9CDFA56C0C75FD0B2 /* BrowserCompanionHealthView.swift in Sources */,
+				A87658B886B3833CC84E648E /* BrowserConnectionStateView.swift in Sources */,
+				B3CCAF6719846F77FB32CB01 /* BrowserReturnSelfTest.swift in Sources */,
+				9919156A4B5CE6BC09BF9949 /* BrowserSetupClient.swift in Sources */,
+				F0E35B2C5243D78A5D769FA4 /* BulkZipExportCoordinator.swift in Sources */,
+				6D2A5DC34D78E97BC4DC039C /* CaptureActivityStore.swift in Sources */,
+				B600CAE3C546AA4815EA7F2D /* CaptureCollection.swift in Sources */,
+				16E8B13A764F3F04D0F27EE1 /* CaptureDiskWatch.swift in Sources */,
+				7FEDDB35DB9D3DF0432AA7A4 /* CaptureFixture.swift in Sources */,
+				54D2347F1AE4784A46C3E6B0 /* CaptureNotices.swift in Sources */,
+				77079A7BA6973B190C204924 /* CaptureNotifications.swift in Sources */,
+				E99BF457F63EA5D99EC25ACC /* CaptureSelfTest.swift in Sources */,
+				34F29BC7B0D273489995F825 /* ZirmetoApp.swift in Sources */,
+				BCDAA96FFAC6FE4344426B37 /* ZirmetoBrandMark.swift in Sources */,
+				1F5029B7E3EA531CA10D2756 /* ZirmetoTheme.swift in Sources */,
+				14F1FA4602170B8BA0501316 /* ZirmetoTokens.swift in Sources */,
+				A8FD45E097815DB8B07DC50F /* CatalogStatusBadge.swift in Sources */,
+				73430AD2E1F30C774BD10517 /* Commands.swift in Sources */,
+				E9BFA89A95D97AC2F6E86F90 /* CompanionSetupView.swift in Sources */,
+				1EF5EE8DD217C7B2C937D7A2 /* DocumentView.swift in Sources */,
+				0D92ED1885E3C15E5482F790 /* ExportSelfTest.swift in Sources */,
+				F5E1E52D36CFBBBCD84214E9 /* HelpView.swift in Sources */,
+				DCB14460A988FBEB731D578E /* IdleStatusMenu.swift in Sources */,
+				8D3C47D4FBC1A29C47CBF3FC /* ImportLifecycleSelfTest.swift in Sources */,
+				5B22C485F9011F2995FB4C70 /* InspectorView.swift in Sources */,
+				D49F9D953C8407319F47424E /* LegacyDocumentModel.swift in Sources */,
+				335E85C4B4CE9D0332A91D88 /* LegacyOpening.swift in Sources */,
+				B8E9025E2FBCA691CBF6DA86 /* LibraryBadgeCatalog.swift in Sources */,
+				F7DBBE6A79E3A64D36024304 /* LibraryChromeViews.swift in Sources */,
+				D5C35F39B82EBD10D86C54C6 /* LibraryDropZone.swift in Sources */,
+				A8C1DF98D7F24D53ACAC430F /* LibraryFirstRunView.swift in Sources */,
+				D452A448B93E2DBB03D96E4A /* LibraryImportCoordinator.swift in Sources */,
+				CCFA0DA9889584855CF34F1A /* LibraryKeyboardMenu.swift in Sources */,
+				0B6BCBD86C3DB4DE410B64CF /* LibraryLocationModel.swift in Sources */,
+				9ADB134940081C297FC5223C /* LibraryMoveCoordinator.swift in Sources */,
+				4B54FD387B6421C2B7C362D1 /* LibraryRowViews.swift in Sources */,
+				78623145E9B8575B41095038 /* LibrarySearchModel.swift in Sources */,
+				0801D63D65B8CEF6600A877F /* LibrarySearchView.swift in Sources */,
+				C4CD20B6F43C98C3D7CE9348 /* LibraryStore.swift in Sources */,
+				EA8FB77234F46013E8ED7019 /* LibraryToolbarAction.swift in Sources */,
+				E46E58DE325E1AA975257BC2 /* LibraryView.swift in Sources */,
+				DA28439058DB6791E960157B /* ListeningBar.swift in Sources */,
+				43982607BC63030CE9219DD9 /* ListeningSelfTest.swift in Sources */,
+				ED5162CC4576829212ED5CDA /* LiveFolderSelfTest.swift in Sources */,
+				EE975A484BE81C6423AD39B9 /* LiveTranscriptFeed.swift in Sources */,
+				1E7E5FE05B163A40B3E99944 /* LiveTranscriptSectionView.swift in Sources */,
+				6D57DA2EFFCE7EDA4F10CB65 /* LocalCompanionGuide.swift in Sources */,
+				6783F576899FEBDAFA27D7EC /* MeetingCard.swift in Sources */,
+				DE00F0F9AA375C8A07856830 /* MeetingDateTimeCoordinator.swift in Sources */,
+				4E06BA27648F932A1FE67682 /* MeetingDateTimeView.swift in Sources */,
+				238E15DAFC4D4A48D9E9A8DB /* MeetingExportCoordinator.swift in Sources */,
+				31F6B817B291D9F91D266F74 /* MeetingExportSheet.swift in Sources */,
+				EFE62DD40AF7F90F7E55A0EF /* MeetingFindBar.swift in Sources */,
+				5625FA5266F3668423F7B055 /* MeetingFindModel.swift in Sources */,
+				FC03DD79491FF3EFD61CE9D7 /* MeetingNativeInputs.swift in Sources */,
+				4B13F891F062EF653D0D14A2 /* MeetingNavigation.swift in Sources */,
+				F89C74B1D04411E3507F6841 /* MeetingPaneHeader.swift in Sources */,
+				B4129142ED87A563465125F6 /* MeetingPositionSlider.swift in Sources */,
+				F9F6A2D20774B5BFE1C2EED5 /* MeetingPreparationSelfTest.swift in Sources */,
+				5C9F95FD374B615DF23666C1 /* MeetingRenameCoordinator.swift in Sources */,
+				299168E71A07944506989ECF /* MeetingRenameFixture.swift in Sources */,
+				3FCC47A9A4E865651687EAA6 /* MeetingRenameView.swift in Sources */,
+				2C7B916D96DA171EB76FAA50 /* MeetingStatusBadge.swift in Sources */,
+				28EBD075457685A189DB8294 /* MeetingTitleAlignment.swift in Sources */,
+				D8A1037C9E49E4B62FD090F1 /* MeetingTranscriptText.swift in Sources */,
+				5B47447A5DB5A5E03A6D33DC /* MeetingTrashCoordinator.swift in Sources */,
+				ECF1884477A253784A867E2C /* MeetingView.swift in Sources */,
+				C920349A20ECCF6C7C8A690C /* ModelDownloadClient.swift in Sources */,
+				B6C47B7A570CE6F8A61B56DD /* ModelNetworkSelfTest.swift in Sources */,
+				790D435DDC0EB2BD8BF7528C /* ModelNotices.swift in Sources */,
+				5D26A6DAC57B4DEE28E6A371 /* ParakeetRecommendationView.swift in Sources */,
+				84D382C1DF65DD24F290AE25 /* ParakeetSelfTest.swift in Sources */,
+				632D3A78813971C44A184A9C /* PlayerBar.swift in Sources */,
+				AAA1D65641FCA1EFECFB7E70 /* PlayerController.swift in Sources */,
+				73356EFFDF01D974F26825A6 /* RecordFirstView.swift in Sources */,
+				2D48038E00B4A0F182C4D8FE /* RecordingComfortSelfTest.swift in Sources */,
+				774E8A72ECF24F17C054463D /* RecordingConfirmation.swift in Sources */,
+				7DEEB1101C8F4A2EA8DAD64C /* RecordingController.swift in Sources */,
+				8C7248B17DDE16B9B72FC6CC /* RecordingDetailsSheet.swift in Sources */,
+				C455EC9E42F5F34E0DBA1FE6 /* RecordingDiskWatch.swift in Sources */,
+				2A8000A33AF6F42AB1C84630 /* RecordingHotKey.swift in Sources */,
+				BBA405927990B28446051D29 /* RecordingInputs.swift in Sources */,
+				060EE4E0CC7BDF71BE60AC1D /* RecordingOverview.swift in Sources */,
+				AF7A513A354BA6AD1AD8521E /* RecordingPageModel.swift in Sources */,
+				AFCADCBFBD90CED0B128DF06 /* RecordingPageView.swift in Sources */,
+				53B81ABFE589A48A808D5BE7 /* RecordingRuntime.swift in Sources */,
+				39E0B15ED7A1BC02093C216F /* RecordingSelfTest.swift in Sources */,
+				79B4C94661D09C30ACA76087 /* RecordingSpectrogram.swift in Sources */,
+				7415B9957147C67914ABA6A7 /* RecordingStatusMenu.swift in Sources */,
+				1DD201913F05E4F9B99EB3FE /* SavedVoicesController.swift in Sources */,
+				1C57C608B655DF2546FF4CEF /* SavedVoicesFixture.swift in Sources */,
+				6C77F53004DE2C3A6595832F /* SavedVoicesView.swift in Sources */,
+				3A376D5042C616DB3FDC923F /* ScreenshotFixture.swift in Sources */,
+				3875C6AE4043440976D7EB41 /* ScrollEdgeChrome.swift in Sources */,
+				83C90549C9660900C7A3C922 /* ScrollEdgeChromeSelfTest.swift in Sources */,
+				AAF4AC43DEC388D60EF5F6FF /* SearchSelfTest.swift in Sources */,
+				BA598A5ED4B02C5782263AD0 /* SemanticModelController.swift in Sources */,
+				69A66149FC3CFB5582EE4781 /* SemanticModelRow.swift in Sources */,
+				44CFFFC71378B43F6E26F87D /* SessionModel.swift in Sources */,
+				8180537AAB57C31634363BE9 /* SessionPlaybackController.swift in Sources */,
+				C716177C37D0DAD16234555A /* SettingsFixture.swift in Sources */,
+				22DEC1862FD86191258EB31B /* SettingsSelfTest.swift in Sources */,
+				FA8DB59547EC83DF9D117F9B /* SettingsView.swift in Sources */,
+				68278762F3B55EA7F2FB4B42 /* SidebarView.swift in Sources */,
+				3404B180174C1199AE014DAA /* SpeakerEditorView.swift in Sources */,
+				2021B3CC935BCBD8E60B1F06 /* SpeechModelController.swift in Sources */,
+				75CD3E441B477E26E2D33504 /* SummaryView.swift in Sources */,
+				0130CE412CCA54B2C1BDFBEC /* TestRecordingController.swift in Sources */,
+				2E29E950ACC3CDEA61C12461 /* TestRecordingInput.swift in Sources */,
+				EC00299C56C824D5C5965CD3 /* TestRecordingSelfTest.swift in Sources */,
+				5E86EA8ECF79614FC2CE15EB /* TranscribingStatusView.swift in Sources */,
+				CDBCA4DEC8524A0332D55FE1 /* TranscriptBuilder.swift in Sources */,
+				137937AE2E3240A6B5CB141C /* TranscriptTextView.swift in Sources */,
+				5A50888A70EF3FF62908C1B5 /* TranscriptView.swift in Sources */,
+				40F5CCB4E0A6211762C66102 /* TranscriptionQueue.swift in Sources */,
+				1EEAD6E0D3422512F62D7200 /* TrashSelfTest.swift in Sources */,
+				EB7AA8FB9930082B004FA579 /* UXText.swift in Sources */,
+				C6EAB498475456889A827C9F /* UpdateDeferralSelfTest.swift in Sources */,
+				BB752AE2AD9A7A34BD98A1B0 /* VoicePreferences.swift in Sources */,
+				D3AFEB58E280CA3B45A66695 /* VoicesQuestionView.swift in Sources */,
+				0993FA2973125708E6E9727E /* WhatIsRecordedView.swift in Sources */,
+				8D98D370E8999895D3A2F2C0 /* WhistleSelfTest.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A16C2ADBBDA0B4BC1B53CBE0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				23E0928A5117AEF938754D5C /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E47158ABA1C76FF1E9A8CE59 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8F81CB90D10877C15C1C85E4 /* PreviewViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EEBCAE0C73B46FD61EF9B45B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				ECBD70F4D77DBC68F303E9B1 /* AcceptanceHelpers.swift in Sources */,
+				7A999A8EBB43F15C0D77F339 /* D1196BluetoothUITests.swift in Sources */,
+				19C74EAACD15BF2B242D1066 /* D1197FocusAndControlsTests.swift in Sources */,
+				21FDC3DCD81599DBF88E6F36 /* D1198MeetingListTests.swift in Sources */,
+				7ACE33EE1C18DFF5D2F94B1A /* D1199SidebarAndToolbarTests.swift in Sources */,
+				630AA0820A971571C6EE9EA0 /* D1200MeetingAndRecordingPageTests.swift in Sources */,
+				8D80BC25A6FB4F926F37BBD9 /* LibraryBoards.swift in Sources */,
+				9F63B1003386EC1B5E39B9E7 /* LocalCompanionInstall.swift in Sources */,
+				E67667C2EC868952208B32A0 /* SpectrogramMotion.swift in Sources */,
+				6B9B7E092AFFFFEB1C3869BA /* WindowScreenshots.swift in Sources */,
+				404A38A6B5C049E4D6119C08 /* WindowlessApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F9871C80DF281CF621551E94 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				ED4C813AEF17E27AD01C0D57 /* Service.swift in Sources */,
+				F1C535ADDEC2069F9E186664 /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0056C5EB357048D87D4D6820 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 066BEC5721CC7F4E24BE0BEA /* ZirmetoBrowserSetup */;
+			targetProxy = 1A680D7F965FE2C34B869FB7 /* PBXContainerItemProxy */;
+		};
+		0B5079A4FDE148843B092A21 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 58C288029757D34E5DB220F9 /* ZirmetoQuickLook */;
+			targetProxy = EC77D11D2A696AFE4B9A419C /* PBXContainerItemProxy */;
+		};
+		336ECD70AE06E26F4BDE890A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3BC8CB932A66C2EAB5C28E19 /* Zirmeto */;
+			targetProxy = AB3403AE33ADB98B3AF50531 /* PBXContainerItemProxy */;
+		};
+		60364AD621F147D064829FF2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A255F0386FD6C65F24C9256C /* ZirmetoWhistleWorker */;
+			targetProxy = E265FB362C825BF71FD6165E /* PBXContainerItemProxy */;
+		};
+		6311F0EF4CD9B8C4F76BC43A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6C9C22596A39A1E9361A3DA9 /* ZirmetoParakeetWorker */;
+			targetProxy = 908E0CA879957A74B8D8AAF7 /* PBXContainerItemProxy */;
+		};
+		C6E92C5523586C91E4B4F83E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 337305A78732EA88BD0EC62D /* ZirmetoBrowserHost */;
+			targetProxy = FE7DCE50D12F89AC2276B665 /* PBXContainerItemProxy */;
+		};
+		DBD0534EBB20FEFE7D7BA39E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E85C0A4827A16FA92FE7A9ED /* ZirmetoControlHost */;
+			targetProxy = 39D32C9A727F995ED2E10102 /* PBXContainerItemProxy */;
+		};
+		E5835FC6C714F00AC6CE390D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 35AE0DF87E673BB5F6A1123B /* ZirmetoModelDownloads */;
+			targetProxy = 12C2A921B646B74D9E872212 /* PBXContainerItemProxy */;
+		};
+		F57A23E95B36861A255649CB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9E68C4796A3220044679B9A1 /* ZirmetoCohereWorker */;
+			targetProxy = D19267F691C9A66DCAD77442 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		C970A893030751577FFB2ABC /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				AE3EF9C87501A9AA7ECF2828 /* en */,
+				570F1F8682BEC459742309A0 /* es */,
+				FC7EB5ED8D02011D731C1976 /* fr */,
+				951931138AC4567A0258C588 /* it */,
+				F61C01B7C4AE5F555E096220 /* pt-BR */,
+				D4243D71191CB5031B1766BF /* pt-PT */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+		028EA79E94F6B0F31057524F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BrowserSetup/NativeHost.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.zirmeto.control-host";
+				PRODUCT_NAME = "zirmeto-control-host";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		031E237D9E5278785661029F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.zirmeto.cohere-worker";
+				PRODUCT_NAME = "zirmeto-cohere-worker";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		127A709B8AA5D451E3802F5A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BrowserSetup/BrowserSetup.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = BrowserSetup/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.zirmeto.browser-setup";
+				PRODUCT_MODULE_NAME = ZirmetoBrowserSetupService;
+				PRODUCT_NAME = ZirmetoBrowserSetup;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		169DF8B26BFB147CAD45C350 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = QuickLook/ZirmetoQuickLook.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = QuickLook/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.codemyriad.zirmeto.quicklook;
+				PRODUCT_NAME = ZirmetoQuickLook;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		1912138ED692F4593221626F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BrowserSetup/NativeHost.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.zirmeto.browser-host";
+				PRODUCT_NAME = "zirmeto-browser-host";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		1AA38044D5B137B0CC947E24 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.zirmeto.parakeet-worker";
+				PRODUCT_NAME = "zirmeto-parakeet-worker";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		1DF3C33D7257C4BB2075FBC6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ZIRMETO_APP_HARDENED_RUNTIME = YES;
+				ZIRMETO_STORE_LISTING_PUBLIC = NO;
+				ZIRMETO_UPDATES_ENABLED = NO;
+				ZIRMETO_UPDATE_FEED = "https://cassini.talk/download/mac/appcast.xml";
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1.3;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) --timestamp";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = targeted;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		550D0B32AFB73CF252DAB287 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = QuickLook/ZirmetoQuickLook.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = QuickLook/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.codemyriad.zirmeto.quicklook;
+				PRODUCT_NAME = ZirmetoQuickLook;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		6335EAB6B035ECADDF05DD4A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ModelDownloads/ModelDownloads.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = ModelDownloads/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.codemyriad.zirmeto.models;
+				PRODUCT_NAME = ZirmetoModelDownloads;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		90748EB7C1B8BC1547035869 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = YES;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.codemyriad.zirmeto.screenshots;
+				SDKROOT = macosx;
+				TEST_TARGET_NAME = Zirmeto;
+			};
+			name = Release;
+		};
+		9AC502C55AC2637AA3FC1D37 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ModelDownloads/ModelDownloads.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = ModelDownloads/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.codemyriad.zirmeto.models;
+				PRODUCT_NAME = ZirmetoModelDownloads;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		BB2666511740634F924B5D29 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Zirmeto/Zirmeto.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = "$(ZIRMETO_APP_HARDENED_RUNTIME)";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Zirmeto/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				"OTHER_LDFLAGS[sdk=macosx26*]" = "$(inherited) -weak_framework FoundationModels";
+				"OTHER_LDFLAGS[sdk=macosx27*]" = "$(inherited) -weak_framework FoundationModels";
+				PRODUCT_BUNDLE_IDENTIFIER = io.codemyriad.zirmeto;
+				PRODUCT_NAME = Zirmeto;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		BE30BA264C7FAD076BFE861B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BrowserSetup/BrowserSetup.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = BrowserSetup/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.zirmeto.browser-setup";
+				PRODUCT_MODULE_NAME = ZirmetoBrowserSetupService;
+				PRODUCT_NAME = ZirmetoBrowserSetup;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		C5B8C45AA9A266FD42305251 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = YES;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.codemyriad.zirmeto.screenshots;
+				SDKROOT = macosx;
+				TEST_TARGET_NAME = Zirmeto;
+			};
+			name = Debug;
+		};
+		CA21BC9784E19725F1A7F5E4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.zirmeto.parakeet-worker";
+				PRODUCT_NAME = "zirmeto-parakeet-worker";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		D12E448209C282225FD990FA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.zirmeto.whistle-worker";
+				PRODUCT_NAME = "zirmeto-whistle-worker";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		E5AA2795949FC252CB8C1B33 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Zirmeto/Zirmeto.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = "$(ZIRMETO_APP_HARDENED_RUNTIME)";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Zirmeto/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				"OTHER_LDFLAGS[sdk=macosx26*]" = "$(inherited) -weak_framework FoundationModels";
+				"OTHER_LDFLAGS[sdk=macosx27*]" = "$(inherited) -weak_framework FoundationModels";
+				PRODUCT_BUNDLE_IDENTIFIER = io.codemyriad.zirmeto;
+				PRODUCT_NAME = Zirmeto;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		E88291BF6AB5621BE135003F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ZIRMETO_APP_HARDENED_RUNTIME = YES;
+				ZIRMETO_STORE_LISTING_PUBLIC = NO;
+				ZIRMETO_UPDATES_ENABLED = NO;
+				ZIRMETO_UPDATE_FEED = "https://cassini.talk/download/mac/appcast.xml";
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1.3;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) --timestamp";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = targeted;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		F1052C4846BC7F7B2EC29D2D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BrowserSetup/NativeHost.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.zirmeto.control-host";
+				PRODUCT_NAME = "zirmeto-control-host";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		F16D69B2B7E91BB4BBC91746 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.zirmeto.cohere-worker";
+				PRODUCT_NAME = "zirmeto-cohere-worker";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		FCA4F2F1F46CB568E5118D72 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BrowserSetup/NativeHost.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.zirmeto.browser-host";
+				PRODUCT_NAME = "zirmeto-browser-host";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		FF906102E8590D1542AF6A4A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_CODE_SIGN_FLAGS = "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)";
+				PRODUCT_BUNDLE_IDENTIFIER = "io.codemyriad.zirmeto.whistle-worker";
+				PRODUCT_NAME = "zirmeto-whistle-worker";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1755F404992F98BA4D9F2B55 /* Build configuration list for PBXNativeTarget "ZirmetoControlHost" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				028EA79E94F6B0F31057524F /* Debug */,
+				F1052C4846BC7F7B2EC29D2D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		23B83B4BC8B0D9275ECC3401 /* Build configuration list for PBXNativeTarget "ZirmetoQuickLook" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				550D0B32AFB73CF252DAB287 /* Debug */,
+				169DF8B26BFB147CAD45C350 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		305F48072F983548981708EF /* Build configuration list for PBXNativeTarget "ZirmetoBrowserSetup" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				127A709B8AA5D451E3802F5A /* Debug */,
+				BE30BA264C7FAD076BFE861B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7A448DD7205AA42428A0BE4F /* Build configuration list for PBXNativeTarget "ZirmetoParakeetWorker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1AA38044D5B137B0CC947E24 /* Debug */,
+				CA21BC9784E19725F1A7F5E4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7EDA2B304E4A49EC2FC4FDAB /* Build configuration list for PBXNativeTarget "ZirmetoWindowScreenshots" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C5B8C45AA9A266FD42305251 /* Debug */,
+				90748EB7C1B8BC1547035869 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A6D4BBDF70DB904D200A0D67 /* Build configuration list for PBXNativeTarget "ZirmetoWhistleWorker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D12E448209C282225FD990FA /* Debug */,
+				FF906102E8590D1542AF6A4A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D683D92E1050DF703C0D4F2B /* Build configuration list for PBXNativeTarget "ZirmetoModelDownloads" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6335EAB6B035ECADDF05DD4A /* Debug */,
+				9AC502C55AC2637AA3FC1D37 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D8417112E4341BED9E75A8B6 /* Build configuration list for PBXNativeTarget "ZirmetoCohereWorker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F16D69B2B7E91BB4BBC91746 /* Debug */,
+				031E237D9E5278785661029F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		DB7171EE8837846BBCE53821 /* Build configuration list for PBXNativeTarget "ZirmetoBrowserHost" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1912138ED692F4593221626F /* Debug */,
+				FCA4F2F1F46CB568E5118D72 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F6FB9031D1D22E57A3DEB8E9 /* Build configuration list for PBXNativeTarget "Zirmeto" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BB2666511740634F924B5D29 /* Debug */,
+				E5AA2795949FC252CB8C1B33 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F93C13B2032A94B31C318972 /* Build configuration list for PBXProject "Zirmeto" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1DF3C33D7257C4BB2075FBC6 /* Debug */,
+				E88291BF6AB5621BE135003F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		FA765852457975946F2DB68B /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		0C6D86CF9AE62DBA3498C2F1 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.10.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		15BEED4B6B9896781C2C0BDA /* ZirmetoBrowserControl */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoBrowserControl;
+		};
+		16B255D1F3EA6CCDF64D889F /* ZirmetoBrowserControl */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoBrowserControl;
+		};
+		1947AD34F2B1987477CE825B /* ZirmetoParakeet */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoParakeet;
+		};
+		27EA16EC6FE0C1604D96B82B /* ZirmetoBrowserSetup */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoBrowserSetup;
+		};
+		2DBCBD7E1D6BFC34FE3E6FFA /* ZirmetoTranscription */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoTranscription;
+		};
+		3C45C68D469B5B6F4F552DD8 /* ZirmetoWhistle */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoWhistle;
+		};
+		4B29F141E80EE557BC812017 /* ZirmetoTranscription */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoTranscription;
+		};
+		4BFD420B8922F647B49598D0 /* ZirmetoModels */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoModels;
+		};
+		50EE5E4677EE1B9C8344F820 /* ZirmetoBrowserControl */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoBrowserControl;
+		};
+		55A344505230DCDE22F61882 /* ZirmetoBrowserSetup */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoBrowserSetup;
+		};
+		5ABA35F9DA9389B4A5887020 /* ZirmetoLibraryWatchers */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoLibraryWatchers;
+		};
+		5B93DF2C6D4523431D910123 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0C6D86CF9AE62DBA3498C2F1 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+		64B46FF60172AA9811C4742A /* ZirmetoWhistle */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoWhistle;
+		};
+		6A70F100BBB78693556A7214 /* ZirmetoKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoKit;
+		};
+		6DC84AF01711048FD74E3E5D /* ZirmetoWhistle */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoWhistle;
+		};
+		8619A2398C4578FF74CB7EF6 /* ZirmetoTranscription */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoTranscription;
+		};
+		866646BFE442416F8F866A3E /* ZirmetoParakeet */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoParakeet;
+		};
+		8BD08799CC3FBB7E2F4951ED /* ZirmetoSearch */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoSearch;
+		};
+		8BD08799CC3FBB7E2F4951EE /* ZirmetoSummary */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoSummary;
+		};
+		8CA2FF37AA01A8D733FBC056 /* ZirmetoRecording */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoRecording;
+		};
+		8D1C06CE965B3587FB394DA0 /* ZirmetoLibrary */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoLibrary;
+		};
+		8FED7CB606A482972996CDB5 /* ZirmetoKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoKit;
+		};
+		B52B47E53FE17F1664D4546F /* ZirmetoLibrary */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoLibrary;
+		};
+		BD01EA4273B792B5B1516579 /* ZirmetoLibrary */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoLibrary;
+		};
+		C6DD1FC181BA7EB371DE0A23 /* ZirmetoCohere */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoCohere;
+		};
+		C80379698D37573301F269A0 /* ZirmetoModels */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoModels;
+		};
+		C9478324303A5448C8F218B3 /* ZirmetoLibrary */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoLibrary;
+		};
+		D0E8928ACCAAD5D1D5FCDB1B /* ZirmetoSpectrogram */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoSpectrogram;
+		};
+		D2F761FDCABCC9F844AB3AFF /* ZirmetoTranscription */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoTranscription;
+		};
+		E0ABF1926525946F2D0642F1 /* ZirmetoPlayback */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoPlayback;
+		};
+		E2F0EABE703FEB5B21F3AA3E /* ZirmetoExport */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoExport;
+		};
+		E3036C5140A663632ED4521E /* ZirmetoParakeet */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoParakeet;
+		};
+		E6FC20266D6A5D5475AFA517 /* ZirmetoRecording */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoRecording;
+		};
+		EACFD867438F1A03B9466A10 /* ZirmetoWhistle */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoWhistle;
+		};
+		EF286411F65975681AA4F3B8 /* ZirmetoCohere */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoCohere;
+		};
+		FDCA3FCC9866CF0D091AB44B /* ZirmetoParakeet */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ZirmetoParakeet;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = C39BCFB13CC6F2A45A64A265 /* Project object */;
+}

@@ -13,17 +13,37 @@ args = parser.parse_args()
 root = Path(__file__).resolve().parent.parent
 commit = subprocess.check_output(['git', '-C', str(args.checkout), 'rev-parse', args.ref], text=True).strip()
 for source, destinations, pin in [
-    ('strings/strings.json', ['Cassini/Resources/UX/strings.json', 'Sources/CassiniLibrary/Localization/strings.json'], 'UPSTREAM.json'),
-    ('contract/import-types.json', ['Cassini/Resources/UX/import-types.json', 'Sources/CassiniLibrary/Schema/import-types.json'], 'import-types-UPSTREAM.json'),
-    ('contract/local-llm-tiers.json', ['Cassini/Resources/UX/local-llm-tiers.json', 'Sources/CassiniSummary/Resources/local-llm-tiers.json'], 'local-llm-tiers-UPSTREAM.json'),
+    ('contract/identity.json', ['Zirmeto/Resources/UX/identity.json'], 'identity-UPSTREAM.json'),
+    ('strings/strings.json', ['Zirmeto/Resources/UX/strings.json', 'Sources/ZirmetoLibrary/Localization/strings.json'], 'UPSTREAM.json'),
+    ('contract/import-types.json', ['Zirmeto/Resources/UX/import-types.json', 'Sources/ZirmetoLibrary/Schema/import-types.json'], 'import-types-UPSTREAM.json'),
+    ('contract/local-llm-tiers.json', ['Zirmeto/Resources/UX/local-llm-tiers.json', 'Sources/ZirmetoSummary/Resources/local-llm-tiers.json'], 'local-llm-tiers-UPSTREAM.json'),
 ]:
     raw = subprocess.check_output(['git', '-C', str(args.checkout), 'show', f'{commit}:{source}'])
     json.loads(raw)
     for destination in destinations:
         (root / destination).write_bytes(raw)
-    (root / 'Cassini/Resources/UX' / pin).write_text(json.dumps({
+    (root / 'Zirmeto/Resources/UX' / pin).write_text(json.dumps({
         'repository': 'cassini-ux', 'path': source, 'commit': commit,
         'sha256': hashlib.sha256(raw).hexdigest(),
     }, indent=2) + '\n')
+brand = root / 'Zirmeto/Resources/Brand'
+tokens = subprocess.check_output(['git', '-C', str(args.checkout), 'show', f'{commit}:brand/tokens.json'])
+(brand / 'tokens.json').write_bytes(tokens)
+for name, changes in [('UPSTREAM.json', dict(commit=commit, sha256=hashlib.sha256(tokens).hexdigest())),
+                      ('marks-UPSTREAM.json', dict(zirmetoUxCommit=commit))]:
+    path = brand / name
+    pin = json.loads(path.read_text())
+    pin.pop('cassiniUxCommit', None)
+    path.write_text(json.dumps({**pin, **changes}, indent=2) + '\n')
+fixtures = root / 'Tests/ZirmetoKitTests/Identity'
+fixtures.mkdir(exist_ok=True)
+hashes = {}
+for variant in ('legacy', 'zirmeto', 'edited'):
+    name = f'identity-{variant}.opus'
+    raw = subprocess.check_output(['git', '-C', str(args.checkout), 'show', f'{commit}:vectors/library-vectors/round-trip/{name}'])
+    (fixtures / name).write_bytes(raw)
+    hashes[name] = hashlib.sha256(raw).hexdigest()
+(fixtures / 'UPSTREAM.json').write_text(json.dumps(dict(commit=commit, sha256=hashes), indent=2) + '\n')
+subprocess.run(['python3', str(root / 'scripts/generate-brand-tokens.py')], check=True)
 subprocess.run(['python3', str(root / 'scripts/check-ux-copy.py')], check=True)
 print(f'Vendored cassini-ux {commit}')

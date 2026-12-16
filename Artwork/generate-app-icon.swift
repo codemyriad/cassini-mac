@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Generates Cassini's macOS app icon assets from Cassini/Resources/Brand/saturn-nav.svg:
-// - Cassini/AppIcon.icon (Icon Composer bundle for macOS 26+ Liquid Glass, solid #0D1015 fill)
-// - Cassini/Assets.xcassets/AppIcon.appiconset (macOS 15 / Xcode 16.4 fallback PNGs with drop shadow)
+// Generates Zirmeto's macOS app icon assets from Zirmeto/Resources/Brand/saturn-nav.svg:
+// - Zirmeto/AppIcon.icon (Icon Composer bundle for macOS 26+ Liquid Glass, solid #0D1015 fill)
+// - Zirmeto/Assets.xcassets/AppIcon.appiconset (macOS 15 / Xcode 16.4 fallback PNGs with drop shadow)
 //
 // Usage (from repository root):
 //   swift Artwork/generate-app-icon.swift
@@ -13,9 +13,9 @@ import UniformTypeIdentifiers
 import WebKit
 
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-let saturnSVGURL = root.appendingPathComponent("Cassini/Resources/Brand/saturn-nav.svg")
-let iconBundleURL = root.appendingPathComponent("Cassini/AppIcon.icon", isDirectory: true)
-let iconsetURL = root.appendingPathComponent("Cassini/Assets.xcassets/AppIcon.appiconset", isDirectory: true)
+let saturnSVGURL = root.appendingPathComponent("Zirmeto/Resources/Brand/saturn-nav.svg")
+let iconBundleURL = root.appendingPathComponent("Zirmeto/AppIcon.icon", isDirectory: true)
+let iconsetURL = root.appendingPathComponent("Zirmeto/Assets.xcassets/AppIcon.appiconset", isDirectory: true)
 
 // Approved 26 Nov 2026 spec (D-1174):
 // - Ground: #0D1015 (brand token: ground, dark), flat, no gradient.
@@ -43,7 +43,7 @@ func placedSaturnSVG(canvasSize: Double, iconWidth: Double) -> String {
     )
 }
 
-// 1. Write Cassini/AppIcon.icon (Icon Composer bundle, same foreground layer as iOS)
+// 1. Write Zirmeto/AppIcon.icon (Icon Composer bundle, same foreground layer as iOS)
 let iconAssetsURL = iconBundleURL.appendingPathComponent("Assets", isDirectory: true)
 try FileManager.default.createDirectory(at: iconAssetsURL, withIntermediateDirectories: true)
 
@@ -51,7 +51,7 @@ let foregroundSVG = """
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">\(placedSaturnSVG(canvasSize: 1024, iconWidth: 1024))</svg>
 """
 try (foregroundSVG + "\n").write(
-    to: iconAssetsURL.appendingPathComponent("cassini-icon-foreground-1024.svg"),
+    to: iconAssetsURL.appendingPathComponent("zirmeto-icon-foreground-1024.svg"),
     atomically: true,
     encoding: .utf8
 )
@@ -65,7 +65,7 @@ let iconJSON = """
     {
       "layers" : [
         {
-          "image-name" : "cassini-icon-foreground-1024.svg",
+          "image-name" : "zirmeto-icon-foreground-1024.svg",
           "name" : "Saturn"
         }
       ],
@@ -215,4 +215,4 @@ let contentsData = try JSONSerialization.data(
     options: [.prettyPrinted, .sortedKeys]
 )
 try contentsData.write(to: iconsetURL.appendingPathComponent("Contents.json"))
-print("Generated Cassini/AppIcon.icon and Cassini/Assets.xcassets/AppIcon.appiconset")
+print("Generated Zirmeto/AppIcon.icon and Zirmeto/Assets.xcassets/AppIcon.appiconset")

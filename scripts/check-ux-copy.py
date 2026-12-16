@@ -2,23 +2,23 @@
 import hashlib,json,re
 from pathlib import Path
 root=Path(__file__).resolve().parent.parent
-folder=root/'Cassini/Resources/UX'
+folder=root/'Zirmeto/Resources/UX'
 pin=json.loads((folder/'UPSTREAM.json').read_text())
 raw=(folder/'strings.json').read_bytes()
 assert hashlib.sha256(raw).hexdigest()==pin['sha256']
-assert (root/'Sources/CassiniLibrary/Localization/strings.json').read_bytes() == raw
+assert (root/'Sources/ZirmetoLibrary/Localization/strings.json').read_bytes() == raw
 import_pin=json.loads((folder/'import-types-UPSTREAM.json').read_text())
 import_raw=(folder/'import-types.json').read_bytes()
 assert import_pin['repository']=='cassini-ux' and import_pin['path']=='contract/import-types.json'
 assert hashlib.sha256(import_raw).hexdigest()==import_pin['sha256']
-assert (root/'Sources/CassiniLibrary/Schema/import-types.json').read_bytes() == import_raw
+assert (root/'Sources/ZirmetoLibrary/Schema/import-types.json').read_bytes() == import_raw
 tiers_pin=json.loads((folder/'local-llm-tiers-UPSTREAM.json').read_text())
 tiers_raw=(folder/'local-llm-tiers.json').read_bytes()
 assert tiers_pin['repository']=='cassini-ux' and tiers_pin['path']=='contract/local-llm-tiers.json'
 assert hashlib.sha256(tiers_raw).hexdigest()==tiers_pin['sha256']
-assert (root/'Sources/CassiniSummary/Resources/local-llm-tiers.json').read_bytes() == tiers_raw
+assert (root/'Sources/ZirmetoSummary/Resources/local-llm-tiers.json').read_bytes() == tiers_raw
 entries={e['id']:e for e in json.loads(raw)['entries']}
-mac_entries={e['id']:e for e in json.loads((root/'Sources/CassiniLibrary/Localization/mac.json').read_text())['entries']}
+mac_entries={e['id']:e for e in json.loads((root/'Sources/ZirmetoLibrary/Localization/mac.json').read_text())['entries']}
 # D7 Q5 explicitly requires this published line for reserve-stop behavior.
 # Catalog v5 still labels its later UX6 milestone pending. Keep the shared bytes
 # verbatim, and limit this exception to the exact message selected by D7.
@@ -43,7 +43,7 @@ def validate_shared_keys(file, source):
     for key in shared_keys(source):
         assert key in entries and (entries[key]['status']!='pending' or key in decision_approved), (file,key)
         assert 'mac' in entries[key]['platforms'] or key in platform_decision_approved, (file,key)
-for file in (root/'Cassini').rglob('*.swift'):
+for file in (root/'Zirmeto').rglob('*.swift'):
     validate_shared_keys(file, file.read_text())
     for key in re.findall(r'UXText\.mac\("([^"]+)"',file.read_text()):
         assert 'mac.'+key in mac_entries,(file,key)
