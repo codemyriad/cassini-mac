@@ -21,7 +21,7 @@ slot/request as a skip without signing. Waiting notifications are deduplicated
 per slot, manual request and main SHA, then cleared on admission or skip. A green unchanged main
 consumes the slot as a skip; failed admitted builds wait for the next slot. Manual workflow status records a request,
 not the result of signing. Results/skips and one-line failures go to
-`~/dev/zirmeto-coordination/NOTIFICATIONS-MAC-TEST-RELEASES.log`; private state,
+`~/dev/cassini-coordination/NOTIFICATIONS-MAC-TEST-RELEASES.log`; private state,
 logs and notarization reports stay under `~/.local/share/zirmeto-mac-test-releases`.
 
 Build admission requires current main with its latest own-repository

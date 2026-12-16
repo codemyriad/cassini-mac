@@ -43,7 +43,7 @@ ZirmetoSherpa *zirmeto_sherpa_create(const char *library, const char *ort, const
     const char *(*version)(void) = dlsym(e->library,"SherpaOnnxGetVersionStr");
     const char *(*ort_version)(void) = dlsym(e->library,"SherpaOnnxGetOnnxruntimeVersionStr");
     if (!version || !ort_version || !version() || !ort_version() ||
-        strcmp(version(),"1.13.7+zirmeto-parakeet-v3-reference-v1.nemotron-diarization-v2.parakeet-ultra-v1") ||
+        strcmp(version(),"1.13.7+cassini-parakeet-v3-reference-v1.nemotron-diarization-v2.parakeet-ultra-v1") ||
         strcmp(ort_version(),"1.28.1")) { error_text(error,capacity,"D16 fork/runtime version mismatch"); goto fail; }
 #define BIND(field, symbol) do { *(void **)(&e->field) = dlsym(e->library,symbol); if (!e->field) { error_text(error,capacity,"Missing " symbol); goto fail; } } while (0)
     BIND(create,"SherpaOnnxCreateOfflineRecognizer"); BIND(destroy,"SherpaOnnxDestroyOfflineRecognizer");
@@ -168,7 +168,7 @@ ZirmetoDiarizer *zirmeto_diarizer_create(const char *library, const char *ort, c
     const char *(*version)(void) = dlsym(d->library, "SherpaOnnxGetVersionStr");
     const char *(*ort_version)(void) = dlsym(d->library, "SherpaOnnxGetOnnxruntimeVersionStr");
     if (!version || !ort_version || !version() || !ort_version() ||
-        strcmp(version(), "1.13.7+zirmeto-parakeet-v3-reference-v1.nemotron-diarization-v2.parakeet-ultra-v1") ||
+        strcmp(version(), "1.13.7+cassini-parakeet-v3-reference-v1.nemotron-diarization-v2.parakeet-ultra-v1") ||
         strcmp(ort_version(), "1.28.1")) { error_text(error, capacity, "D16 fork/runtime version mismatch"); goto fail; }
 #define DIAR_BIND(field, symbol) do { *(void **)(&d->field) = dlsym(d->library, symbol); if (!d->field) { error_text(error, capacity, "Missing " symbol); goto fail; } } while (0)
     DIAR_BIND(create, "SherpaOnnxCreateOfflineSpeakerDiarization");

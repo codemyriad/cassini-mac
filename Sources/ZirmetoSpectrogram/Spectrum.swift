@@ -4,7 +4,7 @@ import Foundation
 
 public enum SpectrogramError: Error { case sampleRate }
 
-/// zirmeto-spectro-v1. The 24/48/96 kHz table uses the exact 2048/48000
+/// cassini-spectro-v1. The 24/48/96 kHz table uses the exact 2048/48000
 /// window duration; 42.7 ms in the prose is rounded. No samples are resampled.
 public struct SpectrogramParameters: Sendable {
     public let rate: Int

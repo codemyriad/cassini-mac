@@ -1,7 +1,7 @@
 {
  "version": 1,
  "policy": "match-source",
- "source": "gocassini zirmeto-go-recorder/internal/transcribe/opus_encode_test.go (origin/main f128f37f) TestMatchSourceSizesTheEncodeFromTheSources, verbatim, plus three desktop PCM cases (D8)",
+ "source": "gocassini cassini-go-recorder/internal/transcribe/opus_encode_test.go (origin/main f128f37f) TestMatchSourceSizesTheEncodeFromTheSources, verbatim, plus three desktop PCM cases (D8)",
  "encoder": {
   "channels": 1,
   "sampleRate": 48000,

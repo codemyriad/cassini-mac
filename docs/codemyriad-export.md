@@ -1,7 +1,7 @@
 # The app's own namespace in exported files (R65, D55)
 
 An exported Zirmeto file carries the app's private copy of the meeting in
-`x["codemyriad.io"]` (schema 1), as defined by zirmeto-coordination
+`x["codemyriad.io"]` (schema 1), as defined by cassini-coordination
 `ux-draft/library-v2/MAPPING.md` and `x-schema.json` (verbatim copies under
 `Tests/ZirmetoLibraryTests/Golden/library-v2/`). The Mac Library itself stays on
 meeting.json; this is only the file's copy, written by `CodemyriadNamespace`.

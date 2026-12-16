@@ -22,7 +22,7 @@ ORIGIN='https://github.com/'+REPO
 HOME=Path.home()
 BASE=HOME/'.local/share/zirmeto-mac-test-releases'
 SOURCE=BASE/'source'
-INBOX=HOME/'dev/zirmeto-coordination/NOTIFICATIONS-MAC-TEST-RELEASES.log'
+INBOX=HOME/'dev/cassini-coordination/NOTIFICATIONS-MAC-TEST-RELEASES.log'
 BERLIN=ZoneInfo('Europe/Berlin')
 REQUEST='request-mac-test-release.yml'
 CI_WAIT_BUDGET=timedelta(minutes=45)

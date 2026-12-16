@@ -5,7 +5,7 @@ import ZirmetoKit
 import ZirmetoLibrary
 
 /// R65 (D55): the app's own `x["codemyriad.io"]` (schema 1) in an exported Zirmeto file, per
-/// zirmeto-coordination ux-draft/library-v2/MAPPING.md and x-schema.json. It mirrors
+/// cassini-coordination ux-draft/library-v2/MAPPING.md and x-schema.json. It mirrors
 /// meeting.json losslessly (numbers keep their literal text), adds the session link,
 /// automaticTitle and, for a recording, the track/span map with the D52.4 gap facts.
 /// The Mac Library itself stays on meeting.json; this is only the file's copy.

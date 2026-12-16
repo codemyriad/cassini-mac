@@ -1,7 +1,7 @@
 {
   "version": 1,
   "decision": "D16",
-  "note": "D11.6: regenerated on Mac arm64 with Silero VAD v6.3 (63d4a2a7, f6f4407b...) and dist parakeet-ultra-0.6b-int8-v2 (50c15b94...). D86: regenerated on Mac arm64 with the dist #4179 encoder revision; runtime, input PCM, segmentation and conformance policy unchanged. D16 golden (fork engine), same input and D11 segmentation as pipeline-golden.json (48 kHz -> zirmeto-fir-48k-16k-v1), segment boundaries identical; recognised per segment by the unmodified dist parakeet-ultra-0.6b-int8-v2 with codemyriad sherpa-onnx v1.13.7-cassini.8 (C API). Word times = segment start (floor ms) + per-word ms from token timestamps: a token beginning with U+2581 or U+0020 starts a word; start = round(ts*1000) of the word's first piece; end = max round((ts+dur)*1000) over pieces holding a Unicode letter or number (punctuation stays attached but never extends the word); round half away from zero, in double from the engine's float32. Conformance: segments, segment inputSha256 and word count exact; words exact up to trailing , . ? ! (D16); startMs/endMs within 80 ms (D11.3) once hashes match. D26.1: silero-input-hpf-butter2-100hz-v1 filters VAD only; recognition PCM is unchanged.",
+  "note": "D11.6: regenerated on Mac arm64 with Silero VAD v6.3 (63d4a2a7, f6f4407b...) and dist parakeet-ultra-0.6b-int8-v2 (50c15b94...). D86: regenerated on Mac arm64 with the dist #4179 encoder revision; runtime, input PCM, segmentation and conformance policy unchanged. D16 golden (fork engine), same input and D11 segmentation as pipeline-golden.json (48 kHz -> cassini-fir-48k-16k-v1), segment boundaries identical; recognised per segment by the unmodified dist parakeet-ultra-0.6b-int8-v2 with codemyriad sherpa-onnx v1.13.7-cassini.8 (C API). Word times = segment start (floor ms) + per-word ms from token timestamps: a token beginning with U+2581 or U+0020 starts a word; start = round(ts*1000) of the word's first piece; end = max round((ts+dur)*1000) over pieces holding a Unicode letter or number (punctuation stays attached but never extends the word); round half away from zero, in double from the engine's float32. Conformance: segments, segment inputSha256 and word count exact; words exact up to trailing , . ? ! (D16); startMs/endMs within 80 ms (D11.3) once hashes match. D26.1: silero-input-hpf-butter2-100hz-v1 filters VAD only; recognition PCM is unchanged.",
   "input": "pipeline-input-48k.wav",
   "inputSha256": "b7062e41f452236812aa3417a68eb50372a99851ab4a18d1c4f4f99e2e2e3963",
   "segments": [
@@ -428,8 +428,8 @@
   "engine": {
     "name": "sherpa-onnx (codemyriad fork)",
     "tag": "v1.13.7-cassini.8",
-    "nativeVersion": "1.13.7+zirmeto-parakeet-v3-reference-v1.nemotron-diarization-v2.parakeet-ultra-v1",
-    "source": "codemyriad/sherpa-onnx 0c2ee3f3f5f16bb06d234a0f98632810296ba0eb (v1.13.7-zirmeto-parakeet-ultra-v1)",
+    "nativeVersion": "1.13.7+cassini-parakeet-v3-reference-v1.nemotron-diarization-v2.parakeet-ultra-v1",
+    "source": "codemyriad/sherpa-onnx 0c2ee3f3f5f16bb06d234a0f98632810296ba0eb (v1.13.7-cassini-parakeet-ultra-v1)",
     "api": "C API",
     "goldenPlatform": "arm64-apple-macos (onnxruntime 1.28.1; Xcode 27.0, 27A266a)",
     "libs": {

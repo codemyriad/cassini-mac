@@ -1,7 +1,7 @@
 # Session source events
 
 This implements the coordinator's binding S-6 draft in
-`zirmeto-coordination/ux-draft/SESSION-EVENTS.md`. Shared protocol PR15 is merged and vendored at
+`cassini-coordination/ux-draft/SESSION-EVENTS.md`. Shared protocol PR15 is merged and vendored at
 `a20ccb4cf28ee72335975cbbb6b91a33d9504ba3`.
 
 A session may contain up to 1000 ordered `selection` and `othersSource` events.

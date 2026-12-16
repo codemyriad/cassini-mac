@@ -1,6 +1,6 @@
 # Recording spectrogram
 
-The implementation follows `zirmeto-spectro-v1` in the coordination repository,
+The implementation follows `cassini-spectro-v1` in the coordination repository,
 `ux-draft/spectro/README.md`. It adds no capture, network connection, permission
 probe, silence decision or accessibility announcement.
 
