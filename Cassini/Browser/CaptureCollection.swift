@@ -58,7 +58,8 @@ private struct BrowserSourceObservation: Equatable {
     var peerScope: BrowserPeerScope?
     var levels: [CaptureSide:Float] = [:]
     var sourceProblem = false
-    var displayTitle: String?
+    var titleOverride: String?
+    var displayTitle: String { RecordingOverview.displayTitle(titleOverride ?? presentation.title) }
     @ObservationIgnored var lastMicSound: TimeInterval = ProcessInfo.processInfo.systemUptime
     var diskMinutes: Int?
     var fallbackAnnounced = false
@@ -632,7 +633,7 @@ private final class CaptureFiles: @unchecked Sendable {
         let id = snapshot.manifest.id
         guard settling[id] == nil else { return }
         let folder = snapshot.directory
-        let title = captures[id]?.displayTitle ?? snapshot.manifest.title
+        let title = RecordingOverview.displayTitle(captures[id]?.titleOverride ?? snapshot.manifest.title)
         pendingDiscardSnapshots[id] = snapshot
         failedDiscards.removeValue(forKey: id)
         settling[id] = Task { [weak self] in
@@ -1117,7 +1118,7 @@ private final class CaptureFiles: @unchecked Sendable {
         }
         value.refreshMicrophoneSilence()
     }
-    func title(_ id: UUID, _ text: String) { captures[id]?.displayTitle = text }
+    func title(_ id: UUID, _ text: String) { captures[id]?.titleOverride = text }
     private func applyDiskBudget(_ ids: [UUID], _ budget: DiskBudget) {
         for id in ids where captures[id] != nil {
             captures[id]?.diskMinutes = budget.minutesLeft.flatMap { $0 < 30 ? $0 : nil }
