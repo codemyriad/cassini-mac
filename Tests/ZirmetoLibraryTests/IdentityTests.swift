@@ -28,7 +28,7 @@ struct IdentityTests {
             #expect(word.text == (variant == "edited" ? "Buongiorno, José!" : "Ciao, José!"))
             let set = try PortableMeetingTags.transcripts(own:nil,carried:file)
             let tags = try PortableMeetingTags.make(manifest:manifest.raw,transcripts:set,
-                carriedTags:[Comment(name:"ZiRmEtO_future",value:"old"),Comment(name:"cassini_future",value:"old")])
+                carriedTags:[ZirmetoKit.Comment(name:"ZiRmEtO_future",value:"old"),ZirmetoKit.Comment(name:"cassini_future",value:"old")])
             let result = try rewrite(tags)
             #expect(result.state == .ok)
             #expect(result.tags?["CASSINI_FORMAT"] != nil)
@@ -37,15 +37,15 @@ struct IdentityTests {
             #expect(result.defaultTranscript?.load.transcript?.items.first?.text == word.text)
         }
         let newer = try #require(try ZirmetoReader.read(audio).tags?.comments)
-        func current(_ comments: [Comment]) throws -> ZirmetoFile {
+        func current(_ comments: [ZirmetoKit.Comment]) throws -> ZirmetoFile {
             try rewrite(PortableMeetingTags.packet(comments:comments))
         }
         let missing = try current(newer.filter { $0.name != "ZIRMETO_TX_MAIN_PAYLOAD_000" })
         #expect(missing.state == .ok)
         #expect(missing.errors.contains { $0.code == "chunk-missing" })
         let zero = String(repeating:"0",count:64)
-        func replacing(_ name: String) -> [Comment] {
-            newer.filter { $0.name != name } + [Comment(name:name,value:zero)]
+        func replacing(_ name: String) -> [ZirmetoKit.Comment] {
+            newer.filter { $0.name != name } + [ZirmetoKit.Comment(name:name,value:zero)]
         }
         let corrupt = try current(replacing("ZIRMETO_PAYLOAD_SHA256"))
         #expect(corrupt.state == .invalidZirmetoMetadata)
