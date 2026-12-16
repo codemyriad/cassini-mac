@@ -63,16 +63,16 @@ def stop_owned(process):
 
 
 def run(command):
-    if os.environ.get('RUNNER_ENVIRONMENT') != 'self-hosted' or os.environ.get('CASSINI_HEAVY_LOCK_HELD') == '1':
+    if os.environ.get('RUNNER_ENVIRONMENT') != 'self-hosted' or os.environ.get('ZIRMETO_HEAVY_LOCK_HELD') == '1':
         os.execvp(command[0], command)
     # The GUI account shares the fleet host with /Users/m1's iOS/headless
     # runners. Use their inode too, matching gui-runner/xcodebuild's root.
-    root = Path(os.environ.get('CASSINI_HEAVY_LOCK_ROOT',
+    root = Path(os.environ.get('ZIRMETO_HEAVY_LOCK_ROOT',
                                '/Users/m1' if Path('/Users/m1').is_dir() else str(Path.home())))
-    lock = Path(os.environ.get('CASSINI_HEAVY_LOCK', str(root/'.cassini-heavy.lock')))
+    lock = Path(os.environ.get('ZIRMETO_HEAVY_LOCK', str(root/'.zirmeto-heavy.lock')))
     process = None
 
-    timeout_seconds = int(os.environ.get('CASSINI_CI_LOCK_SECONDS', str(DEFAULT_LOCK_SECONDS)))
+    timeout_seconds = int(os.environ.get('ZIRMETO_CI_LOCK_SECONDS', str(DEFAULT_LOCK_SECONDS)))
 
     def interrupted(signum, _frame):
         raise SystemExit(128 + signum)
@@ -115,10 +115,10 @@ def run(command):
                 handle.seek(0); handle.truncate()
                 job = os.environ.get('GITHUB_JOB', 'job')
                 run_id = os.environ.get('GITHUB_RUN_ID', 'local')
-                handle.write(f'cassini-mac CI {job} run {run_id} (pid {os.getpid()})\n')
+                handle.write(f'zirmeto-mac CI {job} run {run_id} (pid {os.getpid()})\n')
                 handle.flush()
             process = subprocess.Popen(command, start_new_session=True,
-                                       env=dict(os.environ, CASSINI_HEAVY_LOCK_HELD='1'))
+                                       env=dict(os.environ, ZIRMETO_HEAVY_LOCK_HELD='1'))
             status = process.wait()
             return status if status >= 0 else 128 - status
         finally:

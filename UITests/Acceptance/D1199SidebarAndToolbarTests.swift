@@ -9,9 +9,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         var failures: [String] = []
 
         for size in ["1120x720", "900x720", "560x720"] {
-            let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: false, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
 
             if size == "1120x720" {
@@ -52,7 +52,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 extra: seededRecordingArgs()
             )
             defer { recApp.terminate() }
-            let recWin = recApp.windows["cassini-library-window"]
+            let recWin = recApp.windows["zirmeto-library-window"]
             XCTAssertTrue(recWin.waitForExistence(timeout: 20), recApp.debugDescription)
             let recordBtn = recWin.buttons["toolbar-record"].firstMatch
             XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), recApp.debugDescription)
@@ -83,9 +83,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         let dockedFilterSize: CGSize
         let dockedShot: XCUIScreenshot
         do {
-            let dockedApp = try launchAcceptance("meeting", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            let dockedApp = try launchAcceptance("meeting", fixture: "main", size: "1120x720", dark: false, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { dockedApp.terminate() }
-            let dockedWin = dockedApp.windows["cassini-library-window"]
+            let dockedWin = dockedApp.windows["zirmeto-library-window"]
             XCTAssertTrue(dockedWin.waitForExistence(timeout: 20), dockedApp.debugDescription)
             let dockedSearch = sidebarSearchField(in: dockedWin)
             XCTAssertTrue(dockedSearch.waitForExistence(timeout: 10), dockedApp.debugDescription)
@@ -99,9 +99,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         }
 
         for size in ["900x720", "560x720"] {
-            let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: false, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { app.terminate() }
-            let win = app.windows["cassini-library-window"]
+            let win = app.windows["zirmeto-library-window"]
             XCTAssertTrue(win.waitForExistence(timeout: 20), app.debugDescription)
 
             openFloatingSidebar(in: app, window: win)
@@ -162,9 +162,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         let isMacOS26OrLater = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
         let importToRecordGap: CGFloat
         do {
-            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let importBtn = window.buttons["toolbar-import"].firstMatch
             let recordBtn = window.buttons["toolbar-record"].firstMatch
             XCTAssertTrue(importBtn.waitForExistence(timeout: 20), app.debugDescription)
@@ -203,7 +203,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         // macOS 26+: compare Import-to-Record against Import-to-live-pill ±1 pt.
         let recApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: seededRecordingArgs())
         defer { recApp.terminate() }
-        let recWin = recApp.windows["cassini-library-window"]
+        let recWin = recApp.windows["zirmeto-library-window"]
         let recImportBtn = recWin.buttons["toolbar-import"].firstMatch
         let recRecordBtn = recWin.buttons["toolbar-record"].firstMatch
         XCTAssertTrue(recRecordBtn.waitForExistence(timeout: 20), recApp.debugDescription)
@@ -236,7 +236,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             let scheme = dark ? "dark" : "light"
             let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark)
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
 
             let activeShot = attachWindowScreenshot(window, name: "b19-item14-active-\(scheme)")
@@ -270,7 +270,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         for size in ["1120x720", "920x720"] {
             let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: false)
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let meetingPane = window.descendants(matching: .any)["meeting-page"].firstMatch
             XCTAssertTrue(meetingPane.waitForExistence(timeout: 20), app.debugDescription)
             let shot = attachWindowScreenshot(window, name: "b19-sidebar-width-\(size)-light")
@@ -334,7 +334,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 extra: seededRecordingArgs()
             )
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let importBtn = window.buttons["toolbar-import"].firstMatch
             let recordBtn = window.buttons["toolbar-record"].firstMatch
             let cards = meetingCardRows(in: window)
@@ -517,9 +517,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
 
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
-            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
 
             let field = sidebarSearchField(in: window)
@@ -588,9 +588,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
             for size in ["1120x720", "900x720", "560x720"] {
-                let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+                let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark, extra: ["-ZirmetoFixtureActivity", "none"])
                 defer { app.terminate() }
-                let window = app.windows["cassini-library-window"]
+                let window = app.windows["zirmeto-library-window"]
                 XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
                 let toggle = window.toolbars.buttons.matching(
                     NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
@@ -613,7 +613,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             for size in ["1120x720", "900x720"] {
                 let recApp = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: seededRecordingArgs())
                 defer { recApp.terminate() }
-                let recWin = recApp.windows["cassini-library-window"]
+                let recWin = recApp.windows["zirmeto-library-window"]
                 XCTAssertTrue(recWin.waitForExistence(timeout: 20), recApp.debugDescription)
                 let recordBtn = recWin.buttons["toolbar-record"].firstMatch
                 XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), recApp.debugDescription)
@@ -638,10 +638,10 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 fixture: "main",
                 size: "900x720",
                 dark: dark,
-                extra: ["-CassiniLongMeetingFixture", "YES", "-CassiniFixtureActivity", "none"]
+                extra: ["-ZirmetoLongMeetingFixture", "YES", "-ZirmetoFixtureActivity", "none"]
             )
             defer { scrolledApp.terminate() }
-            let win = scrolledApp.windows["cassini-library-window"]
+            let win = scrolledApp.windows["zirmeto-library-window"]
             XCTAssertTrue(win.waitForExistence(timeout: 20), scrolledApp.debugDescription)
             let scroll = win.scrollViews["meeting-transcript"].firstMatch
             XCTAssertTrue(scroll.waitForExistence(timeout: 15), scrolledApp.debugDescription)
@@ -662,9 +662,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
 
         // Visual proof (Alex, 4 Dec): Item 4 click opening a search result (docked + narrow).
         do {
-            let searchApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            let searchApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { searchApp.terminate() }
-            let searchWin = searchApp.windows["cassini-library-window"]
+            let searchWin = searchApp.windows["zirmeto-library-window"]
             let field = sidebarSearchField(in: searchWin)
             XCTAssertTrue(field.waitForExistence(timeout: 20), searchApp.debugDescription)
             field.click()
@@ -684,9 +684,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         }
 
         do {
-            let narrowSearchApp = try launchAcceptance("meeting", fixture: "main", size: "900x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            let narrowSearchApp = try launchAcceptance("meeting", fixture: "main", size: "900x720", dark: false, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { narrowSearchApp.terminate() }
-            let narrowWin = narrowSearchApp.windows["cassini-library-window"]
+            let narrowWin = narrowSearchApp.windows["zirmeto-library-window"]
             XCTAssertTrue(narrowWin.waitForExistence(timeout: 20), narrowSearchApp.debugDescription)
             openFloatingSidebar(in: narrowSearchApp, window: narrowWin)
             let field = sidebarSearchField(in: narrowWin)
@@ -705,9 +705,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         // Visual proof (Alex, 4 Dec): Item 6 Record pill rest, hover, and press states (light & dark).
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
-            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { app.terminate() }
-            let win = app.windows["cassini-library-window"]
+            let win = app.windows["zirmeto-library-window"]
             let recordBtn = win.buttons["toolbar-record"].firstMatch
             XCTAssertTrue(recordBtn.waitForExistence(timeout: 20), app.debugDescription)
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
@@ -725,9 +725,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         // Visual proof (Alex, 4 Dec): Item 9 empty-selection line + "Show Meetings" at 1120 (light & dark).
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
-            let emptyApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+            let emptyApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { emptyApp.terminate() }
-            let emptyWin = emptyApp.windows["cassini-library-window"]
+            let emptyWin = emptyApp.windows["zirmeto-library-window"]
             let firstMeeting = emptyWin.outlines.staticTexts.matching(
                 NSPredicate(format: "identifier BEGINSWITH %@", "meeting-")
             ).firstMatch

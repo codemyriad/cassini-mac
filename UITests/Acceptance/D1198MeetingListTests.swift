@@ -11,7 +11,7 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             let scheme = dark ? "dark" : "light"
             let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark)
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let headers = window.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-day-header-"))
             XCTAssertTrue(waitFor({ headers.count >= 2 }, timeout: 20), app.debugDescription)
 
@@ -51,7 +51,7 @@ final class D1198MeetingListTests: AcceptanceTestCase {
     @MainActor func testCardsLineUpWithSearchField() throws {
         let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false)
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let searchField = sidebarSearchField(in: window)
         XCTAssertTrue(searchField.waitForExistence(timeout: 20), app.debugDescription)
 
@@ -99,7 +99,7 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             let scheme = dark ? "dark" : "light"
             let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark)
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let cards = meetingCardRows(in: window)
             XCTAssertTrue(waitFor({ cards.count >= 2 }, timeout: 20), app.debugDescription)
 
@@ -170,9 +170,9 @@ final class D1198MeetingListTests: AcceptanceTestCase {
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
             for size in ["1120x720", "900x720"] {
-                let app = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: ["-CassiniLongLibraryFixture", "YES"])
+                let app = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: ["-ZirmetoLongLibraryFixture", "YES"])
                 defer { app.terminate() }
-                let window = app.windows["cassini-library-window"]
+                let window = app.windows["zirmeto-library-window"]
                 XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
                 if size == "900x720" {
                     openFloatingSidebar(in: app, window: window)
@@ -206,7 +206,7 @@ final class D1198MeetingListTests: AcceptanceTestCase {
     @MainActor func testListSelectionKeyboardAndVoiceOverGuards() throws {
         let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false)
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let cards = meetingCardRows(in: window)
         XCTAssertTrue(waitFor({ cards.count >= 2 }, timeout: 20), app.debugDescription)
 

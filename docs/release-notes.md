@@ -1,4 +1,4 @@
-# Release notes for people using Cassini
+# Release notes for people using Zirmeto
 
 User notes and the developer changelog have different readers. Follow the
 [fragment rules](../release-notes.d/README.md) in every user-visible PR; internal

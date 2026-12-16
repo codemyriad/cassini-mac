@@ -5,7 +5,7 @@ platform captions and a persisted Don't show again choice. Native input checks
 microphone authorization and requests it only when undetermined; the process-tap
 API uses macOS's system-audio consent. Opening RecordFirst itself starts no device.
 
-After authorization the controller creates Music/Cassini/Recording-<lowercase UUID>
+After authorization the controller creates Music/Zirmeto/Recording-<lowercase UUID>
 and app-owned meeting.json. There is no folder chooser or separate recording
 window. Session/audio are owned by RecordingSession/RecordingSink; the metadata
 writer changes only meeting.json, validates the shared schema, locks transactions
@@ -58,7 +58,7 @@ reader's 1 MiB metadata limit leaves the previous file intact.
 
 An app-lifetime watcher keeps captures/transcription discoverable with the window
 closed. MenuBarExtra exposes the timer, real meters, Stop Recording, Add a Note…
-and Open Cassini. The no-sleep caption appears only while the actual IOPM idle-sleep
+and Open Zirmeto. The no-sleep caption appears only while the actual IOPM idle-sleep
 assertion is held. RegisterEventHotKey owns only Option-Command-R, without keyboard
 monitoring/Accessibility permission. Shortcut registration is released on shutdown;
 the power lease is released when capture stops. A label task updates the menu-bar
@@ -71,7 +71,7 @@ silent-mic detection and Stop/Saving. It does not claim Finder keystroke deliver
 XCTest separately covers the real menu actions and global start/stop from Finder,
 and exports recording.png plus recording-menu.json in ux-boards.
 
-With `CASSINI_LOCAL_WORKFLOW_TESTS=1` and the existing screenshot fixture flags,
+With `ZIRMETO_LOCAL_WORKFLOW_TESTS=1` and the existing screenshot fixture flags,
 the recording board can render its own NSView to PNG on stdout as JSON. It reads
 only the shared fixture and captures no desktop pixels; this is a local layout
 render, separate from XCTest's actual-window screenshot.

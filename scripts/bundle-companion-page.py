@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def token_values(tokens_doc=None):
     if tokens_doc is None:
-        tokens_doc = json.loads((ROOT/'Cassini/Resources/Brand/tokens.json').read_text())
+        tokens_doc = json.loads((ROOT/'Zirmeto/Resources/Brand/tokens.json').read_text())
     out = {}
     for name, spec in tokens_doc.get('tokens', {}).items():
         if spec.get('status') in ('decided', 'placeholder'):
@@ -23,7 +23,7 @@ def token_values(tokens_doc=None):
 
 def mark_values():
     return {
-        'mark.saturnNav': (ROOT/'Cassini/Resources/Brand/saturn-nav.svg').read_text().strip(),
+        'mark.saturnNav': (ROOT/'Zirmeto/Resources/Brand/saturn-nav.svg').read_text().strip(),
     }
 
 
@@ -43,9 +43,9 @@ def render(template, entries, tokens_doc=None, raw_marks=None):
 
 
 def bundle(output):
-    template = (ROOT/'Cassini/Resources/Cassini.html').read_text()
-    entries = json.loads((ROOT/'Cassini/Resources/UX/strings.json').read_text())['entries']
-    tokens_doc = json.loads((ROOT/'Cassini/Resources/Brand/tokens.json').read_text())
+    template = (ROOT/'Zirmeto/Resources/Zirmeto.html').read_text()
+    entries = json.loads((ROOT/'Zirmeto/Resources/UX/strings.json').read_text())['entries']
+    tokens_doc = json.loads((ROOT/'Zirmeto/Resources/Brand/tokens.json').read_text())
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(render(template, entries, tokens_doc, mark_values()))
 

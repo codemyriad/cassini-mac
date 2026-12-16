@@ -1,8 +1,8 @@
 # Library search
 
-`CassiniSearch` builds an FTS5 index from read-only `LibraryScanner` snapshots.
+`ZirmetoSearch` builds an FTS5 index from read-only `LibraryScanner` snapshots.
 Production stores `MeetingSearch-v1/transcripts.sqlite` under the app's sandbox
-Caches directory. It never writes an index into Music/Cassini. Fixture app runs
+Caches directory. It never writes an index into Music/Zirmeto. Fixture app runs
 use a separate private temporary cache. No audio decoding, devices or network
 access are involved in indexing.
 
@@ -61,6 +61,6 @@ cache, outside the Library.
 
 `SemanticRuntimeTests` exercises the real pinned runtime with synthetic offline
 ONNX graphs. To also check a pre-downloaded desktop bundle, set
-`CASSINI_SEMANTIC_MODEL` to its app-data root and `CASSINI_PIPELINE_ASSETS` to the
+`ZIRMETO_SEMANTIC_MODEL` to its app-data root and `ZIRMETO_PIPELINE_ASSETS` to the
 directory containing `libonnxruntime.1.23.2.dylib`. The build-only
-`cassini-model-fetch --output APP_DATA --semantic-search` command can prepare it.
+`zirmeto-model-fetch --output APP_DATA --semantic-search` command can prepare it.

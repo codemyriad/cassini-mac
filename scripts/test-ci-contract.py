@@ -45,16 +45,16 @@ class Selection(unittest.TestCase):
         # Imported helpers must also select the real browser consumer on their
         # own, without relying on a workflow edit to select every area.
         self.assertTrue(changes.select('pull_request','base',PATHS,['scripts/wait-for-change.mjs'])['browser_setup'])
-        for source in ['Cassini/Transcription/TranscriptionQueue.swift','Cassini/Cassini.entitlements','Cassini/Info.plist']:
+        for source in ['Zirmeto/Transcription/TranscriptionQueue.swift','Zirmeto/Zirmeto.entitlements','Zirmeto/Info.plist']:
             self.assertTrue(changes.select('pull_request','base',PATHS,[source])['whistle'])
 
     def test_spectrogram_analysis_admission_and_fixture_changes_run_native_boards(self):
-        for path in ['Sources/CassiniSpectrogram/Spectrum.swift', 'Sources/CassiniRecording/RecordingSink.swift',
-                     'Sources/CassiniBrowserControl/OwnedBrowserCapture.swift',
-                     'Sources/CassiniBrowserControl/StagedNativeWriter.swift',
-                     'Sources/CassiniBrowserControl/CaptureInputLifecycle.swift',
-                     'Tests/CassiniRecordingTests/SpectrogramFixtureClock.swift',
-                     'Tests/CassiniRecordingTests/SpectrogramFixtureClockTests.swift']:
+        for path in ['Sources/ZirmetoSpectrogram/Spectrum.swift', 'Sources/ZirmetoRecording/RecordingSink.swift',
+                     'Sources/ZirmetoBrowserControl/OwnedBrowserCapture.swift',
+                     'Sources/ZirmetoBrowserControl/StagedNativeWriter.swift',
+                     'Sources/ZirmetoBrowserControl/CaptureInputLifecycle.swift',
+                     'Tests/ZirmetoRecordingTests/SpectrogramFixtureClock.swift',
+                     'Tests/ZirmetoRecordingTests/SpectrogramFixtureClockTests.swift']:
             with self.subTest(path=path):
                 self.assertTrue(changes.select('pull_request','base',PATHS,[path])['boards'])
 
@@ -79,7 +79,7 @@ class Selection(unittest.TestCase):
         self.assertFalse(any(changes.select('pull_request', 'base', PATHS, ['README.md']).values()))
 
     def test_shared_dependency_or_ci_change_runs_everything(self):
-        for name in ['.github/actions/ci-products/action.yml', 'scripts/ci-select-xcode.sh', 'scripts/ci-test-xcode.py', 'Sources/CassiniKit/Reader.swift', 'Tests/CassiniPlaybackTests/Seek.swift']:
+        for name in ['.github/actions/ci-products/action.yml', 'scripts/ci-select-xcode.sh', 'scripts/ci-test-xcode.py', 'Sources/ZirmetoKit/Reader.swift', 'Tests/ZirmetoPlaybackTests/Seek.swift']:
             self.assertTrue(all(changes.select('pull_request', 'base', PATHS, [name]).values()))
 
 
@@ -314,7 +314,7 @@ class NativeSpectrogramScheduling(unittest.TestCase):
         self.assertNotIn('Filter and export control regressions', boards)
         self.assertNotIn('Speaker and meeting regressions', boards)
         self.assertIn('needs: [build]\n',boards)
-        self.assertIn('TEST_RUNNER_CASSINI_SCREENSHOT_SCHEME: dark',boards)
+        self.assertIn('TEST_RUNNER_ZIRMETO_SCREENSHOT_SCHEME: dark',boards)
         self.assertIn('--dark build/ux-attachments-dark',boards)
         self.assertNotIn('test-spectrogram-app.py',boards)
         self.assertNotIn("release: 'true'",boards)
@@ -335,10 +335,10 @@ class NativeSpectrogramScheduling(unittest.TestCase):
         self.assertNotIn('needs: [spectrogram]',diagnostics)
         # Routing is useless if the entry point or CPU instrumentation still
         # rejects the newly qualified host. Normal app measurement stays unchanged.
-        for source in ['Spikes/Spectrogram/main.swift','Spikes/Spectrogram/Probe.swift','Cassini/Recording/RecordingSpectrogram.swift']:
+        for source in ['Spikes/Spectrogram/main.swift','Spikes/Spectrogram/Probe.swift','Zirmeto/Recording/RecordingSpectrogram.swift']:
             self.assertIn('SpectrogramFixtureHost.current',(ROOT/source).read_text(),source)
         self.assertIn("Spikes/Spectrogram/Host.swift",(ROOT/'scripts/build-spectrogram-probe.py').read_text())
-        for source in ['Cassini/Theme/CassiniTheme.swift','Cassini/Theme/CassiniTokens.swift']:
+        for source in ['Zirmeto/Theme/ZirmetoTheme.swift','Zirmeto/Theme/ZirmetoTokens.swift']:
             self.assertIn(source,(ROOT/'scripts/build-spectrogram-probe.py').read_text(),source)
         # Keep every production proof exactly once, including the motion XCTest
         # driver supplied by Debug products and the same-build optimized objects.
@@ -385,7 +385,7 @@ class NativeSpectrogramScheduling(unittest.TestCase):
     def _missing_probe_app_types(cls, probe_app_sources, extra_source_overrides=None):
         overrides = extra_source_overrides or {}
         type_defs = {}
-        for path in sorted((ROOT/'Cassini').rglob('*.swift')):
+        for path in sorted((ROOT/'Zirmeto').rglob('*.swift')):
             rel = path.relative_to(ROOT).as_posix()
             clean = cls._strip_swift_for_probe(overrides.get(rel, path.read_text()))
             for match in re.finditer(
@@ -407,14 +407,14 @@ class NativeSpectrogramScheduling(unittest.TestCase):
 
     def test_spectrogram_probe_includes_all_referenced_app_target_types(self):
         probe_script = (ROOT/'scripts/build-spectrogram-probe.py').read_text()
-        probe_app_sources = re.findall(r"ROOT/'(Cassini/[^']+\.swift)'", probe_script)
-        self.assertIn('Cassini/Recording/RecordingSpectrogram.swift', probe_app_sources)
+        probe_app_sources = re.findall(r"ROOT/'(Zirmeto/[^']+\.swift)'", probe_script)
+        self.assertIn('Zirmeto/Recording/RecordingSpectrogram.swift', probe_app_sources)
         self.assertEqual(self._missing_probe_app_types(probe_app_sources), {})
-        without_theme = [s for s in probe_app_sources if s != 'Cassini/Theme/CassiniTheme.swift']
-        self.assertIn('CassiniTheme', self._missing_probe_app_types(without_theme).get('Cassini/Recording/RecordingSpectrogram.swift', {}))
-        without_tokens = [s for s in probe_app_sources if s != 'Cassini/Theme/CassiniTokens.swift']
-        wired_theme = {'Cassini/Theme/CassiniTheme.swift': 'enum CassiniTheme { static let c = CassiniTokens.record }'}
-        self.assertIn('CassiniTokens', self._missing_probe_app_types(without_tokens, wired_theme).get('Cassini/Theme/CassiniTheme.swift', {}))
+        without_theme = [s for s in probe_app_sources if s != 'Zirmeto/Theme/ZirmetoTheme.swift']
+        self.assertIn('ZirmetoTheme', self._missing_probe_app_types(without_theme).get('Zirmeto/Recording/RecordingSpectrogram.swift', {}))
+        without_tokens = [s for s in probe_app_sources if s != 'Zirmeto/Theme/ZirmetoTokens.swift']
+        wired_theme = {'Zirmeto/Theme/ZirmetoTheme.swift': 'enum ZirmetoTheme { static let c = ZirmetoTokens.record }'}
+        self.assertIn('ZirmetoTokens', self._missing_probe_app_types(without_tokens, wired_theme).get('Zirmeto/Theme/ZirmetoTheme.swift', {}))
 
     @staticmethod
     def _unconfigured_native_me_owners(src):
@@ -535,11 +535,11 @@ class FoldedJobs(unittest.TestCase):
         self.assertEqual(self.CI.count('--filter ' + bookmark + '\n'), 2)
         self.assertIn("--filter 'Library|SearchTests' --skip " + bookmark, kit)
         library_step = kit[kit.index("    - name: Golden vectors and read-only Library tests"): ]
-        self.assertIn("CASSINI_OPUS_ASSETS: ${{ github.workspace }}/build/Opus", library_step)
-        self.assertIn("CASSINI_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases", library_step)
+        self.assertIn("ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus", library_step)
+        self.assertIn("ZIRMETO_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases", library_step)
         for suite in ['ModelDownloaderTests', 'ModelSupersessionTests', bookmark,
-                      'ModelManifestTests', 'D52WorstCaseRecordTests', 'CassiniLibraryTests.GoldenTests',
-                      'CassiniSearchTests.SearchTests', 'SharedPlacementTests.testCleanFolders']:
+                      'ModelManifestTests', 'D52WorstCaseRecordTests', 'ZirmetoLibraryTests.GoldenTests',
+                      'ZirmetoSearchTests.SearchTests', 'SharedPlacementTests.testCleanFolders']:
             # Exactly one full-suite partition admits each example, including the real OS test.
             admitted = [bool(re.search(model_filter, suite)), not bool(re.search(native_skip, suite)),
                         suite == bookmark, bool(re.search('Library|SearchTests', suite)) and suite != bookmark,
@@ -547,8 +547,8 @@ class FoldedJobs(unittest.TestCase):
             self.assertEqual(sum(admitted), 1, suite)
         for suite in ['ModelDownloaderTests', 'ModelSupersessionTests']:
             self.assertRegex(suite, model_filter)
-        for suite in ['ModelManifestTests', 'D52WorstCaseRecordTests', 'CassiniLibraryTests.GoldenTests',
-                      'CassiniSearchTests.SearchTests', 'SharedPlacementTests.testCleanFolders']:
+        for suite in ['ModelManifestTests', 'D52WorstCaseRecordTests', 'ZirmetoLibraryTests.GoldenTests',
+                      'ZirmetoSearchTests.SearchTests', 'SharedPlacementTests.testCleanFolders']:
             self.assertNotRegex(suite, model_filter)
         # Separate logs/stacks stay inside the single recursively uploaded artifact.
         self.assertIn('path: build/unit-tests\n', kit)
@@ -559,8 +559,8 @@ class FoldedJobs(unittest.TestCase):
         test = kit[kit.index('- name: Test\n'):kit.index('python3 scripts/run-swift-tests.py')]
         self.assertIn('-- swift test --skip-build',kit)
         self.assertIn('name: unit-tests-and-stacks',kit)
-        self.assertIn('CASSINI_OPUS_ASSETS: ${{ github.workspace }}/build/Opus', test)
-        self.assertIn('CASSINI_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases', test)
+        self.assertIn('ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus', test)
+        self.assertIn('ZIRMETO_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases', test)
         self.assertIn('python3 scripts/check-export-reference.py build/format-reference build/export-cases', kit)
 
     def test_window_captures_run_before_the_display_mode_changes(self):
@@ -575,9 +575,9 @@ class FoldedJobs(unittest.TestCase):
     def test_window_screenshots_scope_to_window_suite_and_bound_png_exports(self):
         shot = (ROOT/'.github/workflows/ux-shot.yml').read_text()
         # Both phases must scope xcodebuild to WindowScreenshots so unrelated suites
-        # in CassiniWindowScreenshots (such as Beta 19 acceptance tests) do not run here.
+        # in ZirmetoWindowScreenshots (such as Beta 19 acceptance tests) do not run here.
         self.assertEqual(shot.count('xcodebuild test-without-building '), 2)
-        self.assertEqual(shot.count('-only-testing:CassiniWindowScreenshots/WindowScreenshots'), 2)
+        self.assertEqual(shot.count('-only-testing:ZirmetoWindowScreenshots/WindowScreenshots'), 2)
         # Exporting PNGs, checking them, and cleaning DerivedData must not wait on
         # the shared host compiler lock (ci-heavy.py), and PNG exports are time-bounded
         # so a failed capture cannot starve the board-size phase.
@@ -646,8 +646,8 @@ class RentedRunnerRouting(unittest.TestCase):
 
     def test_screenshot_derived_data_is_job_owned_and_cleaned_around_artifacts(self):
         shot=(ROOT/'.github/workflows/ux-shot.yml').read_text()
-        self.assertEqual(shot.count('-derivedDataPath "$RUNNER_TEMP/cassini-window-screenshots-derived-data"'),2)
-        self.assertEqual(shot.count('run: rm -rf -- "$RUNNER_TEMP/cassini-window-screenshots-derived-data"'),2)
+        self.assertEqual(shot.count('-derivedDataPath "$RUNNER_TEMP/zirmeto-window-screenshots-derived-data"'),2)
+        self.assertEqual(shot.count('run: rm -rf -- "$RUNNER_TEMP/zirmeto-window-screenshots-derived-data"'),2)
         self.assertLess(shot.index('- name: Clean interrupted screenshot DerivedData'),shot.index('- uses: actions/checkout'))
         cleanup=shot.index('- name: Clean screenshot DerivedData after artifact upload')
         self.assertGreater(cleanup,shot.rindex('- uses: actions/upload-artifact'))
@@ -657,7 +657,7 @@ class RentedRunnerRouting(unittest.TestCase):
         producer=(ROOT/'.github/workflows/ci-build.yml').read_text()
         action=(ROOT/'.github/actions/ci-products/action.yml').read_text()
         # The producer names its row's architecture for the compiler and for the packed identity.
-        self.assertIn('      CASSINI_CI_ARCH: ${{ matrix.arch }}\n',producer)
+        self.assertIn('      ZIRMETO_CI_ARCH: ${{ matrix.arch }}\n',producer)
         self.assertIn('run: swift build --build-tests --arch ${{ matrix.arch }}\n',producer)
         self.assertEqual(producer.count('swift build'),1)
         # Restoring picks the same name and proves the machine executes it before any download.
@@ -666,10 +666,10 @@ class RentedRunnerRouting(unittest.TestCase):
         self.assertLess(action.index('scripts/ci-product-arch.sh'),action.index('actions/download-artifact'))
         # Every routed consumer of x86_64 products runs each of its own steps as x86_64.
         package=ci_job('package_tests')
-        self.assertIn('      CASSINI_CI_ARCH: x86_64\n',package)
+        self.assertIn('      ZIRMETO_CI_ARCH: x86_64\n',package)
         self.assertIn('    defaults:\n      run:\n        shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" arch -x86_64 /bin/bash --noprofile --norc -eo pipefail {0}\n',package)
         worker=self.worker()
-        self.assertIn('      CASSINI_CI_ARCH: ${{ matrix.arch }}\n',worker)
+        self.assertIn('      ZIRMETO_CI_ARCH: ${{ matrix.arch }}\n',worker)
         self.assertIn('    defaults:\n      run:\n        shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" arch -${{ matrix.arch }} /bin/bash --noprofile --norc -eo pipefail {0}\n',worker)
         for job in [package,worker]:
             self.assertNotRegex(job,r'(?m)^\s+shell: (?!python3 "\$\{\{ github\.workspace \}\}/scripts/ci-heavy\.py" arch -)','no step may leave the product architecture')
@@ -684,7 +684,7 @@ class RentedRunnerRouting(unittest.TestCase):
         rented=worker[worker.index(marker):];rented=rented[:rented.index('\n    - ',1)]
         self.assertIn('ln -sf "$(xcrun -f python3)" "$RUNNER_TEMP/python/python3"\n',rented)
         self.assertIn('echo "$RUNNER_TEMP/python" >> "$GITHUB_PATH"',rented)
-        check='''    - run: test "$(python3 -c 'import platform; print(platform.machine())')" = "$CASSINI_CI_ARCH"\n'''
+        check='''    - run: test "$(python3 -c 'import platform; print(platform.machine())')" = "$ZIRMETO_CI_ARCH"\n'''
         self.assertLess(worker.index(marker),worker.index(check))
         self.assertLess(worker.index(check),worker.index('scripts/test-whistle-worker.py'))
         # The artifact names of the Intel reports are unchanged.
@@ -698,7 +698,7 @@ class RentedRunnerRouting(unittest.TestCase):
             body=(ROOT/'.github/workflows'/name).read_text().split('\n  parakeet:\n' if name == 'ux-parakeet.yml' else '  setup:',1)[1]
             self.assertIn('runner: [macos-15, macos-15-intel]\n',body)
             self.assertIn('runs-on: ${{ matrix.runner }}\n',body)
-            self.assertNotIn('CASSINI_CI_ARCH',body)
+            self.assertNotIn('ZIRMETO_CI_ARCH',body)
             # Their hosted Intel row compiles SwiftPM itself after a rented Mac built the products.
             job=body[body.index('runner: [macos-15, macos-15-intel]'):]
             self.assertEqual(re.search(r'(?m)^    timeout-minutes: (\d+)$',job).group(1),'25',name)
@@ -769,7 +769,7 @@ class RentedRunnerRouting(unittest.TestCase):
         self.assertIn('ln -sf "$(xcrun -f python3)"',runtime)
         browser=(ROOT/'.github/workflows/ux-browser-setup.yml').read_text()
         control,setup=browser.split('  control:',1)[1].split('  setup:',1)
-        for marker in ["--filter 'CassiniBrowserControlTests|CassiniBrowserSetupTests|CassiniSpectrogramTests'",
+        for marker in ["--filter 'ZirmetoBrowserControlTests|ZirmetoBrowserSetupTests|ZirmetoSpectrogramTests'",
                        'conformance/check-call-lifecycle.py','conformance/control/run.py']:
             self.assertEqual(browser.count(marker),1)
             self.assertIn(marker,control)
@@ -782,7 +782,7 @@ class RentedRunnerRouting(unittest.TestCase):
         self.assertIn('python3 -m venv "$RUNNER_TEMP/conformance-python"',kit)
         self.assertEqual("runner.environment == 'github-hosted'",step_condition(kit,'- uses: actions/setup-python'))
         for job in [runtime,control]:
-            self.assertIn('CASSINI_CI_ARCH: ${{ matrix.arch }}',job)
+            self.assertIn('ZIRMETO_CI_ARCH: ${{ matrix.arch }}',job)
             self.assertIn('shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" arch -${{ matrix.arch }} /bin/bash --noprofile --norc -eo pipefail {0}',job)
             self.assertEqual(re.findall(r'- runner: (\S+)\n\s+arch: (\S+)',job),
                              [('macos-15','arm64'),('macos-15-intel','x86_64')])
@@ -851,7 +851,7 @@ class ProductArchitecture(unittest.TestCase):
     def environment(self,machine,requested,sudo,output,log):
         env=dict(PATH=str(self.bin)+':/usr/bin:/bin',GITHUB_OUTPUT=str(output),FAKE_MACHINE=machine,FAKE_STATE=str(self.state),
                  FAKE_SUDO=sudo,FAKE_SUDO_LOG=str(log),CI_ROSETTA_LOCK=str(self.root/'install.lock'),FAKE_RELEASE=str(self.root/'release'))
-        if requested is not None:env['CASSINI_CI_ARCH']=requested
+        if requested is not None:env['ZIRMETO_CI_ARCH']=requested
         return env
 
     def test_two_runners_of_one_mac_install_once_and_both_continue(self):
@@ -917,7 +917,7 @@ class ProductArchitecture(unittest.TestCase):
             with self.subTest(name=name):
                 result,output,installs=self.run_script('arm64',name,translation=True)
                 self.assertEqual((result.returncode,output,installs),(1,'',0))
-                self.assertIn('Unsupported CASSINI_CI_ARCH',result.stderr)
+                self.assertIn('Unsupported ZIRMETO_CI_ARCH',result.stderr)
 
 
 class Transport(unittest.TestCase):
@@ -927,11 +927,11 @@ class Transport(unittest.TestCase):
         self.patch = patch.object(products, 'ROOT', self.root); self.patch.start()
         self.identity = dict(kind='swiftpm', commit='a'*40, arch='arm64', xcode='Xcode 16.4', pins={},workspace=str(self.root))
         self.identity_patch = patch.object(products, 'identity', return_value=self.identity); self.identity_patch.start()
-        arch = patch.dict(os.environ, CASSINI_CI_ARCH='arm64'); arch.start(); self.addCleanup(arch.stop)
+        arch = patch.dict(os.environ, ZIRMETO_CI_ARCH='arm64'); arch.start(); self.addCleanup(arch.stop)
         folder = self.root/'.build/arm64/debug'; folder.mkdir(parents=True)
         self.macho = self.thin(0x0100000c)
         self.executable = folder/'worker'; self.executable.write_bytes(self.macho); self.executable.chmod(0o755)
-        self.tests = folder/'CassiniKitPackageTests.xctest/Contents/MacOS/CassiniKitPackageTests'
+        self.tests = folder/'ZirmetoKitPackageTests.xctest/Contents/MacOS/ZirmetoKitPackageTests'
         self.tests.parent.mkdir(parents=True); self.tests.write_bytes(self.macho)
         (self.root/'.build/debug').symlink_to('arm64/debug')
         self.output = self.root/'upload'
@@ -951,7 +951,7 @@ class Transport(unittest.TestCase):
         (source/'pins.json').write_text('{"version":"old"}')
         (source/'unsigned-sha256.json').write_text('{}')
         destination=self.root/'staged'
-        with patch.dict(os.environ,CASSINI_CI_ASSETS=str(self.root/'assets')):
+        with patch.dict(os.environ,ZIRMETO_CI_ASSETS=str(self.root/'assets')):
             with self.assertRaisesRegex(ValueError,'Opus pin mismatch'):
                 products.stage_assets('Opus',destination)
             self.assertFalse(destination.exists())
@@ -979,13 +979,13 @@ class Transport(unittest.TestCase):
                 build.assert_called_once_with(['swift','build','--build-tests','--arch','arm64'],cwd=self.root,check=True)
             # A rented Mac compiles the job's architecture, not its own, and checks the result.
             intel,arm=self.thin(0x01000007),self.macho
-            with patch.dict(os.environ,CASSINI_CI_ARCH='x86_64'),patch.object(products,'identity',return_value={**consumer,'arch':'x86_64'}):
+            with patch.dict(os.environ,ZIRMETO_CI_ARCH='x86_64'),patch.object(products,'identity',return_value={**consumer,'arch':'x86_64'}):
                 (self.output/'swiftpm.json').write_text(json.dumps({**json.loads((self.output/'swiftpm.json').read_text()),'arch':'x86_64'}))
                 self.executable.write_bytes(intel);self.tests.write_bytes(intel)
                 with patch.object(products.subprocess, 'run') as build:
                     products.restore('swiftpm', self.output)
                     build.assert_called_once_with(['swift','build','--build-tests','--arch','x86_64'],cwd=self.root,check=True)
-                for worker,tests,message in [(arm,intel,'worker is arm64, not x86_64'),(intel,arm,'CassiniKitPackageTests is arm64, not x86_64')]:
+                for worker,tests,message in [(arm,intel,'worker is arm64, not x86_64'),(intel,arm,'ZirmetoKitPackageTests is arm64, not x86_64')]:
                     self.executable.write_bytes(worker);self.tests.write_bytes(tests)
                     with patch.object(products.subprocess, 'run'):
                         with self.assertRaisesRegex(ValueError,message): products.restore('swiftpm', self.output)
@@ -1025,10 +1025,10 @@ class Transport(unittest.TestCase):
             products.pack('swiftpm',self.output)
 
     def test_swiftpm_identity_uses_the_named_architecture_not_the_interpreters(self):
-        with patch.dict(os.environ,CASSINI_CI_ARCH='x86_64'):self.assertEqual(products.product_arch(),'x86_64')
-        with patch.dict(os.environ,CASSINI_CI_ARCH='arm64'):self.assertEqual(products.product_arch(),'arm64')
-        with patch.dict(os.environ,CASSINI_CI_ARCH=''):self.assertEqual(products.product_arch(),os.uname().machine)
-        with patch.dict(os.environ,CASSINI_CI_ARCH='universal'):
+        with patch.dict(os.environ,ZIRMETO_CI_ARCH='x86_64'):self.assertEqual(products.product_arch(),'x86_64')
+        with patch.dict(os.environ,ZIRMETO_CI_ARCH='arm64'):self.assertEqual(products.product_arch(),'arm64')
+        with patch.dict(os.environ,ZIRMETO_CI_ARCH=''):self.assertEqual(products.product_arch(),os.uname().machine)
+        with patch.dict(os.environ,ZIRMETO_CI_ARCH='universal'):
             with self.assertRaisesRegex(ValueError,'Unsupported product architecture'):products.product_arch()
 
     def test_packing_rejects_products_of_another_architecture(self):
@@ -1046,7 +1046,7 @@ class Transport(unittest.TestCase):
                 if test is None: self.tests.unlink()
                 else: self.tests.write_bytes(test)
                 shutil.rmtree(self.output,ignore_errors=True)
-                with patch.dict(os.environ,CASSINI_CI_ARCH=named),patch.object(products,'identity',side_effect=lambda kind:{**self.identity,'arch':products.product_arch()}):
+                with patch.dict(os.environ,ZIRMETO_CI_ARCH=named),patch.object(products,'identity',side_effect=lambda kind:{**self.identity,'arch':products.product_arch()}):
                     if accepted:
                         products.pack('swiftpm',self.output)
                         self.assertEqual(json.loads((self.output/'swiftpm.json').read_text())['arch'],named)
@@ -1151,10 +1151,10 @@ class ReleaseArchitecture(unittest.TestCase):
         self.root=Path(self.temp.name).resolve()
         self.folder=self.root/'build/Build/Products/Release'
         self.output=self.root/'upload'
-        self.paths=[self.folder/'Cassini.app/Contents/MacOS/Cassini',
+        self.paths=[self.folder/'Zirmeto.app/Contents/MacOS/Zirmeto',
                     *[self.folder/(name+'.o') for name in products.RELEASE_SDK_OBJECTS],
-                    self.folder/'Cassini.app/Contents/Frameworks/Engine.framework/Versions/A/Engine',
-                    self.folder/'Cassini.app/Contents/Resources/libengine.dylib',
+                    self.folder/'Zirmeto.app/Contents/Frameworks/Engine.framework/Versions/A/Engine',
+                    self.folder/'Zirmeto.app/Contents/Resources/libengine.dylib',
                     self.folder/'libstatic.a']
         self.identity={'kind':'release','commit':'a'*40,'arch':'universal','xcode':'Xcode 16.4','pins':{}}
         for target,attribute,value in [(products,'ROOT',self.root),(products,'identity',None)]:
@@ -1167,10 +1167,10 @@ class ReleaseArchitecture(unittest.TestCase):
     def reset_products(self):
         for path in self.paths:
             path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(self.BOTH)
-        script=self.folder/'Cassini.app/Contents/Resources/script'
+        script=self.folder/'Zirmeto.app/Contents/Resources/script'
         script.write_text('#!/bin/sh\nexit 0\n');script.chmod(0o755)
         alias=self.folder/'engine-link'
-        if not alias.exists():alias.symlink_to('Cassini.app/Contents/Resources/libengine.dylib')
+        if not alias.exists():alias.symlink_to('Zirmeto.app/Contents/Resources/libengine.dylib')
 
     def slices(self,command,text):
         self.assertEqual(command[:3],['xcrun','lipo','-archs']);self.assertTrue(text)
@@ -1322,7 +1322,7 @@ class ReleaseOffTheCriticalPath(unittest.TestCase):
         self.assertIn('pack release', release)
         self.assertIn('command -v xcodegen >/dev/null 2>&1 || brew install xcodegen', release)
         self.assertIn('scripts/package-release.py', release)
-        self.assertIn('name: Cassini-${{ github.sha }}', release)
+        self.assertIn('name: Zirmeto-${{ github.sha }}', release)
         self.assertIn("assets: 'true'", release); self.assertIn("runtime: 'true'", release)
 
     def test_release_consumers_wait_for_the_release_build(self):
@@ -1331,7 +1331,7 @@ class ReleaseOffTheCriticalPath(unittest.TestCase):
         self.assertIn('needs: [changes, build]', jobs['build_release'])
         self.assertIn("needs.changes.outputs.release_build == 'true'", jobs['build_release'])
         self.assertIn('uses: ./.github/workflows/ci-build-release.yml', jobs['build_release'])
-        self.assertIn('scripts/check-parakeet-bundle.py build/Build/Products/Release/Cassini.app',
+        self.assertIn('scripts/check-parakeet-bundle.py build/Build/Products/Release/Zirmeto.app',
                       (self.WORKFLOWS/'ci-build-release.yml').read_text())
         waiting = {name for name, body in jobs.items() if 'build_release' in body and name != 'build_release'}
         self.assertEqual(waiting, {'parakeet', 'spectrogram'})
@@ -1352,7 +1352,7 @@ class ReleaseOffTheCriticalPath(unittest.TestCase):
 
     def test_no_workflow_publishes_a_github_release(self):
         # D58.4: a GitHub release carries only the exact QA-passed, notarized DMG that
-        # publish-release.py put on cassini.talk, attached by hand. No workflow starts on a tag
+        # publish-release.py put on zirmeto.talk, attached by hand. No workflow starts on a tag
         # or creates, edits or uploads to a release, so a CI build can never land on one.
         for workflow in self.WORKFLOWS.glob('*.yml'):
             with self.subTest(workflow=workflow.name):
@@ -1686,7 +1686,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
             self.assertEqual(parsed_ui['release_build'], 'false')
 
     def test_pr_push_runs_at_most_four_macos_jobs_and_main_push_adds_release_and_boards_baseline(self):
-        pr_all = self.active_ci_jobs('pull_request', ['Sources/CassiniKit/Reader.swift'])
+        pr_all = self.active_ci_jobs('pull_request', ['Sources/ZirmetoKit/Reader.swift'])
         self.assertEqual(pr_all, ['build:arm64', 'kit', 'ux_workers', 'ux_app'])
         self.assertLessEqual(len(pr_all), 4)
 
@@ -1694,7 +1694,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
         self.assertEqual(pr_docs, ['build:arm64', 'kit', 'ux_app'])
         self.assertLessEqual(len(pr_docs), 4)
 
-        for changed in [['Sources/CassiniKit/Reader.swift'], ['README.md']]:
+        for changed in [['Sources/ZirmetoKit/Reader.swift'], ['README.md']]:
             for release_failed in [False, True]:
                 with self.subTest(ui_shots_changed=changed, release_failed=release_failed):
                     pr_ui_shots = self.active_ci_jobs('pull_request', changed, labels=('ui-shots',), release_failed=release_failed)
@@ -1761,7 +1761,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
         self.assertIn('env -u GITHUB_STEP_SUMMARY "$RUNNER_TEMP/pr-shots-venv/bin/python3" -I scripts/pr-shots.py --self-test', changes_job)
         self.assertIn('env -u GITHUB_STEP_SUMMARY "$RUNNER_TEMP/pr-shots-venv/bin/python3" -I scripts/test-pr-shots.py', changes_job)
 
-        self.assertNotIn('shots_diff', self.active_ci_jobs('pull_request', ['Cassini/Library/LibraryView.swift'], include_ubuntu=True))
+        self.assertNotIn('shots_diff', self.active_ci_jobs('pull_request', ['Zirmeto/Library/LibraryView.swift'], include_ubuntu=True))
         self.assertIn('shots_diff', self.active_ci_jobs('pull_request', ['README.md'], labels=('ui-shots',), include_ubuntu=True))
         self.assertIn('shots_diff', self.active_ci_jobs('pull_request', ['README.md'], labels=('ui-shots',), release_failed=True, include_ubuntu=True))
         self.assertNotIn('shots_diff', self.active_ci_jobs('pull_request', ['README.md'], labels=('ui-shots',), boards_failed=True, include_ubuntu=True))
@@ -1775,7 +1775,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
         smoke = ci_job('ux_app')
         self.assertIn('vars.CM_MAC_RUNNER', workers)
         self.assertIn("|| 'macos-15' }}", workers)
-        self.assertIn('CASSINI_CI_ARCH: arm64', workers)
+        self.assertIn('ZIRMETO_CI_ARCH: arm64', workers)
         self.assertIn('shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" arch -arm64 /bin/bash --noprofile --norc -eo pipefail {0}', workers)
         for marker in [
             'scripts/check-ux-copy.py',
@@ -1789,17 +1789,17 @@ class PullRequestFourJobBudget(unittest.TestCase):
             'scripts/test-whistle-worker.py',
             "Parakeet|ProgressTests",
             'scripts/test-parakeet-worker.py',
-            "CassiniBrowserControlTests|CassiniBrowserSetupTests|CassiniSpectrogramTests",
+            "ZirmetoBrowserControlTests|ZirmetoBrowserSetupTests|ZirmetoSpectrogramTests",
             'browser-protocol/conformance/check-call-lifecycle.py',
-            'browser-protocol/conformance/control/run.py .build/debug/cassini-control-host',
+            'browser-protocol/conformance/control/run.py .build/debug/zirmeto-control-host',
         ]:
             with self.subTest(worker_marker=marker):
                 self.assertIn(marker, workers)
 
         self.assertIn('runs-on: macos-15\n', smoke)
         self.assertNotIn('vars.CM_MAC', smoke)
-        self.assertIn('ditto build/Build/Products/Debug/Cassini.app "$RUNNER_TEMP/clean-Debug-Cassini.app"', smoke)
-        self.assertEqual(smoke.count('ditto "$RUNNER_TEMP/clean-Debug-Cassini.app" build/Build/Products/Debug/Cassini.app'), 4)
+        self.assertIn('ditto build/Build/Products/Debug/Zirmeto.app "$RUNNER_TEMP/clean-Debug-Zirmeto.app"', smoke)
+        self.assertEqual(smoke.count('ditto "$RUNNER_TEMP/clean-Debug-Zirmeto.app" build/Build/Products/Debug/Zirmeto.app'), 4)
         for marker in [
             'scripts/run-native-ci.py --mode sink-only',
             'scripts/test-search-app.py',
@@ -1825,7 +1825,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
     def test_perf_gate_is_wired_only_for_nightly_dispatch_and_full_ci(self):
         ci_text = (ROOT / '.github/workflows/ci.yml').read_text()
         self.assertIn(
-            "CASSINI_PERF_GATE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '' }}",
+            "ZIRMETO_PERF_GATE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '' }}",
             ci_text.split('\njobs:\n', 1)[0],
         )
         kit = ci_job('kit')
@@ -1835,7 +1835,8 @@ class PullRequestFourJobBudget(unittest.TestCase):
             kit,
         )
         synthetic = (ROOT / 'BrowserExtension/tests/synthetic-capture.mjs').read_text()
-        self.assertNotIn('CASSINI_PERF_GATE', synthetic)
+        self.assertNotIn('ZIRMETO_PERF_GATE', synthetic)
+        self.assertIn('CASSINI_NATIVE_HOST: ${{ github.workspace }}/.build/debug/zirmeto-browser-host', kit)
         self.assertIn('assert.ok(clockError < 400,', synthetic)
 
     def test_labeled_events_isolate_concurrency_and_preserve_complete_job_dag(self):
@@ -1886,11 +1887,11 @@ class PullRequestFourJobBudget(unittest.TestCase):
         # Full DAG contract: unlabeled PR, ui-shots labeled PR, full-ci labeled PR, push, schedule, and
         # workflow_dispatch each run every job they ran before this PR, while unrelated labels skip all jobs.
         self.assertEqual(
-            self.active_ci_jobs('pull_request', ['Sources/CassiniKit/Reader.swift'], action='opened', include_ubuntu=True),
+            self.active_ci_jobs('pull_request', ['Sources/ZirmetoKit/Reader.swift'], action='opened', include_ubuntu=True),
             ['changes', 'build:arm64', 'kit', 'ux_workers', 'ux_app'],
         )
         self.assertEqual(
-            self.active_ci_jobs('pull_request', ['Sources/CassiniKit/Reader.swift'], action='synchronize', include_ubuntu=True),
+            self.active_ci_jobs('pull_request', ['Sources/ZirmetoKit/Reader.swift'], action='synchronize', include_ubuntu=True),
             ['changes', 'build:arm64', 'kit', 'ux_workers', 'ux_app'],
         )
         self.assertEqual(
@@ -1920,7 +1921,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
                 self.assertEqual(
                     self.active_ci_jobs(
                         'pull_request',
-                        ['Sources/CassiniKit/Reader.swift'],
+                        ['Sources/ZirmetoKit/Reader.swift'],
                         labels=(unrelated,),
                         action='labeled',
                         added_label=unrelated,

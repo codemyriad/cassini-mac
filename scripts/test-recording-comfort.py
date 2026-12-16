@@ -13,12 +13,12 @@ parser.add_argument('app', type=Path)
 parser.add_argument('--output', type=Path, required=True)
 args = parser.parse_args()
 hosted = os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
-assert hosted or os.environ.get('CASSINI_LOCAL_WORKFLOW_TESTS') == '1', 'Explicit hosted/local workflow opt-in required'
-environment = dict(os.environ, CASSINI_HOSTED_SCREENSHOTS='1')
+assert hosted or os.environ.get('ZIRMETO_LOCAL_WORKFLOW_TESTS') == '1', 'Explicit hosted/local workflow opt-in required'
+environment = dict(os.environ, ZIRMETO_HOSTED_SCREENSHOTS='1')
 key = str(uuid.uuid4())
-command = [str(args.app.resolve()/'Contents/MacOS/Cassini'), '--recording-comfort-self-test',
-           '--fixture-library-recording', '-CassiniCaptureID', key, '-CassiniSettingsID', key, '-CassiniSilentMicrophone', 'YES',
-           '-CassiniDiskFree', str(20 << 30), '-CassiniDiskTotal', str(100 << 30)]
+command = [str(args.app.resolve()/'Contents/MacOS/Zirmeto'), '--recording-comfort-self-test',
+           '--fixture-library-recording', '-ZirmetoCaptureID', key, '-ZirmetoSettingsID', key, '-ZirmetoSilentMicrophone', 'YES',
+           '-ZirmetoDiskFree', str(20 << 30), '-ZirmetoDiskTotal', str(100 << 30)]
 args.output.mkdir(parents=True, exist_ok=True)
 try:
     result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=45)

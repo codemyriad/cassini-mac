@@ -17,7 +17,7 @@ class HostLock(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.lock = Path(self.temp.name)/'host.lock'
         self.env = dict(os.environ, RUNNER_ENVIRONMENT='self-hosted',
-                        CASSINI_HEAVY_LOCK=str(self.lock), CASSINI_HEAVY_LOCK_HELD='')
+                        ZIRMETO_HEAVY_LOCK=str(self.lock), ZIRMETO_HEAVY_LOCK_HELD='')
 
     def start(self, code, cwd=None, **overrides):
         process = subprocess.Popen([sys.executable, str(ROOT/'scripts/ci-heavy.py'), sys.executable, '-u', '-c', code],
@@ -57,7 +57,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertEqual(process.wait(timeout=10), 0)
 
     def test_shell_holds_ios_flock_until_exit_and_keeps_inode(self):
-        process = self.start('import os,sys; print(os.environ["CASSINI_HEAVY_LOCK_HELD"]); sys.stdin.readline(); sys.exit(37)')
+        process = self.start('import os,sys; print(os.environ["ZIRMETO_HEAVY_LOCK_HELD"]); sys.stdin.readline(); sys.exit(37)')
         self.assertIn('Waiting for shared', process.stdout.readline())
         self.assertEqual(process.stdout.readline().strip(), '1')
         with self.lock.open('a+') as probe:
@@ -83,7 +83,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         with self.lock.open('w+') as owner:
             fcntl.flock(owner, fcntl.LOCK_EX)
             owner.write('iOS owner\n'); owner.flush()
-            process = self.start('print("must not start")', CASSINI_CI_LOCK_SECONDS='1')
+            process = self.start('print("must not start")', ZIRMETO_CI_LOCK_SECONDS='1')
             out, error = process.communicate(timeout=10)
             self.assertNotEqual(process.returncode, 0)
             self.assertNotIn('must not start', out)
@@ -105,7 +105,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertIn('Waiting for shared', process.stdout.readline())
         self.assertEqual(process.stdout.readline().strip(), 'HELD')
         note = self.lock.read_text().strip()
-        self.assertIn('cassini-mac CI build run 12345 (pid ', note)
+        self.assertIn('zirmeto-mac CI build run 12345 (pid ', note)
         process.stdin.write('done\n'); process.stdin.flush()
         self.assertEqual(process.wait(timeout=10), 0)
         self.assertEqual(self.lock.read_text(), '')
@@ -145,7 +145,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 with self.assertRaises(ProcessLookupError): os.kill(child, 0)
 
     def test_hosted_and_nested_shells_pass_through_without_second_lock(self):
-        for overrides in [dict(RUNNER_ENVIRONMENT='github-hosted'), dict(CASSINI_HEAVY_LOCK_HELD='1')]:
+        for overrides in [dict(RUNNER_ENVIRONMENT='github-hosted'), dict(ZIRMETO_HEAVY_LOCK_HELD='1')]:
             process = self.start('print("passed"); raise SystemExit(23)', **overrides)
             self.assertEqual(process.stdout.readline().strip(), 'passed')
             self.assertEqual(process.wait(timeout=10), 23)

@@ -1,4 +1,4 @@
-# Cassini for Mac — Documentation Index
+# Zirmeto for Mac — Documentation Index
 
 Architecture, protocol, UI, CI, and release documentation for `codemyriad/cassini-mac`. Cross-app UX contracts, brand tokens, shared strings, and decision logs live in [`codemyriad/cassini-ux`](https://github.com/codemyriad/cassini-ux).
 

@@ -8,7 +8,7 @@ enum SpectrogramFixtureHost {
         guard environment["GITHUB_ACTIONS"] == "true" else { return false }
         if environment["RUNNER_ENVIRONMENT"] == "github-hosted" { return true }
         return environment["RUNNER_ENVIRONMENT"] == "self-hosted" &&
-            environment["CASSINI_CI_GUI"] == "1" && uid == 503 && consoleUID == uid && aqua
+            environment["ZIRMETO_CI_GUI"] == "1" && uid == 503 && consoleUID == uid && aqua
     }
     static let current: Bool = {
         let environment=ProcessInfo.processInfo.environment

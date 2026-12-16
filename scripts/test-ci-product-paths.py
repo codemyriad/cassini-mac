@@ -65,7 +65,7 @@ def main():
             raise RuntimeError(f'{label}: unexpected exit {result.returncode}; see {evidence/(label+".log")}')
         return result.stdout
 
-    with tempfile.TemporaryDirectory(prefix='cassini-product-paths-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='zirmeto-product-paths-') as temporary:
         folder = Path(temporary).resolve()
         producer, consumer = folder/'producer', folder/'consumer'
         producer.mkdir()

@@ -9,11 +9,11 @@ The runner startup script requires the real console account and waits on display
 readiness events. The job hook checks the session and mutes output. Only one
 runner carries `cm-mac-gui`, preserving the full Actions queue while serializing
 all desktop use. The xcodebuild wrapper shares the existing three heavy slots
-through the allocator's optional `CASSINI_HEAVY_LOCK_ROOT` setting; the default
+through the allocator's optional `ZIRMETO_HEAVY_LOCK_ROOT` setting; the default
 allocator behavior is unchanged.
 
 Build the display helper with `xcrun clang -fobjc-arc -Wall -Werror -framework
-Cocoa -framework CoreGraphics display.m -o cassini-gui-display`. Its private
+Cocoa -framework CoreGraphics display.m -o zirmeto-gui-display`. Its private
 CoreGraphics API must be qualified after OS upgrades; a missing active display
 fails startup instead of accepting a headless session.
 
