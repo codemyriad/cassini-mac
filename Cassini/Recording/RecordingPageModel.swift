@@ -191,6 +191,9 @@ private actor RecordingEdits {
     func changeTitle() {
         title = String(String.UnicodeScalarView(title.unicodeScalars.prefix(500)))
         guard !frozen, !discarded else { return }
+        if meeting.titleIsUntitled && title.trimmingCharacters(in: .whitespacesAndNewlines) == UXText.text("library.untitled") {
+            title = ""
+        }
         // Publish the current user input immediately; persistence is debounced.
         // Older writes cannot replace this value after a later binding update.
         if native { RecordingController.shared.title = displayTitle }

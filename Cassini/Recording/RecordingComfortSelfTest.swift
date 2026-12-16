@@ -70,6 +70,13 @@ import SwiftUI
             var staleSaved = meeting; staleSaved.state.lifecycle = .saved
             RecordingPageModel.reconcile([staleSaved])
             try require(RecordingPageModel.editor(for:meeting) === model,"live ownership beats a stale saved snapshot during editor cleanup")
+            try require(model.native && meeting.titleIsUntitled && model.displayTitle == UXText.text("library.untitled"),"native capture starts with the untitled placeholder")
+            model.title = model.displayTitle
+            model.changeTitle()
+            await RecordingPageModel.flushAll()
+            let unchanged = try JSONSerialization.jsonObject(with:Data(contentsOf:folder.appendingPathComponent("meeting.json"))) as! [String:Any]
+            try require(unchanged["title"] is NSNull && unchanged["titleSource"] as? String == "meeting-window","committing the placeholder leaves automatic titles enabled")
+            model.update(meeting)
             var boundCall = meeting
             boundCall.title = "Browser call title"
             model.update(boundCall)
