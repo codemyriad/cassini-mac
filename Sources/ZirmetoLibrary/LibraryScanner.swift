@@ -475,7 +475,7 @@ extension LibraryScanner {
 
     private static func isValidRecognitionCacheData(_ data: Data) -> Bool {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              (root["format"] as? String) == "cassini.recognition-cache.v2",
+              (root["format"] as? String) == RecognitionCacheFormat.version2,
               let model = root["model"] as? String, !model.isEmpty,
               let segments = root["segments"] as? [String: Any],
               !segments.isEmpty else { return false }

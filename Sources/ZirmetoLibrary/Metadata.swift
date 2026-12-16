@@ -47,7 +47,7 @@ struct AppMetadata: Decodable {
         if ![.queued, .running].contains(transcript.status) { try require(etaMinutes == nil) }
         if let reference = transcript.reference {
             try require(safeBasename(reference.file))
-            try require(reference.kind == "embedded" || (reference.kind == "sidecar" && reference.file == "transcript.json" && reference.format == "cassini.words.v1"))
+            try require(reference.kind == "embedded" || (reference.kind == "sidecar" && reference.file == "transcript.json" && reference.format == ZirmetoReader.wordsFormat))
         }
         if let error {
             try require(!error.id.isEmpty && error.id.first.map { $0 >= "a" && $0 <= "z" } == true && error.id.allSatisfy { $0 >= "a" && $0 <= "z" || $0 >= "0" && $0 <= "9" || $0 == "-" })

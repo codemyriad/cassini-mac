@@ -1836,6 +1836,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
         )
         synthetic = (ROOT / 'BrowserExtension/tests/synthetic-capture.mjs').read_text()
         self.assertNotIn('ZIRMETO_PERF_GATE', synthetic)
+        self.assertIn('CASSINI_NATIVE_HOST: ${{ github.workspace }}/.build/debug/zirmeto-browser-host', kit)
         self.assertIn('assert.ok(clockError < 400,', synthetic)
 
     def test_labeled_events_isolate_concurrency_and_preserve_complete_job_dag(self):

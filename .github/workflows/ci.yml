@@ -185,6 +185,9 @@ jobs:
         node --test scripts/test-native-log-events.mjs
         node scripts/test-extension-native-log.mjs
     - name: Browser capture scenarios
+      # The pinned extension harness still defaults to the previous executable (D-1321).
+      env:
+        CASSINI_NATIVE_HOST: ${{ github.workspace }}/.build/debug/zirmeto-browser-host
       # Includes 45 minutes for the host lock and one minute for cancellation.
       timeout-minutes: 54
       run: |
@@ -394,16 +397,6 @@ jobs:
     - run: test "$RUNNER_ENVIRONMENT" = github-hosted
     - name: Snapshot clean Debug app bundle for isolated smoke phases
       run: ditto build/Build/Products/Debug/Zirmeto.app "$RUNNER_TEMP/clean-Debug-Zirmeto.app"
-    - name: Render D-1319 documentation from the tested Debug app
-      env:
-        ZIRMETO_SCREENSHOT_APP: ${{ github.workspace }}/build/Build/Products/Debug/Zirmeto.app
-        ZIRMETO_SCREENSHOT_OUT_DIR: ${{ github.workspace }}/build/doc-shots
-      run: bash scripts/screenshot-refresh.sh
-    - uses: actions/upload-artifact@v7
-      with:
-        name: doc-shots
-        path: build/doc-shots
-        retention-days: 3
     - name: Recording status observation and immediate Saving feedback without devices
       run: python3 scripts/test-recording-saving.py build/Build/Products/Debug/Zirmeto.app --output build/recording-status/saving-clock.json
     - uses: actions/upload-artifact@v7
@@ -555,6 +548,31 @@ jobs:
           build/browser-capture-app.stderr.txt
           build/local-companion
           build/live-folder
+    - name: Render D-1319 documentation from the tested Debug app
+      if: ${{ !cancelled() }}
+      env:
+        ZIRMETO_SCREENSHOT_DIRECT: '1'
+        ZIRMETO_SCREENSHOT_OUT_DIR: ${{ github.workspace }}/build/doc-shots
+      run: |
+        export ZIRMETO_SCREENSHOT_APP="$RUNNER_TEMP/clean-Debug-Zirmeto.app"
+        bash scripts/screenshot-refresh.sh
+    - uses: actions/upload-artifact@v7
+      if: ${{ !cancelled() }}
+      with:
+        name: doc-shots
+        path: build/doc-shots
+        retention-days: 3
+    - name: Identify failing Debug app frames
+      if: failure()
+      run: |
+        python3 - <<'PY'
+        import json, pathlib
+        for path in pathlib.Path.home().glob("Library/Logs/DiagnosticReports/Zirmeto-*.ips"):
+            data = json.loads(path.read_text().split("\n", 1)[1])
+            for thread in data.get("threads", []):
+                if thread.get("triggered"):
+                    print([f.get("symbol", "") for f in thread["frames"][:25]])
+        PY
   native_sink:
     name: Native recording sink app
     # NSApplication and ScopedBookmarksAgent require a macOS login session.

@@ -114,7 +114,7 @@ enum CodemyriadNamespace {
             // A folder without meeting.json whose transcript.json the Library reads as done
             // (R2.3/R3) keeps those words: the created meeting.json references them.
             if stored == nil, meeting.state.transcript == .done {
-                $0["transcript"] = ["status":"done","reference":["kind":"sidecar","file":"transcript.json","format":"cassini.words.v1"]]
+                $0["transcript"] = ["status":"done","reference":["kind":"sidecar","file":"transcript.json","format":ZirmetoReader.wordsFormat]]
             }
             if let chosen { $0["namePrefix"] = chosen.namePrefix; $0["namePrefixSource"] = chosen.source }
             if needsUntitled {
@@ -129,7 +129,7 @@ enum CodemyriadNamespace {
     /// revision: the caller keeps the original unchanged (byte-for-byte).
     ///
     /// Revision (MAPPING Q9, higher wins): a notes change counts too, since a rebuild takes
-    /// notes from x["gocassini.com"]; notes as the import kept them (`LibraryImport.importedNotes`)
+    /// notes from the original notes extension; notes as the import kept them (`LibraryImport.importedNotes`)
     /// are no change. Each export whose content (meeting copy and notes) differs from the last
     /// one Mac exported takes the next revision above both the original and that baseline; an
     /// export with the same content reuses it, and an unchanged meeting keeps the original.

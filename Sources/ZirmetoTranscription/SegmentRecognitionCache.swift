@@ -12,7 +12,7 @@ import ZirmetoWhistle
 /// on `(modelIdentity, pcmF32Sha256, sampleCount)`. All placement (D55), clamping (G11), presence/ownership
 /// midpoint filtering (D63 #3), and fallback filtering (R71) run strictly at post-Stop finalization.
 public enum SegmentRecognitionCache {
-    public static let format = "cassini.recognition-cache.v2"
+    public static let format = RecognitionCacheFormat.version2
     public static let filename = ".recognition-cache.json"
     public static let maxCacheFileBytes = 16 * 1024 * 1024
     public static let maxCacheSegments = 100_000

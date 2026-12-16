@@ -244,7 +244,7 @@ public enum BulkZipExporter {
             return nil
         }
 
-        let originalNotes = file.manifest?.raw["x"]?["gocassini.com"]?["notes"]
+        let originalNotes = file.manifest?.raw["x"]?[ZirmetoReader.notesNamespace]?["notes"]
         let (_, notesChanged) = CodemyriadNamespace.exportNotes(
             local: CodemyriadNamespace.localNotes(raw),
             original: originalNotes

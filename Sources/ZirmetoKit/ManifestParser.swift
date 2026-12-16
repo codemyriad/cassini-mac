@@ -14,8 +14,8 @@ enum ManifestParser {
 
     static func parse(_ json: JSON, formatMajor: Int) throws -> Manifest {
         guard json.object != nil else { throw ManifestError(message: "the manifest is not a JSON object") }
-        guard json["kind"]?.string == "cassini-portable-meeting" else {
-            throw ManifestError(message: "kind is not cassini-portable-meeting")
+        guard json["kind"]?.string == ZirmetoReader.manifestKind else {
+            throw ManifestError(message: "kind is not \(ZirmetoReader.manifestKind)")
         }
         guard let version = json["version"]?.int else { throw ManifestError(message: "version is missing or not an integer") }
         guard version == formatMajor else {

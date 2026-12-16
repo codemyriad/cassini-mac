@@ -272,7 +272,7 @@ public enum MeetingPresentation {
     /// Meeting data for directly opened files, without an app-owned sidecar.
     public static func external(_ file: ZirmetoFile, url: URL) -> LibraryMeeting {
         let trusted = file.state == .ok
-        let timed = file.transcripts.filter { $0.entry.format == "cassini.words.v1" }
+        let timed = file.transcripts.filter { $0.entry.format == ZirmetoReader.wordsFormat }
         let emptyTimed = trusted && !timed.isEmpty && timed.allSatisfy { $0.load.transcript?.items.isEmpty == true }
         let body = trusted && !emptyTimed ? file.defaultTranscript?.load.transcript : nil
         let status: TranscriptStatus = emptyTimed || file.state == .plainAudio ? .none : (body != nil ? .done : .damaged)

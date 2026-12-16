@@ -33,6 +33,7 @@ public struct ModelPlan: Sendable {
     public var spaceRequired: UInt64 { compressedBytes + rawBytes + (8 << 20) }
 }
 struct ModelOrigin: Sendable {
+    static let distribution = URL(string:"https://dist.gocassini.com")!
     let base: URL
     init(_ base: URL, fixture: Bool = false) throws {
         guard base.user == nil, base.password == nil, base.query == nil, base.fragment == nil,
@@ -40,7 +41,7 @@ struct ModelOrigin: Sendable {
         if fixture {
             guard base.scheme == "http", base.host == "127.0.0.1", base.port != nil else { throw ModelDownloadError.origin }
         } else {
-            guard base.absoluteString == "https://dist.gocassini.com" else { throw ModelDownloadError.origin }
+            guard base.absoluteString == Self.distribution.absoluteString else { throw ModelDownloadError.origin }
         }
         self.base = base
     }
@@ -51,7 +52,7 @@ struct ModelOrigin: Sendable {
 }
 public enum ModelManifest {
     public static func plan(_ data: Data, pin: ModelPin) throws -> ModelPlan {
-        try plan(data,pin:pin,origin:ModelOrigin(URL(string:"https://dist.gocassini.com")!))
+        try plan(data,pin:pin,origin:ModelOrigin(ModelOrigin.distribution))
     }
     static func pathValid(_ path: String) -> Bool {
         let parts = path.split(separator:"/",omittingEmptySubsequences:false)

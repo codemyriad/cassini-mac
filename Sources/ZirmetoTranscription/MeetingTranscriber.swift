@@ -683,7 +683,7 @@ public enum MeetingTranscriber {
                 : nil
             if resumes, cohereProfile == nil, initialLanguage == "auto", let previousLanguage = meeting.transcriptLanguage { language = previousLanguage }
             var remaining = tracks.reduce(0.0) { sum, track in sum + track.segments.reduce(0.0) { $0 + Double($1.endSample - $1.startSample) / 16000 } }
-            let reference: [String:Any] = ["kind":"sidecar", "file":"transcript.json", "format":"cassini.words.v1"]
+            let reference: [String:Any] = ["kind":"sidecar", "file":"transcript.json", "format":ZirmetoReader.wordsFormat]
             var fallbackDecisions: [[String:Any]] = []
             var completedRevision: Int64?
             func publish(status: String) throws {

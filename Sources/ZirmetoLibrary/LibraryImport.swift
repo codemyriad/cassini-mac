@@ -344,7 +344,7 @@ public enum LibraryImport {
 
         if shouldCancel() { throw CancellationError() }
         let trusted = [.ok, .plainAudio].contains(file.state)
-        let importedNotes = Self.importedNotes(trusted ? file.manifest?.raw["x"]?["gocassini.com"]?["notes"] : nil)
+        let importedNotes = Self.importedNotes(trusted ? file.manifest?.raw["x"]?[ZirmetoReader.notesNamespace]?["notes"] : nil)
         let title = [trusted ? file.manifest?.meeting.title : nil, trusted ? file.tags?["TITLE"] : nil, titleFallback]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
         if shouldCancel() { throw CancellationError() }
@@ -556,7 +556,7 @@ public enum LibraryImport {
 
         if shouldCancel() { throw CancellationError() }
         let trusted = [.ok,.plainAudio].contains(file.state)
-        let importedNotes = Self.importedNotes(trusted ? file.manifest?.raw["x"]?["gocassini.com"]?["notes"] : nil)
+        let importedNotes = Self.importedNotes(trusted ? file.manifest?.raw["x"]?[ZirmetoReader.notesNamespace]?["notes"] : nil)
         let fallbackStem = titleFallback ?? source.deletingPathExtension().lastPathComponent
         let title = [trusted ? file.manifest?.meeting.title : nil,trusted ? file.tags?["TITLE"] : nil,fallbackStem]
             .compactMap { $0?.trimmingCharacters(in:.whitespacesAndNewlines) }.first { !$0.isEmpty }
@@ -624,7 +624,7 @@ public enum LibraryImport {
         return copy
     }
 
-    /// The notes import keeps from a file's x["gocassini.com"].notes: each valid note's atMs
+    /// The notes import keeps from the original notes extension include each valid note's atMs
     /// and text, in order; invalid notes and other members are dropped.
     public static func importedNotes(_ notes: JSON?) -> [[String:Any]] {
         (notes?.array ?? []).compactMap { note in
@@ -637,7 +637,7 @@ public enum LibraryImport {
     public static func importedTranscript(_ file: ZirmetoFile) -> [String:Any]? {
         let trusted = [.ok,.plainAudio].contains(file.state)
         let selected = trusted ? file.defaultTranscript : nil
-        let timed = file.transcripts.filter { $0.entry.format == "cassini.words.v1" }
+        let timed = file.transcripts.filter { $0.entry.format == ZirmetoReader.wordsFormat }
         if trusted && !timed.isEmpty && timed.allSatisfy({ $0.load.transcript?.items.isEmpty == true }) {
             // D12: a valid empty word-timed body is ready to write down.
             return ["status":"none","reference":NSNull()]

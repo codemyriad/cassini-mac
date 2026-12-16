@@ -67,7 +67,7 @@ final class ZirmetoSummaryTests: XCTestCase {
 
         let catalog = try LocalLLMTierCatalog.loadBundled(verifyPin: true)
         XCTAssertEqual(catalog.schemaVersion, LocalLLMTierCatalog.expectedSchemaVersion)
-        XCTAssertEqual(catalog.tiers.map(\.id), ["near-luna", "balanced", "low-ram"])
+        XCTAssertEqual(catalog.tiers.map(\.id), ["quality", "balanced", "low-ram"])
     }
 
     // MARK: 2. 3-Tier Hardware-Adaptive Selector & macOS Probe
@@ -82,32 +82,32 @@ final class ZirmetoSummaryTests: XCTestCase {
         )
         XCTAssertEqual(lowRam.status, .selected)
         XCTAssertEqual(lowRam.tierID, "low-ram")
-        XCTAssertEqual(lowRam.recommendedModel, "gemma-4-e2b-it-iq4_xs-q8_0")
+        XCTAssertEqual(lowRam.recommendedModel, "gemma-4-e2b-it-iq4_xs")
         XCTAssertEqual(lowRam.kvCache, "q8_0")
         XCTAssertTrue(lowRam.flashAttn)
-        XCTAssertEqual(lowRam.thinkingBudget, 0)
+        XCTAssertEqual(lowRam.thinkingBudget, 512)
 
-        // Tier 2: Balanced (16 GB laptop, 8.5 GiB free RAM -> q8_0 KV)
-        let balancedQ8 = LocalLLMTierSelector.select(
+        // Tier 2: Balanced (16 GB laptop, 8.5 GiB free RAM -> q4_0 KV)
+        let balanced = LocalLLMTierSelector.select(
             hardware: HardwareProfile(totalRamGiB: 16.0, freeRamGiB: 8.5, freeDiskGiB: 20.0),
             catalog: catalog
         )
-        XCTAssertEqual(balancedQ8.status, .selected)
-        XCTAssertEqual(balancedQ8.tierID, "balanced")
-        XCTAssertEqual(balancedQ8.recommendedModel, "gemma-4-e4b-it-q4_k_m-q8_0")
-        XCTAssertEqual(balancedQ8.kvCache, "q8_0")
+        XCTAssertEqual(balanced.status, .selected)
+        XCTAssertEqual(balanced.tierID, "balanced")
+        XCTAssertEqual(balanced.recommendedModel, "gemma-4-e4b-it-q4_k_m")
+        XCTAssertEqual(balanced.kvCache, "q4_0")
 
-        // Tier 2: Balanced with high RAM (>= 10.5 GiB free -> promotes KV to f16)
-        let balancedF16 = LocalLLMTierSelector.select(
+        // Tier 2: Balanced with high RAM
+        let balancedHigh = LocalLLMTierSelector.select(
             hardware: HardwareProfile(totalRamGiB: 16.0, freeRamGiB: 11.0, freeDiskGiB: 20.0),
             catalog: catalog
         )
-        XCTAssertEqual(balancedF16.status, .selected)
-        XCTAssertEqual(balancedF16.tierID, "balanced")
-        XCTAssertEqual(balancedF16.recommendedModel, "gemma-4-e4b-it-q4_k_m-f16")
-        XCTAssertEqual(balancedF16.kvCache, "f16")
+        XCTAssertEqual(balancedHigh.status, .selected)
+        XCTAssertEqual(balancedHigh.tierID, "balanced")
+        XCTAssertEqual(balancedHigh.recommendedModel, "gemma-4-e4b-it-q4_k_m")
+        XCTAssertEqual(balancedHigh.kvCache, "q4_0")
 
-        // Tier 2: GPU-backed 8 GB VRAM with 12 GiB host RAM -> stays q8_0 because VRAM < 10.5 GiB
+        // Tier 2: GPU-backed 8 GB VRAM with 12 GiB host RAM
         let gpuBacked = LocalLLMTierSelector.select(
             hardware: HardwareProfile(totalRamGiB: 32.0, freeRamGiB: 12.0, vramGiB: 7.5, freeDiskGiB: 20.0),
             catalog: catalog
@@ -115,8 +115,8 @@ final class ZirmetoSummaryTests: XCTestCase {
         XCTAssertEqual(gpuBacked.status, .selected)
         XCTAssertEqual(gpuBacked.tierID, "balanced")
         XCTAssertTrue(gpuBacked.gpuBacked)
-        XCTAssertEqual(gpuBacked.kvCache, "q8_0")
-        XCTAssertEqual(gpuBacked.recommendedModel, "gemma-4-e4b-it-q4_k_m-q8_0")
+        XCTAssertEqual(gpuBacked.kvCache, "q4_0")
+        XCTAssertEqual(gpuBacked.recommendedModel, "gemma-4-e4b-it-q4_k_m")
 
         // Tier 3: Workstation / >= 24 GB Mac (16.0 GiB free unified RAM, 25 GiB disk)
         let workstation = LocalLLMTierSelector.select(
@@ -124,16 +124,16 @@ final class ZirmetoSummaryTests: XCTestCase {
             catalog: catalog
         )
         XCTAssertEqual(workstation.status, .selected)
-        XCTAssertEqual(workstation.tierID, "near-luna")
-        XCTAssertEqual(workstation.recommendedModel, "gemma-4-26b-a4b-it-thinking")
+        XCTAssertEqual(workstation.tierID, "quality")
+        XCTAssertEqual(workstation.recommendedModel, "gemma-4-26b-a4b-it-thinking-ud-iq2_m")
         XCTAssertEqual(workstation.kvCache, "q8_0")
-        XCTAssertEqual(workstation.thinkingBudget, 1024)
+        XCTAssertEqual(workstation.thinkingBudget, 1536)
     }
 
     func testSafeDowngradeOnLowDiskAndInsufficientResources() throws {
         let catalog = try LocalLLMTierCatalog.loadBundled()
 
-        // Plenty of RAM (18 GiB), but only 7.0 GiB disk -> downgrades from near-luna to balanced
+        // Plenty of RAM (18 GiB), but only 7.0 GiB disk -> downgrades from quality to balanced
         let diskToBalanced = LocalLLMTierSelector.select(
             hardware: HardwareProfile(totalRamGiB: 32.0, freeRamGiB: 18.0, freeDiskGiB: 7.0),
             catalog: catalog
@@ -181,8 +181,8 @@ final class ZirmetoSummaryTests: XCTestCase {
         XCTAssertTrue(downward.isUserOverride)
         XCTAssertFalse(downward.memoryWarning)
 
-        let upward = LocalLLMTierSelector.select(hardware: mac16, catalog: catalog, overrideTierID: "near-luna")
-        XCTAssertEqual(upward.tierID, "near-luna")
+        let upward = LocalLLMTierSelector.select(hardware: mac16, catalog: catalog, overrideTierID: "quality")
+        XCTAssertEqual(upward.tierID, "quality")
         XCTAssertTrue(upward.isUserOverride)
         XCTAssertTrue(upward.memoryWarning)
     }
@@ -244,7 +244,7 @@ final class ZirmetoSummaryTests: XCTestCase {
         XCTAssertEqual(selMachLow.kvCache, "q8_0")
 
         // Scenario 2: 10.00 GiB available with 1.00 GiB speculative.
-        // Must stay on Balanced with q8_0 KV (not promoted to f16 at >= 10.5 GiB).
+        // Balanced uses q4_0 at both memory levels.
         var statsMid = vm_statistics64()
         statsMid.free_count = 262_144       // 4.00 GiB (includes 1.00 GiB speculative)
         statsMid.inactive_count = 393_216   // 6.00 GiB
@@ -273,10 +273,10 @@ final class ZirmetoSummaryTests: XCTestCase {
         )
         XCTAssertEqual(selMachMid, selVMStatMid)
         XCTAssertEqual(selMachMid.tierID, "balanced")
-        XCTAssertEqual(selMachMid.kvCache, "q8_0")
-        XCTAssertEqual(selMachMid.recommendedModel, "gemma-4-e4b-it-q4_k_m-q8_0")
+        XCTAssertEqual(selMachMid.kvCache, "q4_0")
+        XCTAssertEqual(selMachMid.recommendedModel, "gemma-4-e4b-it-q4_k_m")
 
-        // Scenario 3: 11.00 GiB available with 1.00 GiB speculative -> promotes Balanced KV to f16.
+        // Scenario 3: 11.00 GiB available with 1.00 GiB speculative.
         var statsHigh = vm_statistics64()
         statsHigh.free_count = 327_680       // 5.00 GiB (includes 1.00 GiB speculative)
         statsHigh.inactive_count = 393_216   // 6.00 GiB
@@ -305,8 +305,8 @@ final class ZirmetoSummaryTests: XCTestCase {
         )
         XCTAssertEqual(selMachHigh, selVMStatHigh)
         XCTAssertEqual(selMachHigh.tierID, "balanced")
-        XCTAssertEqual(selMachHigh.kvCache, "f16")
-        XCTAssertEqual(selMachHigh.recommendedModel, "gemma-4-e4b-it-q4_k_m-f16")
+        XCTAssertEqual(selMachHigh.kvCache, "q4_0")
+        XCTAssertEqual(selMachHigh.recommendedModel, "gemma-4-e4b-it-q4_k_m")
     }
 
     // MARK: 3. llama-server CLI Arguments & Native Reasoning Control
@@ -328,10 +328,9 @@ final class ZirmetoSummaryTests: XCTestCase {
         XCTAssertTrue(argsLow.contains("-fa"))
         XCTAssertTrue(argsLow.contains("on"))
         XCTAssertTrue(argsLow.contains("--reasoning"))
-        XCTAssertTrue(argsLow.contains("off"))
+        XCTAssertTrue(argsLow.contains("--reasoning-format"))
         XCTAssertTrue(argsLow.contains("--reasoning-budget"))
-        XCTAssertTrue(argsLow.contains("0"))
-        XCTAssertFalse(argsLow.contains("--reasoning-format"))
+        XCTAssertTrue(argsLow.contains("512"))
         XCTAssertEqual(LlamaServerLaunchConfig.chatTemplateKwargs(thinkingBudget: 0), ["enable_thinking": false])
         XCTAssertEqual(LlamaServerLaunchConfig.effectiveMaxTokens(baseMaxTokens: 1600, thinkingBudget: 0), 1600)
 
@@ -350,22 +349,19 @@ final class ZirmetoSummaryTests: XCTestCase {
         XCTAssertTrue(argsTier3.contains("--reasoning"))
         XCTAssertTrue(argsTier3.contains("on"))
         XCTAssertTrue(argsTier3.contains("--reasoning-budget"))
-        XCTAssertTrue(argsTier3.contains("1024"))
+        XCTAssertTrue(argsTier3.contains("1536"))
         XCTAssertTrue(argsTier3.contains("--reasoning-format"))
         XCTAssertTrue(argsTier3.contains("deepseek"))
         XCTAssertEqual(LlamaServerLaunchConfig.chatTemplateKwargs(thinkingBudget: 1024), ["enable_thinking": true])
         XCTAssertEqual(LlamaServerLaunchConfig.effectiveMaxTokens(baseMaxTokens: 1600, thinkingBudget: 1024), 2624)
 
-        // f16 KV omits -ctk/-ctv
-        let balancedF16 = LocalLLMTierSelector.select(
-            hardware: HardwareProfile(totalRamGiB: 16.0, freeRamGiB: 12.0, freeDiskGiB: 20.0),
-            catalog: catalog
-        )
+        // A non-thinking launch with explicit f16 omits the cache precision flags.
         let argsF16 = LlamaServerLaunchConfig.buildArguments(
-            modelPath: "/models/e4b.gguf",
-            port: 8083,
-            selection: balancedF16
+            modelPath: "/models/e4b.gguf", port: 8083, kvCache: "f16", thinkingBudget: 0
         )
+        XCTAssertTrue(argsF16.contains("off"))
+        XCTAssertTrue(argsF16.contains("0"))
+        XCTAssertFalse(argsF16.contains("--reasoning-format"))
         XCTAssertFalse(argsF16.contains("-ctk"))
         XCTAssertFalse(argsF16.contains("-ctv"))
         XCTAssertTrue(argsF16.contains("-fa"))
@@ -861,7 +857,7 @@ extension ZirmetoSummaryTests {
     func testRefinementNeedsEligibleGenerativeTier() throws {
         let hardware = HardwareProfile(totalRamGiB: 8, freeRamGiB: 5, freeDiskGiB: 8)
         XCTAssertNil(try DownloadedTitleRefiner.selection(for: "embeddinggemma-2-text-int8", hardware: hardware))
-        XCTAssertNil(try DownloadedTitleRefiner.selection(for: "gemma-4-26b-a4b-it-thinking", hardware: hardware))
-        XCTAssertEqual(try DownloadedTitleRefiner.selection(for: "gemma-4-e2b-it-iq4_xs-q8_0", hardware: hardware)?.thinkingBudget, 0)
+        XCTAssertNil(try DownloadedTitleRefiner.selection(for: "gemma-4-26b-a4b-it-thinking-ud-iq2_m", hardware: hardware))
+        XCTAssertEqual(try DownloadedTitleRefiner.selection(for: "gemma-4-e2b-it-iq4_xs", hardware: hardware)?.thinkingBudget, 0)
     }
 }

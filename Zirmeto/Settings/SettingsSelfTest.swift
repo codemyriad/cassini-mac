@@ -42,7 +42,7 @@ import Sparkle
             let writer = try MeetingMetadataWriter(directory:earlier.directory,id:earlier.manifest.id)
             try Data("{\"language\":\"en\",\"items\":[{\"speaker\":\"mic\",\"startMs\":0,\"endMs\":50,\"text\":\"Settings relocation phrase\"}]}".utf8).write(to:earlier.directory.appendingPathComponent("transcript.json"))
             try writer.transaction {
-                $0["transcript"] = ["status":"done","reference":["kind":"sidecar","file":"transcript.json","format":"cassini.words.v1"]]
+                $0["transcript"] = ["status":"done","reference":["kind":"sidecar","file":"transcript.json","format":ZirmetoReader.wordsFormat]]
                 $0["speakers"] = [["id":"mic","name":"Me","provenance":"source","colourIndex":0]]
             }
             let queued = try RecordingSession(parent:original,title:"Queued meeting",source:"macos")

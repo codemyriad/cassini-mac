@@ -90,12 +90,13 @@ Real Chromium tests (generated audio only; failure artifacts are retained under 
 swift build
 npm ci --prefix BrowserExtension/tests
 BrowserExtension/tests/node_modules/.bin/playwright install chromium
+export CASSINI_NATIVE_HOST="$PWD/.build/debug/zirmeto-browser-host"
 node BrowserExtension/tests/synthetic-capture.mjs
 node BrowserExtension/tests/extension-capture.mjs
 node BrowserExtension/tests/tab-capture.mjs
 ```
 
-Playwright is pinned to 1.61.1 / Chromium 149. Tests use temporary browser profiles; a brief generated tone may be audible. `ZIRMETO_NATIVE_HOST` can select another executable host for Linux compatibility tests, and `PLAYWRIGHT_MODULE` may select a different installed Playwright for compatibility diagnostics.
+Playwright is pinned to 1.61.1 / Chromium 149. Tests use temporary browser profiles; a brief generated tone may be audible. `CASSINI_NATIVE_HOST` can select another executable host for Linux compatibility tests, and `PLAYWRIGHT_MODULE` may select a different installed Playwright for compatibility diagnostics.
 
 Native audio checks (Debug build only):
 

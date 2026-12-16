@@ -124,7 +124,7 @@ public final class MeetingMetadataWriter: @unchecked Sendable {
     private static func legacySidecarTranscript(in dirFD: Int32) -> [String: Any]? {
         var info = stat()
         guard fstatat(dirFD, "transcript.json", &info, AT_SYMLINK_NOFOLLOW) == 0 else { return nil }
-        let reference: [String: Any] = ["kind": "sidecar", "file": "transcript.json", "format": "cassini.words.v1"]
+        let reference: [String: Any] = ["kind": "sidecar", "file": "transcript.json", "format": ZirmetoReader.wordsFormat]
         let transcriptFD = openat(dirFD, "transcript.json", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard transcriptFD >= 0 else { return ["status": "damaged", "reference": reference] }
         defer { Darwin.close(transcriptFD) }

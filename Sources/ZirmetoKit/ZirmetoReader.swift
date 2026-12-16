@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 
+/// Shared by the Library scanner and transcription worker for existing recordings.
+public enum RecognitionCacheFormat {
+    public static let version2 = "cassini.recognition-cache.v2"
+}
+
 /// Reads a Zirmeto portable meeting following SPEC.md "Reading a file".
 public enum ZirmetoReader {
     public static let formatPrefix = "org.cassini.portable-meeting/"
     public static let encoding = "base64url+gzip+utf8json"
+    public static let manifestKind = "cassini-portable-meeting"
+    public static let notesNamespace = "gocassini.com"
     public static let wordsFormat = "cassini.words.v1"
     /// Our own ceiling on any decompressed chunk set (SPEC: producers keep under 64 MiB).
     public static let maxPayloadBytes = 64 * 1024 * 1024
@@ -41,6 +48,7 @@ public enum ZirmetoReader {
                                    digest: Result<AudioDigest, AudioDigestError>?) -> ZirmetoFile {
         var file = ZirmetoFile(state: .plainAudio, tags: tags, formatId: nil, manifest: nil, transcripts: [],
                                audioCheck: .notApplicable, audioDigest: nil, errors: [], warnings: [], stateReason: nil)
+        file.metadataPrefix = prefix
         file.audioDigest = digest
 
         // 2. Decide what the file is.

@@ -504,7 +504,7 @@ import SwiftUI
             meta["transcript"] = [
                 "status":"running",
                 "model":"whistle",
-                "reference":["kind":"sidecar","file":"transcript.json","format":"cassini.words.v1"]
+                "reference":["kind":"sidecar","file":"transcript.json","format":ZirmetoReader.wordsFormat]
             ]
         }
         let staleRunning = try require(LibraryScanner(root:root).scan().meetings.first(where:{ $0.id == activeSession.manifest.id }))
@@ -633,7 +633,7 @@ import SwiftUI
             meta["transcript"] = [
                 "status":"done",
                 "model":"whistle",
-                "reference":["kind":"sidecar","file":"transcript.json","format":"cassini.words.v1"]
+                "reference":["kind":"sidecar","file":"transcript.json","format":ZirmetoReader.wordsFormat]
             ]
         }
         flock(lockFD, LOCK_UN); close(lockFD); lockFD = -1
@@ -688,7 +688,7 @@ import SwiftUI
             meta["transcript"] = [
                 "status":"done",
                 "model":"whistle",
-                "reference":["kind":"sidecar","file":"transcript.json","format":"cassini.words.v1"]
+                "reference":["kind":"sidecar","file":"transcript.json","format":ZirmetoReader.wordsFormat]
             ]
         }
         queue.consider(try LibraryScanner(root:root).scan().meetings, automatic:true)
@@ -782,7 +782,7 @@ import SwiftUI
             meta["transcript"] = [
                 "status":"queued",
                 "model":"whistle",
-                "reference":["kind":"sidecar","file":"transcript.json","format":"cassini.words.v1"]
+                "reference":["kind":"sidecar","file":"transcript.json","format":ZirmetoReader.wordsFormat]
             ]
         }
         let quitStoppedMeeting = try require(LibraryScanner(root:root).scan().meetings.first(where:{ $0.id == quitStopped.manifest.id }))

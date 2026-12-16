@@ -162,6 +162,7 @@ public struct ZirmetoFile: Sendable {
     public var state: TrustState
     public var tags: TagSet?
     public var formatId: String?
+    var metadataPrefix: String?
     public var manifest: Manifest?
     /// Every word-timed transcript, keyed by id, in manifest order.
     public var transcripts: [(entry: TranscriptEntry, load: TranscriptLoad)]

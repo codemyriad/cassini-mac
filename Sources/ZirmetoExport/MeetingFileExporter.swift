@@ -339,14 +339,14 @@ public enum MeetingFileExporter {
         // damaged; a received file's originals go out as they came, whatever Mac read of them.
         let original = file?.manifest
         var extensions = original?.raw["x"] ?? .object([])
-        var owned = extensions["gocassini.com"] ?? .object([])
+        var owned = extensions[ZirmetoReader.notesNamespace] ?? .object([])
         // D13, Q13: note objects in order, unknown members kept; absent means []. Another
         // writer's schema-1 copy (D55.1) takes the user's changes on Mac, with its revision and
         // the notes decided together under the folder lock; a Library meeting without one gets
         // our own copy (`make`), from the same read of meeting.json, and only from a real one.
         // A copy `merged` declines (an unknown schema or unusable revision), and any file opened
         // from outside the Library whose timestamps need no repair, stay unchanged.
-        let originalNotes = extensions["gocassini.com"]?["notes"]
+        let originalNotes = extensions[ZirmetoReader.notesNamespace]?["notes"]
         let foreign = extensions[CodemyriadNamespace.key]
         // `stored` is meeting.json as this attempt read it (checked against the snapshot), for
         // every path: the notes, our own namespace, the untitled title and the speaker names.
@@ -449,7 +449,7 @@ public enum MeetingFileExporter {
         for (name,value) in original?.raw["meeting"]?.object ?? [] where info[name] == nil && !["startedAt","recordedAtLocal","recordedAtUtc"].contains(name) {
             info = try info.setting(name,to:value)
         }
-        var root: JSON = .object([("kind",.string("cassini-portable-meeting")),("version",.number("1")),("profile",.string("ogg-opus")),
+        var root: JSON = .object([("kind",.string(ZirmetoReader.manifestKind)),("version",.number("1")),("profile",.string("ogg-opus")),
             ("meeting",info),("audio",audio),("integrity",integrity),("speakers",speakers)])
         // ... and so do its top-level members Mac doesn't write (provenance, attachments, any
         // member a later format adds). The transcripts are carried separately, payloads and all.
@@ -471,7 +471,7 @@ public enum MeetingFileExporter {
         }
         if notes != nil || owned.object != nil {
             owned = try owned.setting("notes",to:notes)
-            extensions = try extensions.setting("gocassini.com",to:owned.object?.isEmpty == true ? nil : owned)
+            extensions = try extensions.setting(ZirmetoReader.notesNamespace,to:owned.object?.isEmpty == true ? nil : owned)
         }
         if let namespace { extensions = try extensions.setting(CodemyriadNamespace.key,to:namespace) }
         if extensions.object?.isEmpty != true { root = try root.setting("x",to:extensions) }

@@ -40,7 +40,7 @@ public actor ModelDownloader {
     /// `userAgent`: `ModelUserAgent.app()`, built once by the app layer.
     public init(appData: URL, userAgent: String) {
         dataRoot = appData.resolvingSymlinksInPath(); self.userAgent = userAgent
-        origin = try! ModelOrigin(URL(string:"https://dist.gocassini.com")!)
+        origin = try! ModelOrigin(ModelOrigin.distribution)
         budget = ModelDiskSpace.measured
         removalLockWaiting = nil; lockAcquired = nil
     }
@@ -49,7 +49,7 @@ public actor ModelDownloader {
     /// The production initializer never installs an observer or changes locking.
     public init(appData: URL, userAgent: String, fixtureRemovalLockWaiting: @escaping @Sendable () -> Void) {
         dataRoot = appData.resolvingSymlinksInPath(); self.userAgent = userAgent
-        origin = try! ModelOrigin(URL(string:"https://dist.gocassini.com")!)
+        origin = try! ModelOrigin(ModelOrigin.distribution)
         budget = ModelDiskSpace.measured
         removalLockWaiting = fixtureRemovalLockWaiting; lockAcquired = nil
     }
