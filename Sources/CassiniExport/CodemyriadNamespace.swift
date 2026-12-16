@@ -71,7 +71,8 @@ enum CodemyriadNamespace {
         fields.append(("revision",revision))
         fields.append(("meeting",.object(inMeeting)))
         if !passthrough.isEmpty { fields.append(("passthrough",.object(passthrough))) }
-        let automatic = received ? originalTitle : session?["title"]?.string
+        let automatic = (received ? originalTitle : session?["title"]?.string)
+            .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         fields.append(("automaticTitle",automatic.map { .string(String(String.UnicodeScalarView($0.unicodeScalars.prefix(500)))) } ?? .null))
         if !received, let tracks = session?["tracks"]?.array { fields.append(("tracks",.array(tracks.prefix(64).compactMap(track)))) }
         return .object(fields)
@@ -153,15 +154,6 @@ enum CodemyriadNamespace {
             guard unchanged(raw,since:meeting) else { throw MetadataChanged() }
             var baseNamespace = original
             var passthroughMigrated = false
-            if let generation = baseNamespace["passthrough"]?["titleGeneration"],
-               let fields = baseNamespace["passthrough"]?.object, let metadata = baseNamespace["meeting"] {
-                let remaining = fields.filter { $0.0 != "titleGeneration" }
-                baseNamespace = try baseNamespace.setting("passthrough",to:remaining.isEmpty ? nil : .object(remaining))
-                if metadata["titleGeneration"] == nil {
-                    baseNamespace = try baseNamespace.setting("meeting",to:metadata.setting("titleGeneration",to:generation))
-                }
-                passthroughMigrated = true
-            }
             // D116: migrate pre-D116 passthrough.moments into meeting.moments and strip it from passthrough.
             if let passthroughObj = baseNamespace["passthrough"]?.object,
                let legacyMoments = baseNamespace["passthrough"]?["moments"]?.array {
@@ -275,7 +267,7 @@ enum CodemyriadNamespace {
     private static func edits(_ original: JSON, raw: JSON?, importedTranscript: [String:Any]) -> (copy: JSON, changed: Bool) {
         var copy = original, changed = false
         guard let raw else { return (copy,false) }
-        func set(_ key: String, _ value: JSON?) {
+        func set(_ key: String, _ value: JSON) {
             guard copy[key] != value, let next = try? copy.setting(key,to:value) else { return }
             copy = next; changed = true
         }
@@ -283,10 +275,13 @@ enum CodemyriadNamespace {
         // "meeting-window" (import always stores a title, so null only follows a clear).
         if raw["titleSource"]?.string == "user", let title = raw["title"], title.string != nil {
             set("title",title); set("titleSource",.string("user"))
-            set("titleGeneration",nil)
-        } else if raw["titleSource"]?.string == "meeting-window", raw["title"] == .null, copy["title"] != .null || copy["titleGeneration"] != nil {
+        } else if raw["titleSource"]?.string == "meeting-window", raw["title"] == .null, copy["title"] != .null {
             set("title",.null); set("titleSource",.string("meeting-window"))
-            set("titleGeneration",nil)
+        }
+        if (raw["titleSource"]?.string == "user" || raw["title"] == .null),
+           copy["titleGeneration"] != nil, let next = try? copy.setting("titleGeneration", to: nil) {
+            copy = next
+            changed = true
         }
         // D112 (L-87): a date and time the user set on Mac travels verbatim in x.meeting.
         if raw["startedAtSource"]?.string == "user", let startedAt = raw["startedAt"], startedAt.string != nil {

@@ -191,6 +191,9 @@ private actor RecordingEdits {
     func changeTitle() {
         title = String(String.UnicodeScalarView(title.unicodeScalars.prefix(500)))
         guard !frozen, !discarded else { return }
+        if meeting.titleIsUntitled && title.trimmingCharacters(in: .whitespacesAndNewlines) == UXText.text("library.untitled") {
+            title = ""
+        }
         // Publish the current user input immediately; persistence is debounced.
         // Older writes cannot replace this value after a later binding update.
         if native { RecordingController.shared.title = displayTitle }
@@ -200,9 +203,7 @@ private actor RecordingEdits {
     func flush() { guard !discarded else { return }; if titleDirty { scheduleTitle(immediate:true) } }
     private func scheduleTitle(immediate: Bool = false) {
         titleTask?.cancel(); titleGeneration += 1
-        let generation = titleGeneration
-        let trimmed = title.trimmingCharacters(in:.whitespacesAndNewlines)
-        let value = meeting.titleIsUntitled && trimmed == UXText.text("library.untitled") ? "" : trimmed
+        let generation = titleGeneration, value = title.trimmingCharacters(in:.whitespacesAndNewlines)
         titleTask = Task {
             defer { if titleGeneration == generation { titleTask = nil } }
             do {

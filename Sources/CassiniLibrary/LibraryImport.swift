@@ -366,7 +366,10 @@ public enum LibraryImport {
             if trusted, let moments = MeetingMoments.importedMoments(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
                 metadata["moments"] = moments
             }
-            if let title { metadata["title"] = String(String.UnicodeScalarView(title.unicodeScalars.prefix(500))) }
+            if let title {
+                metadata["title"] = String(String.UnicodeScalarView(title.unicodeScalars.prefix(500)))
+                if trusted, Self.isOriginalUserTitle(title, in: file) { metadata["titleSource"] = "user" }
+            }
             if let transcript = Self.importedTranscript(file) { metadata["transcript"] = transcript }
         }
         staged = true
@@ -576,7 +579,10 @@ public enum LibraryImport {
             if trusted, let moments = MeetingMoments.importedMoments(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
                 metadata["moments"] = moments
             }
-            if let title { metadata["title"] = String(String.UnicodeScalarView(title.unicodeScalars.prefix(500))) }
+            if let title {
+                metadata["title"] = String(String.UnicodeScalarView(title.unicodeScalars.prefix(500)))
+                if trusted, Self.isOriginalUserTitle(title, in: file) { metadata["titleSource"] = "user" }
+            }
             if let transcript = Self.importedTranscript(file) { metadata["transcript"] = transcript }
         }
         if shouldCancel() { throw CancellationError() }
@@ -595,6 +601,14 @@ public enum LibraryImport {
             meeting = try readSingleImportedMeeting(root: root, folder: finalFolder, id: id)
         }
         return .imported(meeting)
+    }
+
+    /// An imported user title is protected, but is not itself a local edit.
+    public static func isOriginalUserTitle(_ title: String, in file: CassiniFile) -> Bool {
+        guard let namespace = file.manifest?.raw["x"]?["codemyriad.io"],
+              namespace["schema"]?.int == 1, let meeting = namespace["meeting"],
+              meeting["titleSource"]?.string == "user" else { return false }
+        return meeting["title"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) == title
     }
 
     /// D74 immutable routing provenance travels with the recording, including future

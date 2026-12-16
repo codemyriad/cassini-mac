@@ -237,7 +237,8 @@ public enum BulkZipExporter {
             .first { !$0.isEmpty }
 
         if raw?["titleSource"]?.string == "user" {
-            return nil
+            guard let title = raw?["title"]?.string, title == embeddedTitle,
+                  LibraryImport.isOriginalUserTitle(title, in: file) else { return nil }
         }
         if raw != nil, raw?["title"] == .null, (embeddedTitle != nil || (raw?["revision"]?.int ?? 0) > 0) {
             return nil

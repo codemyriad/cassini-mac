@@ -69,7 +69,7 @@ let package = Package(
         .target(name: "CassiniWhistle"),
         .target(name: "CassiniSearch", dependencies:["CassiniLibrary","CassiniKit","CassiniVAD","CassiniModels"], linkerSettings:[.linkedLibrary("sqlite3")]),
         .testTarget(name: "CassiniSearchTests", dependencies:["CassiniSearch", "CassiniRecording", "CassiniKit", "CassiniTranscription"], resources:[.copy("SemanticSearchVectors"),.copy("RuntimeFixtures")]),
-        .target(name: "CassiniSummary", dependencies: ["CassiniLibrary"], resources: [.copy("Resources")]),
+        .target(name: "CassiniSummary", dependencies: ["CassiniLibrary", "CassiniModels"], resources: [.copy("Resources")]),
         .testTarget(name: "CassiniSummaryTests", dependencies: ["CassiniSummary"]),
         .target(name: "CassiniOpus"),
         .target(name: "CassiniExport", dependencies:["CassiniLibrary", "CassiniKit", "CassiniRecording", "CassiniOpus"]),

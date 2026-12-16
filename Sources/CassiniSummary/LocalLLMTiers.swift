@@ -296,7 +296,7 @@ public struct LocalLLMTierSelection: Equatable, Sendable {
     public let ctxSize: Int?
     public let kvCache: String?
     public let flashAttn: Bool
-    public let thinkingBudget: Int
+    public internal(set) var thinkingBudget: Int
     public let temperature: Double
     public let gpuBacked: Bool
     public let isUserOverride: Bool

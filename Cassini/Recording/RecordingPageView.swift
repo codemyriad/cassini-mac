@@ -24,7 +24,7 @@ struct RecordingPageView: View {
             VStack(alignment:.leading,spacing:22) {
                 VStack(alignment:.leading,spacing:6) {
                     InlineEditableTitle(
-                        title: model.title,
+                        title: model.displayTitle,
                         fontSize: 24,
                         weight: .bold,
                         singleLine: false,

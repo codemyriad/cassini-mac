@@ -78,6 +78,20 @@ struct R65CodemyriadNamespaceTests {
         }
     }
 
+    @Test func importedUserTitleRemainsProtected() throws {
+        let root = try root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, meeting) = try foreignFile(root, schema: 1)
+        try MeetingRename.apply("Edited on Mac", to: meeting)
+        let current = try #require(LibraryScanner().meeting(at: meeting.folder))
+        let artifact = try MeetingFileExporter.cassini(current, assets: nil, temporaryRoot: root)
+        let imported = try LibraryImport.copy(artifact.url, into: root.appendingPathComponent("Second"))
+        try GeneratedTitle.commit("Later automatic title", stage: .refined, for: imported)
+        let metadata = try raw(imported.folder.appendingPathComponent("meeting.json"))
+        #expect(metadata["titleSource"]?.string == "user")
+        #expect(metadata["title"]?.string == "Edited on Mac")
+    }
+
     @Test func aRecordingMirrorsMeetingJSONAndItsTracks() throws {
         let root = try root(); defer { try? FileManager.default.removeItem(at:root) }
         let (session,meeting) = try recording(root)
@@ -171,28 +185,6 @@ struct R65CodemyriadNamespaceTests {
         let (foreign,_) = try foreignFile(root,schema:1)
         #expect(try reexport(root).encoded() == foreign.encoded())
     }
-    @Test func titleGenerationBelongsToMeetingAndIsRemovedOnRenameOrClear() throws {
-        for name in ["Renamed", ""] {
-            let root = try root()
-            defer { try? FileManager.default.removeItem(at: root) }
-            let (foreign, meeting) = try foreignFile(root, schema: 1, title: #""Solar panels""#)
-            let stored = try #require(try CodemyriadNamespace.current(meeting))
-            let generated = try stored.setting("titleGeneration", to: .string("instant"))
-            let result = try #require(try CodemyriadNamespace.make(meeting, stored: generated, dateTag: nil,
-                originalTitle: nil, now: Date(), zone: .current))
-            #expect(result["meeting"]?["titleGeneration"]?.string == "instant")
-            #expect(result["passthrough"]?["titleGeneration"] == nil)
-
-            let section = name.isEmpty ? "passthrough" : "meeting"
-            let original = try foreign.setting(section, to: foreign[section]!.setting("titleGeneration", to: .string("instant")))
-            try MeetingRename.apply(name, to: meeting)
-            let edited = try #require(LibraryScanner().meeting(at: meeting.folder))
-            let merged = try CodemyriadNamespace.merged(original, with: edited, originalNotes: nil).namespace
-            #expect(merged["meeting"]?["titleGeneration"] == nil)
-            #expect(merged["passthrough"]?["titleGeneration"] == nil)
-        }
-    }
-
     /// D55.1: a rename and a speaker name set on Mac go into a schema-1 namespace in place,
     /// with a revision bump; every other member stays verbatim.
     @Test func macEditsGoIntoASchemaOneNamespaceAndNothingElseChanges() throws {

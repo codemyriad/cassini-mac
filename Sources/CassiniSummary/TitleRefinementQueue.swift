@@ -37,6 +37,14 @@ import CassiniLibrary
         self.refresh = refresh
     }
 
+    public var downloaded: DownloadedTitleRefiner? {
+        didSet {
+            worker?.cancel()
+            pending = []
+            queued.removeAll()
+        }
+    }
+
     public var isRunning: Bool { worker != nil }
 
     public func enqueue(folder: URL, id: UUID) {
@@ -46,7 +54,8 @@ import CassiniLibrary
     }
 
     public func consider(_ meeting: LibraryMeeting) {
-        guard meeting.titleGeneration == .instant, meeting.state.transcript == .done,
+        // Downloaded models only run on completion, never on a library scan.
+        guard downloaded == nil, meeting.titleGeneration == .instant, meeting.state.transcript == .done,
               let digest = meeting.sidecarDigest, attempted[meeting.folder.path] != digest else { return }
         enqueue(folder: meeting.folder, id: meeting.id)
     }
@@ -75,7 +84,16 @@ import CassiniLibrary
         let path = next.folder.path
         running = path
         worker = Task(priority: .utility) {
-            let result = await attempt(next.folder, next.id, attempted[path])
+            let result: Result
+            if let downloaded {
+                do {
+                    try Task.checkCancellation()
+                    try await downloaded.refine(folder: next.folder, id: next.id)
+                    result = Result(digest: nil, changed: true)
+                } catch { result = .skipped }
+            } else {
+                result = await attempt(next.folder, next.id, attempted[path])
+            }
             if !Task.isCancelled {
                 pending.removeFirst()
                 if pending.isEmpty { pending = [] }

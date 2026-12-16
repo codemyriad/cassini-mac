@@ -28,6 +28,12 @@ private final class OffMainModelBox: @unchecked Sendable {
         LibraryStore.shared.refresh(affected: $0)
     }
 
+    // An explicitly installed backend takes precedence over Apple Intelligence.
+    var titleRefiner: DownloadedTitleRefiner? {
+        get { refinements.downloaded }
+        set { refinements.downloaded = newValue }
+    }
+
     private func updateRefinementIdle() {
         refinements.setIdle(!closing && !paused && task == nil && pending.isEmpty && activeRecordingFolder == nil)
     }
