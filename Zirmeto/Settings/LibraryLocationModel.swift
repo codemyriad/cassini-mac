@@ -12,7 +12,7 @@ import ZirmetoLibrary
     var roots: [URL] { access?.roots ?? location.roots }
     var available: Bool {
         guard problem == nil else { return false }
-        if FileManager.default.fileExists(atPath:LibraryLaunchContext.locationFile.path), roots[0].path != LibraryLocation.standardRoot.path {
+        if FileManager.default.fileExists(atPath:LibraryLaunchContext.locationFile.path) {
             var directory: ObjCBool = false
             return FileManager.default.fileExists(atPath:roots[0].path,isDirectory:&directory) && directory.boolValue
         }
@@ -33,7 +33,7 @@ import ZirmetoLibrary
             let context = LibraryLaunchContext.current
             let value = try LibraryLocation.read(file:LibraryLaunchContext.locationFile,defaultRoot:context.root)
             let lease = try LibraryAccess(value,tolerateMissingPrevious:true)
-            if let primary = lease.roots.first, primary.path != LibraryLocation.standardRoot.path,
+            if let primary = lease.roots.first,
                FileManager.default.fileExists(atPath:LibraryLaunchContext.locationFile.path) {
                 var directory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath:primary.path,isDirectory:&directory), directory.boolValue else { throw POSIXError(.ENOENT) }

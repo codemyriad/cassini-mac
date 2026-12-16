@@ -86,7 +86,9 @@ public enum ZirmetoReader {
         for key in ["transcripts", "readableTranscripts"] {
             for entry in manifestJSON[key]?.array ?? [] {
                 if let ref = entry["payloadRef"]?["prefix"]?.string,
-                   !ref.uppercased().hasPrefix(prefix + "TX_") {
+                   !ref.uppercased().hasPrefix(prefix + "TX_"),
+                   // Pre-D124 v1 producers could declare private, unbranded chunks.
+                   prefix != legacy || ref.uppercased().hasPrefix("ZIRMETO_") || ref.uppercased().hasPrefix(legacy) {
                     return invalid(file, Finding("payload-ref-invalid", "Transcript belongs to another metadata family"))
                 }
             }

@@ -2,7 +2,7 @@
 import AppKit
 import SwiftUI
 
-/// Saturn brand mark (`L-04`) and lowercase `zirmeto.talk` wordmark lockup (`L-15`).
+/// Saturn brand mark (`L-04`) and `Zirmeto` wordmark lockup (`L-15`).
 /// Selects `mark-flat.svg` below 20 pt, `saturn-nav.svg` up to 40 pt, and `saturn-mid.svg` above 40 pt.
 struct ZirmetoBrandMark: View {
     var height: CGFloat = 26
@@ -41,9 +41,9 @@ struct ZirmetoBrandMark: View {
     }
 }
 
-/// In-app wordmark lockup (`L-15`): 26 pt Saturn mark paired with lowercase `"zirmeto.talk"` at 18 pt medium weight.
+/// In-app wordmark lockup (`L-15`): 26 pt Saturn mark paired with `"Zirmeto"` at 18 pt medium weight.
 struct ZirmetoBrandLockup: View {
-    static let wordmarkText = "zirmeto.talk"
+    static let wordmarkText = "Zirmeto"
 
     var body: some View {
         HStack(spacing: 10) {

@@ -33,9 +33,10 @@ public enum PortableMeetingTags {
         let readable = try (carried?.manifest?.raw["readableTranscripts"]?.array ?? []).map(outputEntry)
         let prefixes = (originals + readable).compactMap { $0["payloadRef"]?["prefix"]?.string }.filter { !$0.isEmpty }
         // Exactly each declared chunk set's tags (never a longer prefix's), in file order.
-        let selected = carried?.tags?["ZIRMETO_FORMAT"] != nil && carried?.manifest?.transcripts.first?.payloadRef?.prefix.uppercased().hasPrefix("ZIRMETO_") == true ? "ZIRMETO_" : ZirmetoReader.legacy
+        let selected = carried?.manifest?.transcripts.first?.payloadRef?.prefix.uppercased()
+            .hasPrefix("ZIRMETO_") == true ? "ZIRMETO_" : ZirmetoReader.legacy
         var comments = (carried?.tags?.comments ?? []).compactMap { comment -> Comment? in
-            guard comment.name.uppercased().hasPrefix(selected) else { return nil }
+            guard !metadata(comment.name) || comment.name.uppercased().hasPrefix(selected) else { return nil }
             let name = outputName(comment.name)
             guard prefixes.contains(where: { isChunk(name,of:$0) }) else { return nil }
             return Comment(name:name,value:comment.value)
@@ -107,7 +108,7 @@ public enum PortableMeetingTags {
     public static func carriedTags(_ file: ZirmetoFile, besides transcripts: PortableTranscripts) -> [Comment] {
         (file.tags?.comments ?? []).filter { comment in
             let name = comment.name.uppercased()
-            return name != "TITLE" && !metadata(name)
+            return name != "TITLE" && !metadata(name) && !transcripts.carriedNames.contains(name)
         }
     }
     public static func make(manifest: JSON, transcripts: PortableTranscripts, carriedTags: [Comment] = [],

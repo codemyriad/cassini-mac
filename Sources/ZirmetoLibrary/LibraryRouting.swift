@@ -23,7 +23,7 @@ public enum LibraryRouting {
     public static func recordingDestination(file: URL = LibraryLocation.standardFile) throws -> URL {
         let location = try LibraryLocation.read(file:file)
         let destination = LibraryLocation.canonical(location.primary)
-        if destination.path != LibraryLocation.standardRoot.path {
+        if FileManager.default.fileExists(atPath:file.path) || destination.path != LibraryLocation.standardRoot.path {
             var directory: ObjCBool = false
             guard FileManager.default.fileExists(atPath:destination.path,isDirectory:&directory), directory.boolValue else { throw POSIXError(.ENOENT) }
         }
@@ -37,7 +37,7 @@ public enum LibraryRouting {
             let location = try LibraryLocation.read(file:file,defaultRoot:defaultRoot)
             let access = try LibraryAccess(location,tolerateMissingPrevious:true)
             let destination = access.roots[0]
-            if location.primary.path != defaultRoot.path || location.bookmarks[location.primary.path] != nil {
+            if FileManager.default.fileExists(atPath:file.path) || location.primary.path != defaultRoot.path || location.bookmarks[location.primary.path] != nil {
                 var directory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath:destination.path,isDirectory:&directory),directory.boolValue else { throw POSIXError(.ENOENT) }
             }

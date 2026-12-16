@@ -33,17 +33,26 @@ for name, changes in [('UPSTREAM.json', dict(commit=commit, sha256=hashlib.sha25
                       ('marks-UPSTREAM.json', dict(zirmetoUxCommit=commit))]:
     path = brand / name
     pin = json.loads(path.read_text())
-    pin.pop('cassiniUxCommit', None)
     path.write_text(json.dumps({**pin, **changes}, indent=2) + '\n')
-fixtures = root / 'Tests/ZirmetoKitTests/Identity'
-fixtures.mkdir(exist_ok=True)
+# Sync complete shared inputs, including the language and round-trip subtrees.
+library = root / 'Tests/ZirmetoLibraryTests'
+vectors = library / 'LibraryVectors'
+source = 'vectors/library-vectors'
+files = subprocess.check_output(['git', '-C', str(args.checkout), 'ls-tree', '-r', '--name-only', commit, source], text=True)
 hashes = {}
-for variant in ('legacy', 'zirmeto', 'edited'):
-    name = f'identity-{variant}.opus'
-    raw = subprocess.check_output(['git', '-C', str(args.checkout), 'show', f'{commit}:vectors/library-vectors/round-trip/{name}'])
-    (fixtures / name).write_bytes(raw)
+for path in files.splitlines():
+    name = path.removeprefix(source + '/')
+    raw = subprocess.check_output(['git', '-C', str(args.checkout), 'show', f'{commit}:{path}'])
+    destination = vectors / name
+    destination.parent.mkdir(exist_ok=True, parents=True)
+    destination.write_bytes(raw)
     hashes[name] = hashlib.sha256(raw).hexdigest()
-(fixtures / 'UPSTREAM.json').write_text(json.dumps(dict(commit=commit, sha256=hashes), indent=2) + '\n')
+(vectors / 'UPSTREAM.json').write_text(json.dumps(dict(repository='cassini-ux', path=source, commit=commit, sha256=hashes), indent=2) + '\n')
+for name in ['LIBRARY.md', 'LIBRARY-RULES.md', 'meeting.schema.json']:
+    raw = subprocess.check_output(['git', '-C', str(args.checkout), 'show', f'{commit}:contract/{name}'])
+    (library / 'Golden' / name).write_bytes(raw)
+    if name == 'meeting.schema.json':
+        (root / 'Sources/ZirmetoLibrary/Schema' / name).write_bytes(raw)
 subprocess.run(['python3', str(root / 'scripts/generate-brand-tokens.py')], check=True)
 subprocess.run(['python3', str(root / 'scripts/check-ux-copy.py')], check=True)
 print(f'Vendored cassini-ux {commit}')

@@ -55,7 +55,7 @@ final class Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString.lowercased())
         #expect(try LibraryScanner(root: root).scan().meetings.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: root.path))
-        #expect(LibraryScanner().root == LibraryLocation.standardRoot)
+        #expect(LibraryScanner().root.path == LibraryLocation.standardRoot.path)
     }
     @Test func captureMetadataAndWaveBytesRemainUntouched() throws {
         let f = try Fixture()

@@ -23,7 +23,7 @@ if arguments.first == "--install-extension" || arguments.first == "--uninstall-e
             print("Removed \(removed.count) Zirmeto browser registrations. Recordings were retained.")
         } else if arguments.count == 2, arguments[0] == "--install-extension" {
             let paths = try installer.install(extensionID: arguments[1])
-            print("Installed Zirmeto recording host for \(paths.count) existing browser profile directories.")
+            print("Installed Zirmeto recording host for \(paths.count) native messaging manifests.")
             for path in paths { print(path.path) }
             print("Browser recordings are saved in \(try LibraryLocation.read().primaryPath). Re-run setup after moving Zirmeto.app.")
         } else {
@@ -42,7 +42,9 @@ if arguments.first == "--install-extension" || arguments.first == "--uninstall-e
 /// refused rather than falling back to the real Library. Release hosts ignore it.
 func testLibrary() throws -> URL? {
     #if DEBUG
-    guard let path = ProcessInfo.processInfo.environment["ZIRMETO_LIBRARY_DIR"] else { return nil }
+    // Pinned D-1321 conformance runners still supply the original key.
+    let environment = ProcessInfo.processInfo.environment
+    guard let path = environment["ZIRMETO_LIBRARY_DIR"] ?? environment["CASSINI_LIBRARY_DIR"] else { return nil }
     var directory: ObjCBool = false
     guard path.hasPrefix("/"), FileManager.default.fileExists(atPath:path,isDirectory:&directory), directory.boolValue else {
         throw RecordingError.invalid("ZIRMETO_LIBRARY_DIR is not an existing absolute directory.")

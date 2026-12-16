@@ -19,10 +19,10 @@ public enum RecognitionFallback {
     static let floorFrames = 10 * rate / frame
     static let minRunFrames = 5   // active runs shorter than 160 ms (clicks, taps) are not speech
     static let silent: UInt8 = 255
-    // gocassini word energy gate.
+    // Reference word energy gate.
     static let wordPeak = 0.001, wordRMS = 0.0001, wordActive = 0.0005
     static let wordActiveMs = 5, wordPreMs: Int64 = 100, wordPostMs: Int64 = 200
-    // gocassini seam alignment tolerances.
+    // Reference seam alignment tolerances.
     static let duplicateMs: Int64 = 400, singletonMs: Int64 = 200, shiftMs: Int64 = 100
 
     /// Per-frame mean-removed level codes of one track. On Mac, frames outside the
@@ -141,7 +141,7 @@ public enum RecognitionFallback {
         }
     }
 
-    /// gocassini normalizeOverlapWord, with NFC and Unicode case folding.
+    /// Reference normalizeOverlapWord, with NFC and Unicode case folding.
     public static func normal(_ text: String) -> String {
         var value = text.precomposedStringWithCanonicalMapping.replacingOccurrences(of:"\u{2018}",with:"'").replacingOccurrences(of:"\u{2019}",with:"'")
             .folding(options:[.caseInsensitive],locale:nil)
@@ -243,7 +243,7 @@ public enum RecognitionFallback {
         // Python's sorted() is stable: equal starts keep their order.
         return merged.enumerated().sorted { $0.element.startMs != $1.element.startMs ? $0.element.startMs < $1.element.startMs : $0.offset < $1.offset }.map(\.element)
     }
-    /// gocassini margin: the fallback must clearly beat the VAD pass to replace it.
+    /// fallback margin: the fallback must clearly beat the VAD pass to replace it.
     public static func need(_ vadWords: Int) -> Int { vadWords == 0 ? 1 : vadWords + max(2,Int((Double(vadWords) / 5).rounded(.up))) }
 
     // MARK: D63 #1: the R71 tests count per person
@@ -285,7 +285,7 @@ public enum RecognitionFallback {
         return result
     }
     /// D63 #1: the 15 s and 10-word tests pool every non-silent track of one person; the windows,
-    /// the active frames of each track and the gocassini margin stay per track. Returns whether each
+    /// the active frames of each track and the fallback margin stay per track. Returns whether each
     /// person fires, and the provenance entries in track order.
     public static func decide(_ tracks: [PersonTrack]) -> (fires: [String:Bool], entries: [Entry]) {
         let people = pooled(tracks)

@@ -19,7 +19,7 @@ enum ManifestParser {
         }
         guard let version = json["version"]?.int else { throw ManifestError(message: "version is missing or not an integer") }
         guard version == formatMajor else {
-            throw ManifestError(message: "version \(version) disagrees with CASSINI_FORMAT /\(formatMajor)")
+            throw ManifestError(message: "version \(version) disagrees with the format tag /\(formatMajor)")
         }
         guard json["profile"]?.string == "ogg-opus" else { throw ManifestError(message: "profile is not ogg-opus") }
 

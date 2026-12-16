@@ -1,19 +1,28 @@
 # Library layout draft, v1 (W1-M1)
 
-HARMONY §§3–4 is authoritative. Both apps use literal `~/Music/Cassini`; tests inject another
-root. Scanning never creates, repairs or rewrites the Library. No recording save dialog.
+HARMONY §§3–4 is authoritative. GNOME, macOS and their browser native hosts MUST use the same Library for reads
+and writes. Use the shared saved location first, even if temporarily unavailable.
+Otherwise use an existing `~/Music/Cassini` (it wins when both exist), then
+an existing `~/Music/Zirmeto`, otherwise default to the latter on first write.
+Use literal paths. Report access errors without switching roots. When both exist,
+the app must show any unselected folder in Library settings and offer to open it.
+Never silently move, merge or delete recordings.
+
+Tests inject another root. Scanning never creates, repairs or rewrites the Library. No recording save dialog.
 
 ```
-Music/Cassini/
+Music/Zirmeto/
   Recording-<uuid>/
     session.json, track-*.wav      # capture-owned; names come from session.json
     meeting.json                  # app-owned, schema alongside this document
     transcript.json               # optional app-owned cassini.words.v1 payload
+    speaker-turns.json            # optional app-owned D24 diarization turns
     .meeting.lock                 # app metadata writer lock, never removed
   Received-<uuid>/
     <original basename>.opus       # original bytes, immutable
     meeting.json                  # app-owned; received.originalName identifies that file
     transcript.json               # optional, if written down locally once
+    speaker-turns.json            # optional app-owned D24 diarization turns
 ```
 
 Both generated track-<uuid>.wav and named track-microphone.wav / track-system.wav are legal;
@@ -22,14 +31,16 @@ all use the same PCM16 header. The safe track-*.wav basenames in session.json ar
 UUID is the Library identity, matching `meeting.json.id` and (when readable) `session.json.id`.
 Only direct children with these prefixes and valid UUIDs are meetings. All file references are
 single basenames; reject traversal, absolute paths and escaping symlinks. Voiceprints are
-NEVER here: app-data `cassini/voices` on GNOME; Application Support/Cassini/voices on macOS.
+NEVER here: app-data `zirmeto/voices` on GNOME; Application Support/Zirmeto/voices on macOS.
 
 ## meeting.json
 
 UTF-8 JSON, `version:1`, `revision:0` initially; ≤1 MiB. Unknown fields are preserved on edit.
 The schema defines title/titleSource, notes, speakers, transcript, etaMinutes, error,
-quoteOverride and received. `titleSource` is `meeting-window` or `user`; null title delegates
-to capture/embedded metadata. A user title is nonempty. Notes/quotes store plain text, not
+quoteOverride, received and optional [summary](LOCAL-LLM-TIERS.md#portable-summaries-and-titles-d123).
+`titleSource` is `meeting-window` or `user`. Generated titles use `meeting-window` with optional `titleGeneration` (`instant` or `refined`).
+Null delegates to the fallback chain. User and generated titles are nonempty.
+Automatic writers never replace user titles. Notes/quotes store plain text, not
 rendered typographic quotation marks. Speaker ids are unique; names/provenance are independent
 of source ids. Writers assign colourIndex from zero in order of first speaking.
 
@@ -45,6 +56,14 @@ not appended in place. The optional `transcript.model` records the speech model 
 bytes before publishing meeting.json; a repeated full-file SHA identifies a duplicate (UX4).
 For legacy received labels without naming provenance, readers retain the label with unknown
 provenance in their derived model; do not invent automatic recognition or "named by you".
+
+## speaker-turns.json (D24)
+
+Optional app-owned `cassini.speaker-turns.v1` sidecar, atomically written alongside
+the transcript. D24 defines the pinned model, parameters and per-group turns. It
+allows reuse for unchanged audio groups so typed names retain their voice IDs.
+This cache is never exported; Zirmeto exports carry only the resulting words,
+speakers and names. Unknown optional cache fields may be ignored.
 
 ## Field sources (HARMONY §3)
 
@@ -92,4 +111,4 @@ read-only/unsupported, never destructively rewritten. Capture files remain captu
 
 Each app may build its own rebuildable index/search cache in app data. Deleting that cache
 must not delete or rename a meeting or change metadata. No authoritative SQLite/index in
-Music/Cassini. A missing root is an empty Library; a failed scan is distinct from empty.
+the selected Library. Only a missing fresh default counts as empty. Report a missing saved root or failed scan.

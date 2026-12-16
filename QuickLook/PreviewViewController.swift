@@ -35,7 +35,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
 
     func preparePreviewOfFile(at url: URL, completionHandler handler: @escaping (Error?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { PreviewText.build(try ZirmetoReader.read(contentsOf: url, verifyAudio: false),fileName:url.lastPathComponent) }
+            let result = Result { PreviewText.build(try ZirmetoReader.read(contentsOf: url),fileName:url.lastPathComponent) }
             DispatchQueue.main.async {
                 switch result {
                 case .success(let text):

@@ -626,16 +626,17 @@ struct R65CodemyriadNamespaceTests {
         let unknown = try ZirmetoReader.read(contentsOf:vector("014-unknown-manifest-member"))
         _ = try LibraryImport.copy(vector("014-unknown-manifest-member"),into:root.appendingPathComponent("Library"))
         let file = try reexportFile(root)
-        #expect(file.manifest?.raw["zirmetoFutureField"] != nil && file.manifest?.raw["zirmetoFutureField"] == unknown.manifest?.raw["zirmetoFutureField"])
+        #expect(file.manifest?.raw["cassiniFutureField"] != nil && file.manifest?.raw["cassiniFutureField"] == unknown.manifest?.raw["cassiniFutureField"])
         #expect(file.manifest?.raw["speakers"]?.array?.first?["pronouns"] == unknown.manifest?.raw["speakers"]?.array?.first?["pronouns"])
         #expect(file.manifest?.raw["speakers"]?.array?.first?["pronouns"] != nil)
         let tagged = try self.root(); defer { try? FileManager.default.removeItem(at:tagged) }
         let input = try ZirmetoReader.read(contentsOf:vector("016-two-transcripts"))
         _ = try LibraryImport.copy(vector("016-two-transcripts"),into:tagged.appendingPathComponent("Library"))
         let exported = try reexportFile(tagged)
-        for name in ["DESCRIPTION","ENCODER","CASSINI_DECODE_HINT"] {
+        for name in ["DESCRIPTION","ENCODER"] {
             #expect(exported.tags?[name] != nil && exported.tags?[name] == input.tags?[name],"\(name) carried")
         }
+        #expect(exported.tags?["CASSINI_DECODE_HINT"] == nil, "D124 removes old decode hints")
         #expect(exported.tags?["DATE"] == nil,"unknown-start export omits DATE (D112)")
     }
     /// A copy of `source` with its manifest and tags changed, the manifest chunk set rebuilt.

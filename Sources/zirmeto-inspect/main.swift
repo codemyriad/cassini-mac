@@ -43,7 +43,7 @@ do {
     case .plainAudio: obs["classification"] = "plain-audio"
     case .unknownZirmetoFormat: obs["classification"] = "unsupported-version"
     case .invalidZirmetoMetadata: obs["classification"] = "damaged-metadata"
-    default: obs["classification"] = "zirmeto"
+    default: obs["classification"] = "cassini"
     }
     switch file.state {
     case .plainAudio: obs["payloadTrust"] = "not-applicable"

@@ -93,4 +93,4 @@ for engine, paths in {
             for chunk in iter(lambda: stream.read(1024 * 1024), b''):
                 digest.update(chunk)
         assert digest.hexdigest() == manifest[name], (engine, name, 'signed bytes changed')
-print('PASS eight io.codemyriad signing identifiers, exact product profiles, bundle IDs and final worker hashes')
+print('PASS nine io.codemyriad signing identifiers, exact product profiles, bundle IDs and final worker hashes')

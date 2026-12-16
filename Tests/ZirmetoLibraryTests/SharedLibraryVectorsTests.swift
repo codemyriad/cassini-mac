@@ -20,8 +20,8 @@ import Testing
         let timeFile = try #require(Bundle.module.url(forResource:"MeetingTimeExpectations",withExtension:"json"))
         let timeExpectations = try JSONSerialization.jsonObject(with:Data(contentsOf:timeFile)) as! [String:Any]
         let creationOnly = timeExpectations["creationOnlyReceived"] as! [String:[String]]
-        // 13 S-3a cases plus the 9 of shared test 8 (D67).
-        try #require(cases.count == 22 && ids.count == 22)
+        // 13 S-3a cases, 9 of shared test 8 (D67), and 3 D112 date cases.
+        try #require(cases.count == 25 && ids.count == 25)
         try #require(ids.contains("main") && Set(cases.flatMap { $0["rules"] as! [String] }).isSuperset(of: (1...9).map { "R\($0)" }))
         let expectedFiles = try FileManager.default.contentsOfDirectory(atPath: source.appendingPathComponent("expected").path)
         try #require(Set(expectedFiles.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) }) == ids)

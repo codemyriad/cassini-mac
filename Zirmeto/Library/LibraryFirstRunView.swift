@@ -160,7 +160,7 @@ private struct FirstRunPrivacy: View {
                 // A new default Library need not exist yet. Prepare it off the
                 // main actor; a disconnected custom Library must not be recreated.
                 try await Task.detached(priority: .utility) {
-                    if root == LibraryLocation.standardRoot {
+                    if root == LibraryLocation.standardRoot && !FileManager.default.fileExists(atPath:LibraryLocation.standardFile.path) {
                         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                     } else {
                         guard try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw POSIXError(.ENOENT) }

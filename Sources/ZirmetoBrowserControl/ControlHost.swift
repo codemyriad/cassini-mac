@@ -116,7 +116,12 @@ private enum NativeHostBridge {
         let state = HostState(), readers = DispatchGroup()
         var endpoint: (any ControlEndpoint)?
         do {
-            if role == .control, let path = environment["ZIRMETO_CONTROL_SOCKET"], !path.isEmpty { endpoint = try TestSocketEndpoint(path:path) }
+            var testSocket = environment["ZIRMETO_CONTROL_SOCKET"]
+            #if DEBUG
+            // Pinned control conformance runner, until D-1321.
+            testSocket = testSocket ?? environment["CASSINI_CONTROL_SOCKET"]
+            #endif
+            if role == .control, let path = testSocket, !path.isEmpty { endpoint = try TestSocketEndpoint(path:path) }
             else {
                 let root = environment["ZIRMETO_CONTROL_PIPE_ROOT"].map { URL(fileURLWithPath:$0,isDirectory:true) } ?? PipeFiles.standardRoot
                 endpoint = try PipeEndpoint(root:root,role:role,browser:BrowserCompanionConnection.parentBrowserName,browserInstance:BrowserInstance.parentBrowser)

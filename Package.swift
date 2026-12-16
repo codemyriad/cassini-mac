@@ -90,7 +90,7 @@ let package = Package(
         .testTarget(
             name: "ZirmetoKitTests",
             dependencies: ["ZirmetoKit"],
-            resources: [.copy("Conformance"), .copy("Identity")]
+            resources: [.copy("Conformance")]
         ),
     ]
 )

@@ -31,13 +31,13 @@ public struct BrowserHostInstallation {
             let directory = base.appendingPathComponent("NativeMessagingHosts", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             return try Self.names.map { name in
-        let manifest: [String: Any] = ["name": name, "description": "Zirmeto local meeting recorder",
-            "path": executable.path, "type": "stdio", "allowed_origins": ["chrome-extension://\(extensionID)/"]]
-        let data = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
-            let target = directory.appendingPathComponent(name + ".json")
-            try data.write(to: target, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
-            return target
+                let manifest: [String: Any] = ["name": name, "description": "Zirmeto local meeting recorder",
+                    "path": executable.path, "type": "stdio", "allowed_origins": ["chrome-extension://\(extensionID)/"]]
+                let data = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+                let target = directory.appendingPathComponent(name + ".json")
+                try data.write(to: target, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+                return target
             }
         }
     }
@@ -46,11 +46,11 @@ public struct BrowserHostInstallation {
         var removed: [URL] = []
         for browser in Self.browsers {
             for name in Self.names {
-            let target = supportDirectory.appendingPathComponent(browser).appendingPathComponent("NativeMessagingHosts/" + name + ".json")
-            if FileManager.default.fileExists(atPath: target.path) {
-                try FileManager.default.removeItem(at: target)
-                removed.append(target)
-            }
+                let target = supportDirectory.appendingPathComponent(browser).appendingPathComponent("NativeMessagingHosts/" + name + ".json")
+                if FileManager.default.fileExists(atPath: target.path) {
+                    try FileManager.default.removeItem(at: target)
+                    removed.append(target)
+                }
             }
         }
         return removed

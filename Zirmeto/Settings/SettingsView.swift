@@ -206,7 +206,7 @@ private struct SettingsLibraryView: View {
                                 Task {
                                     do {
                                         try await Task.detached(priority:.utility) {
-                                            if root == LibraryLocation.standardRoot {
+                                            if root == LibraryLocation.standardRoot && !FileManager.default.fileExists(atPath:LibraryLocation.standardFile.path) {
                                                 try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
                                             } else {
                                                 guard try root.resourceValues(forKeys:[.isDirectoryKey]).isDirectory == true else { throw POSIXError(.ENOENT) }
