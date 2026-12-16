@@ -45,14 +45,7 @@ do {
     case .invalidZirmetoMetadata: obs["classification"] = "damaged-metadata"
     default: obs["classification"] = "cassini"
     }
-    switch file.state {
-    case .plainAudio: obs["payloadTrust"] = "not-applicable"
-    case .unknownZirmetoFormat: obs["payloadTrust"] = "unverified"
-    case .invalidZirmetoMetadata:
-        obs["payloadTrust"] = file.errors.contains { $0.code == "payload-sha256-mismatch" && $0.tag == "CASSINI_PAYLOAD_SHA256" }
-            ? "mismatched" : "unverified"
-    default: obs["payloadTrust"] = "verified"
-    }
+    obs["payloadTrust"] = file.payloadTrust
     switch file.audioCheck {
     case .notApplicable: obs["audioTrust"] = file.state == .plainAudio ? "not-applicable" : (verifyAudio ? "unverified" : "not-checked")
     case .notChecked: obs["audioTrust"] = "not-checked"

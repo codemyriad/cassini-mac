@@ -58,6 +58,16 @@ public struct LibraryLocation: Codable, Sendable, Equatable {
     public static var standardFile: URL {
         userHome.appendingPathComponent("Music/.cassini-library-location.json")
     }
+    /// A fresh grant changes no routing or move intent.
+    public func regranting(_ folder: URL, primaryUnavailable: Bool) throws -> Self? {
+        let selected = Self.canonical(folder)
+        guard let root = roots.first(where: { Self.canonical($0).path == selected.path }),
+              primaryUnavailable || root.path != primaryPath else { return nil }
+        var updated = self
+        updated.bookmarks[root.path] = try folder.bookmarkData(options:.withSecurityScope,
+            includingResourceValuesForKeys:nil,relativeTo:nil)
+        return updated
+    }
     public func validate() throws {
         let paths = [primaryPath] + previousPaths
         guard version == 1, paths.count <= 32, Set(paths).count == paths.count,
@@ -99,9 +109,11 @@ public struct LibraryLocation: Codable, Sendable, Equatable {
 /// not released while another operation still uses its URLs.
 public final class LibraryAccess: @unchecked Sendable {
     public let roots: [URL]
+    public let unresolvedPreviousPaths: Set<String>
     private var scoped: [URL] = []
     public init(_ location: LibraryLocation, tolerateMissingPrevious: Bool = false) throws {
         var roots: [URL] = [], scoped: [URL] = []
+        var unresolved: Set<String> = []
         var complete = false
         defer { if !complete { scoped.forEach { $0.stopAccessingSecurityScopedResource() } } }
         for root in location.roots {
@@ -111,10 +123,16 @@ public final class LibraryAccess: @unchecked Sendable {
                 do {
                     resolved = try URL(resolvingBookmarkData:bookmark,options:[.withSecurityScope,.withoutUI],relativeTo:nil,bookmarkDataIsStale:&stale)
                     if resolved.startAccessingSecurityScopedResource() { scoped.append(resolved) }
-                } catch { if !tolerateMissingPrevious || roots.isEmpty { throw error } }
+                } catch {
+                    guard tolerateMissingPrevious, !roots.isEmpty else { throw error }
+                    unresolved.insert(root.path)
+                    roots.append(root)
+                    continue
+                }
             }
             roots.append(LibraryLocation.canonical(resolved))
         }
+        unresolvedPreviousPaths = unresolved
         self.roots = roots; self.scoped = scoped; complete = true
     }
     deinit { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }

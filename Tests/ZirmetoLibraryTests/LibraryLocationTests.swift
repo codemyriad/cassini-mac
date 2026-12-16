@@ -5,6 +5,31 @@ import Testing
 @testable import ZirmetoLibrary
 
 struct LibraryLocationTests {
+    @Test func regrantRepairsOnlyTheChosenBookmark() throws {
+        let fixture = try Fixture(), config = fixture.root.appendingPathComponent("location.json")
+        let primary = fixture.root.appendingPathComponent("Current"), old = fixture.root.appendingPathComponent("Old")
+        for root in [primary,old] { try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false) }
+        let broken = Data("invalid bookmark".utf8)
+        let saved = LibraryLocation(primary:primary,previous:[old],bookmarks:[primary.path:broken,old.path:broken],
+            pendingMoves:[LibraryPendingMove(source:old,folderName:"Recording-00000000-0000-4000-8000-000000000001")])
+        try saved.write(file:config)
+        let loaded = try LibraryLocation.read(file:config)
+        #expect(throws:(any Error).self) { _ = try LibraryAccess(loaded,tolerateMissingPrevious:true) }
+        let repaired = try #require(try loaded.regranting(primary,primaryUnavailable:true))
+        try repaired.write(file:config)
+        let restored = try LibraryLocation.read(file:config)
+        #expect(restored.previousPaths == saved.previousPaths)
+        #expect(restored.pendingMoves == saved.pendingMoves)
+        #expect(restored.bookmarks[old.path] == broken)
+        let lease = try LibraryAccess(restored,tolerateMissingPrevious:true)
+        #expect(lease.roots[0].path == LibraryLocation.canonical(primary).path)
+        #expect(lease.unresolvedPreviousPaths == [old.path])
+        let both = try #require(try restored.regranting(old,primaryUnavailable:false))
+        #expect(both.bookmarks[primary.path] == restored.bookmarks[primary.path])
+        #expect(both.pendingMoves == saved.pendingMoves)
+        _ = try LibraryAccess(both)
+    }
+
     @Test func recordingAccessRejectsMissingRelocatedRootWithoutRecreatingIt() throws {
         let fixture = try Fixture(), config = fixture.root.appendingPathComponent("AppData/location.json")
         let destination = fixture.root.appendingPathComponent("Offline/Library")

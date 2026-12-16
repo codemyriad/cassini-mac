@@ -91,8 +91,6 @@ public actor SavedVoicesStore {
     }
     public static var defaultDirectory: URL {
         let support = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
-        let legacy = support.appendingPathComponent("Cassini/voices",isDirectory:true)
-        if FileManager.default.fileExists(atPath:legacy.path) { return legacy }
         return support.appendingPathComponent("Zirmeto/voices",isDirectory:true)
     }
     public static func validName(_ name:String) -> Bool { SpeakerEdits.validName(name) && SpeakerEdits.normalizedName(name) != nil }
@@ -162,7 +160,46 @@ public actor SavedVoicesStore {
         readSnapshotReadOnly(directory: directory).voices
     }
     private let directory: URL
-    public init(directory: URL = SavedVoicesStore.defaultDirectory) { self.directory=directory }
+    private let legacyDirectory: URL?
+    public init(directory: URL = SavedVoicesStore.defaultDirectory) {
+        self.directory = directory
+        legacyDirectory = nil
+    }
+    /// Only the app imports. Workers continue to read the new snapshot without mutation.
+    public init(appData: URL, migrationHome: URL?) {
+        directory = appData.appendingPathComponent("voices",isDirectory:true)
+        legacyDirectory = migrationHome?.appendingPathComponent(
+            "Library/Containers/io.codemyriad.cassini/Data/Library/Application Support/Cassini/voices",isDirectory:true)
+    }
+
+    /// Called under the destination lock. All clips and contributions live in people.json.
+    private func importLegacyStoreIfEmpty(_ file: URL) throws {
+        guard let legacyDirectory else { return }
+        let contents = try FileManager.default.contentsOfDirectory(atPath:directory.path)
+        guard contents.allSatisfy({ $0 == ".lock" }) else { return }
+        let source = legacyDirectory.appendingPathComponent("people.json")
+        let fd = open(source.path,O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { return }
+            throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO)
+        }
+        let input = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        defer { try? input.close() }
+        var info = stat()
+        guard fstat(fd,&info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+              info.st_size > 0, info.st_size <= 16 << 20,
+              let data = try input.read(upToCount:16 << 20), data.count == info.st_size else {
+            throw SavedVoicesError.unsafeStorage
+        }
+        _ = try JSONDecoder().decode(Document.self,from:data)
+        let stage = directory.appendingPathComponent(".import-" + UUID().uuidString)
+        try data.write(to:stage,options:.withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at:stage) }
+        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:stage.path)
+        guard renamex_np(stage.path,file.path,UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO)
+        }
+    }
     private func transaction<T>(_ body: (inout Document) throws -> T, write: Bool) throws -> T {
         let fm=FileManager.default
         try fm.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
@@ -173,6 +210,7 @@ public actor SavedVoicesStore {
         defer { flock(fd,LOCK_UN); close(fd) }
         guard flock(fd,LOCK_EX) == 0 else { throw SavedVoicesError.unsafeStorage }
         let file=directory.appendingPathComponent("people.json")
+        if !fm.fileExists(atPath:file.path) { try importLegacyStoreIfEmpty(file) }
         var document=Document()
         if fm.fileExists(atPath:file.path) {
             let attributes=try fm.attributesOfItem(atPath:file.path)

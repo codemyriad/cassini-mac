@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SECRETS = Path.home()/'.config/zirmeto/secrets'
 TEAM = '4LS8W738Y3'
 PRODUCT_NAME = next(entry['en'] for entry in json.loads((ROOT/'Zirmeto/Resources/UX/strings.json').read_text())['entries'] if entry['id'] == 'app.name')
+FEED_URL = 'https://cassini.talk/download/mac/appcast.xml'
+FIRST_ZIRMETO_BUILD = 16  # Cassini 0.1.3 shipped as build 15.
 BASE_URL = 'https://zirmeto.talk/download/mac'
 SPARKLE = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
 ET.register_namespace('sparkle', SPARKLE)
@@ -71,7 +73,7 @@ def release_urls(base_url, version):
     parts = urlparse(base)
     if parts.query or parts.params or any(part in ('.', '..') for part in parts.path.split('/')):
         raise ValueError('Expected an HTTPS directory URL without a query or path traversal')
-    return dict(base=base, feed=base+'/appcast.xml', download=base+'/Zirmeto-'+version+'.dmg',
+    return dict(base=base, feed=FEED_URL, download=base+'/Zirmeto-'+version+'.dmg',
         latest=base+'/Zirmeto.dmg', notes=base+'/notes/'+version+'.html')
 
 
@@ -205,6 +207,18 @@ def appcast(archive, signature, version, build, download_url, now=None, release_
         raise ValueError('Release-notes authentication needs a linked document')
     ET.SubElement(item, 'enclosure', {'url': https_url(download_url), 'length': str(archive.stat().st_size),
         'type': 'application/octet-stream', '{'+SPARKLE+'}edSignature': signature})
+    # Sparkle filters out the installable item for the old bundle. The manual
+    # transition expires as soon as the first new build is installed.
+    ns = '{'+SPARKLE+'}'
+    cutoff = str(FIRST_ZIRMETO_BUILD)
+    ET.SubElement(item, ns+'minimumUpdateVersion').text = cutoff
+    transition = ET.SubElement(channel, 'item')
+    ET.SubElement(transition, 'title').text = 'Install Zirmeto manually'
+    ET.SubElement(transition, ns+'version').text = cutoff
+    ET.SubElement(transition, ns+'shortVersionString').text = version
+    ET.SubElement(transition, 'link').text = https_url(download_url.rsplit('/', 1)[0]+'/')
+    info = ET.SubElement(transition, ns+'informationalUpdate')
+    ET.SubElement(info, ns+'belowVersion').text = cutoff
     return ET.tostring(root, encoding='utf-8', xml_declaration=True)+b'\n'
 
 
@@ -303,6 +317,8 @@ def release(args):
     if test_release and not re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,2}',args.version):
         raise ValueError('Expected a numeric test version')
     urls = None if test_release else release_urls(args.base_url, args.version)
+    if not test_release and args.build < FIRST_ZIRMETO_BUILD:
+        raise ValueError('Public Zirmeto builds must be numbered 16 or higher')
     if args.build < 1:
         raise ValueError('Expected a numeric version and positive increasing build number')
     if not test_release and (not args.release_notes or not args.release_notes.is_file() or args.release_notes.stat().st_size == 0):
@@ -396,7 +412,7 @@ if __name__ == '__main__':
     parser.add_argument('--derived-data',type=Path,help='Dedicated build output for this release')
     parser.add_argument('--version', required=True)
     parser.add_argument('--build', type=int, required=True)
-    parser.add_argument('--base-url', default=BASE_URL, help='HTTPS directory for downloads, feed and optional notes')
+    parser.add_argument('--base-url', default=BASE_URL, help='HTTPS directory for downloads and optional notes')
     parser.add_argument('--release-notes', type=Path, help='Curated user HTML release notes, copied into notes/<version>.html; never a developer changelog')
     parser.add_argument('--notary-config', type=Path, default=SECRETS/'notary.json')
     parser.add_argument('--output', type=Path, required=True)

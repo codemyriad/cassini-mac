@@ -76,7 +76,7 @@ public enum PortableMeetingTags {
     private static func prefix(_ id: String) -> String {
         "CASSINI_TX_" + id.uppercased().map { $0.isLetter || $0.isNumber ? String($0) : "_" }.joined() + "_PAYLOAD_"
     }
-    private static func chunkSet(_ raw: Data, prefix: String, mime: String, shouldCancel: () -> Bool) throws -> (JSON,[Comment]) {
+    static func chunkSet(_ raw: Data, prefix: String, mime: String, shouldCancel: () -> Bool) throws -> (JSON,[Comment]) {
         guard raw.count <= ZirmetoReader.maxPayloadBytes else { throw PayloadError.tooLarge(ZirmetoReader.maxPayloadBytes) }
         let compressed = try gzip(raw,shouldCancel:shouldCancel)
         let base64 = compressed.base64EncodedString().replacingOccurrences(of:"+",with:"-").replacingOccurrences(of:"/",with:"_").replacingOccurrences(of:"=",with:"")

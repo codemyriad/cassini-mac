@@ -12,7 +12,8 @@ import ZirmetoWhistle
 
 @MainActor @Observable final class SavedVoicesController {
     static let shared=SavedVoicesController()
-    let store=SavedVoicesStore(directory:SpeechModelController.appData.appendingPathComponent("voices",isDirectory:true))
+    let store = SavedVoicesStore(appData:SpeechModelController.appData,
+        migrationHome:SpeechModelController.appData == ModelStorage.appData ? LibraryLocation.userHome : nil)
     private(set) var snapshot: SavedVoicesSnapshot?
     private(set) var loaded=false
     private(set) var busy=false

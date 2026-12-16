@@ -246,6 +246,8 @@ targets:
     entitlements:
       path: Zirmeto/Zirmeto.entitlements
       properties:
+        com.apple.security.temporary-exception.files.home-relative-path.read-only:
+          - /Library/Containers/io.codemyriad.cassini/Data/Library/Application Support/Cassini/voices/
         com.apple.security.temporary-exception.mach-lookup.global-name:
           - io.codemyriad.zirmeto-spks
           - io.codemyriad.zirmeto-spki

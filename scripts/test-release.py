@@ -9,6 +9,7 @@ import json
 import plistlib
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 from unittest.mock import Mock
 import xml.etree.ElementTree as ET
@@ -23,7 +24,7 @@ class ReleaseTests(unittest.TestCase):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            args = SimpleNamespace(base_url=release.BASE_URL, version='1.0', build=2,
+            args = SimpleNamespace(base_url=release.BASE_URL, version='1.0', build=16,
                 release_notes=root/'missing.html', output=root/'new-output')
             empty=root/'empty.html'; empty.write_bytes(b'')
             for notes in [None, root/'missing.html', empty]:
@@ -32,6 +33,9 @@ class ReleaseTests(unittest.TestCase):
                     with self.assertRaises(ValueError): release.release(args)
                 credentials.assert_not_called()
             self.assertFalse(args.output.exists())
+            args.build = 15
+            with self.assertRaisesRegex(ValueError, '16 or higher'):
+                release.release(args)
 
     def testApprovedLayoutAndConfigurableBase(self):
         self.assertEqual(release.PRODUCT_NAME, 'Zirmeto')
@@ -55,10 +59,10 @@ class ReleaseTests(unittest.TestCase):
         for key in ['CFBundleName', 'CFBundleDisplayName']:
             self.assertEqual(info[key], release.PRODUCT_NAME)
         self.assertEqual(release.release_urls(release.BASE_URL+'/', '0.1.2'), dict(
-            base='https://zirmeto.talk/download/mac', feed='https://zirmeto.talk/download/mac/appcast.xml',
+            base='https://zirmeto.talk/download/mac', feed='https://cassini.talk/download/mac/appcast.xml',
             download='https://zirmeto.talk/download/mac/Zirmeto-0.1.2.dmg', latest='https://zirmeto.talk/download/mac/Zirmeto.dmg',
             notes='https://zirmeto.talk/download/mac/notes/0.1.2.html'))
-        self.assertEqual(release.release_urls('https://fixture.example/other', '2.0')['feed'], 'https://fixture.example/other/appcast.xml')
+        self.assertEqual(release.release_urls('https://fixture.example/other', '2.0')['feed'], 'https://cassini.talk/download/mac/appcast.xml')
         for base in ['http://example.org/mac', 'https://u:p@example.org/mac', 'https://example.org/mac?x=1', 'https://example.org/../mac']:
             with self.assertRaises(ValueError): release.release_urls(base, '1.0')
         for version in ['../x', '1/2', '1', '1.0-beta', '١.٢']:
@@ -226,6 +230,14 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(enclosure.attrib['url'],'https://example.org/Zirmeto.dmg?a=1&b=2')
             self.assertEqual(enclosure.attrib['{'+release.SPARKLE+'}edSignature'],'A'*86+'==')
             self.assertEqual(item.find('{'+release.SPARKLE+'}minimumSystemVersion').text,'15.0')
+            ns = '{'+release.SPARKLE+'}'
+            normal, manual = root.findall('channel/item')
+            self.assertEqual(normal.findtext(ns+'minimumUpdateVersion'), '16')
+            self.assertIsNone(normal.find(ns+'informationalUpdate'))
+            self.assertIsNone(manual.find('enclosure'))
+            self.assertEqual(manual.findtext('link'), 'https://example.org/')
+            self.assertEqual(manual.findtext(ns+'version'), '16')
+            self.assertEqual(manual.findtext(ns+'informationalUpdate/'+ns+'belowVersion'), '16')
     def testMalformedSignatureRejected(self):
         with self.assertRaises(ValueError):release.appcast(Path('/nonexistent'),'bad','1.0',1,'https://example.org/x')
     def testSecretsRejectWorldReadableAndSymlink(self):
@@ -235,6 +247,7 @@ class ReleaseTests(unittest.TestCase):
             path.chmod(0o600);self.assertEqual(release.private_file(path),path)
             link=path.parent/'link';link.symlink_to(path)
             with self.assertRaises(ValueError):release.private_file(link)
+    @unittest.skipUnless(sys.platform == "darwin", "Requires macOS xcrun and CryptoKit")
     def testRFC8032SeedMustMatchEmbeddedPublicKey(self):
         import subprocess
         with tempfile.TemporaryDirectory() as temporary:
@@ -324,7 +337,7 @@ class SecretArgvTests(unittest.TestCase):
             for mode in ['helper', 'escaped']:
                 with self.subTest(mode=mode):
                     result = subprocess.run([sys.executable, '-c', CTRL_C_CHILD, mode, str(ROOT/'scripts/release.py'),
-                        '--version', '0.1.0', '--build', '9', '--release-notes', str(notes), '--notary-config', str(notary),
+                        '--version', '0.1.0', '--build', '16', '--release-notes', str(notes), '--notary-config', str(notary),
                         '--output', str(Path(temporary)/('out-'+mode))], capture_output=True, text=True, timeout=120,
                         env=dict(os.environ, HOME=str(home)))
                     output = result.stdout+result.stderr

@@ -15,11 +15,18 @@ public struct LocalCompanionInstallation {
     private struct Manifest { let version: String, components: [Int] }
     public func install() throws -> Result { try install(beforePublish:{}) }
     @_spi(Testing) public func install(beforePublish: () throws -> Void) throws -> Result {
+        let current = try install(at:destination, create:true, beforePublish:beforePublish)
+        let legacy = home.appendingPathComponent("Library/Application Support/Cassini/BrowserCompanion/extension")
+        guard FileManager.default.fileExists(atPath:legacy.path) else { return current }
+        let previous = try install(at:legacy, create:false, beforePublish:beforePublish)
+        return .init(updated:current.updated || previous.updated, version:current.version)
+    }
+    private func install(at destination: URL, create: Bool, beforePublish: () throws -> Void) throws -> Result {
         let sourceFD = try readableDirectory(source)
         defer { close(sourceFD) }
         let bundled = try manifest(sourceFD)
         let parent = destination.deletingLastPathComponent()
-        let parentFD = try readableDirectory(parent,create:true)
+        let parentFD = try readableDirectory(parent,create:create)
         defer { close(parentFD) }
         var info = stat()
         guard fstat(parentFD,&info) == 0, info.st_uid == getuid(), info.st_mode & 0o022 == 0 else { throw BrowserSetupError.unsafePath }
@@ -40,7 +47,7 @@ public struct LocalCompanionInstallation {
                 var checked = 0, bytes = 0
                 if try matches(sourceFD,to:installedFD,depth:0,count:&checked,bytes:&bytes) { return .init(updated:false,version:old.version) }
             }
-        } else if errno != ENOENT { throw BrowserSetupError.unsafePath }
+        } else if !create || errno != ENOENT { throw BrowserSetupError.unsafePath }
         let stage = ".browser-companion-"+UUID().uuidString
         guard mkdirat(parentFD,stage,0o700) == 0 else { throw error() }
         defer { try? removeTree(parentFD,stage) }

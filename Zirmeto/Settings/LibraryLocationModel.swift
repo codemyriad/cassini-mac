@@ -10,6 +10,9 @@ import ZirmetoLibrary
     private(set) var problem: String?
     @ObservationIgnored private var access: LibraryAccess?
     var roots: [URL] { access?.roots ?? location.roots }
+    var unresolvedPreviousPaths: Set<String> {
+        access?.unresolvedPreviousPaths ?? Set(location.previousPaths)
+    }
     var available: Bool {
         guard problem == nil else { return false }
         if FileManager.default.fileExists(atPath:LibraryLaunchContext.locationFile.path) {
@@ -32,6 +35,7 @@ import ZirmetoLibrary
         do {
             let context = LibraryLaunchContext.current
             let value = try LibraryLocation.read(file:LibraryLaunchContext.locationFile,defaultRoot:context.root)
+            location = value
             let lease = try LibraryAccess(value,tolerateMissingPrevious:true)
             if let primary = lease.roots.first,
                FileManager.default.fileExists(atPath:LibraryLaunchContext.locationFile.path) {
@@ -49,12 +53,19 @@ import ZirmetoLibrary
                 try updated.write(file:LibraryLaunchContext.locationFile)
             }
             location = updated; access = lease; problem = nil
-        } catch { problem = error.localizedDescription }
+        } catch { access = nil; problem = error.localizedDescription }
     }
-    func choose(_ url: URL) throws {
+    enum Selection { case reauthorized, moved }
+    func choose(_ url: URL) throws -> Selection {
         try LibraryRouting.withLock(file:LibraryLaunchContext.locationFile,exclusive:true,wait:false) { try chooseLocked(url) }
     }
-    private func chooseLocked(_ url: URL) throws {
+    private func chooseLocked(_ url: URL) throws -> Selection {
+        if let updated = try location.regranting(url, primaryUnavailable:problem != nil) {
+            try updated.write(file:LibraryLaunchContext.locationFile)
+            reload()
+            if let problem { throw NSError(domain:"ZirmetoLibraryLocation",code:1,userInfo:[NSLocalizedDescriptionKey:problem]) }
+            return .reauthorized
+        }
         let canonical = LibraryLocation.canonical(url)
         guard !roots.contains(where:{
             let path = LibraryLocation.canonical($0).path
@@ -79,6 +90,7 @@ import ZirmetoLibrary
         try candidate.write(file:LibraryLaunchContext.locationFile)
         reload()
         if let problem { throw NSError(domain:"ZirmetoLibraryLocation",code:1,userInfo:[NSLocalizedDescriptionKey:problem]) }
+        return .moved
     }
     // Trash must discard an intent without releasing a previous-root bookmark:
     // Finder Put Back and an available Undo must still be discoverable.
@@ -91,7 +103,7 @@ import ZirmetoLibrary
         if let problem { throw NSError(domain:"ZirmetoLibraryLocation",code:1,userInfo:[NSLocalizedDescriptionKey:problem]) }
     }
     func replaceMoves(_ moves: [LibraryPendingMove]) throws {
-        let sources = Set(moves.map(\.sourcePath))
+        let sources = Set(moves.map(\.sourcePath)).union(unresolvedPreviousPaths)
         let paths = location.roots.dropFirst().filter { sources.contains($0.path) }
         let kept = Set([location.primaryPath] + paths.map(\.path))
         let value = LibraryLocation(primary:location.primary,previous:Array(paths),bookmarks:location.bookmarks.filter { kept.contains($0.key) },pendingMoves:moves)

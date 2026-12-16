@@ -11,6 +11,28 @@ struct SavedVoicesTests {
         try FileManager.default.createDirectory(at:url,withIntermediateDirectories:true)
         return url
     }
+    @Test(arguments:[false,true])
+    func appStoreImportsOnceUnlessAlreadyPopulated(_ populated: Bool) async throws {
+        let home = try temporary()
+        defer { try? FileManager.default.removeItem(at:home) }
+        let legacy = home.appendingPathComponent("Library/Containers/io.codemyriad.cassini/Data/Library/Application Support/Cassini/voices")
+        let appData = home.appendingPathComponent("Zirmeto"), destination = appData.appendingPathComponent("voices")
+        let old = SavedVoicesStore(directory:legacy)
+        try await old.enroll(name:"Old",embedding:print,seconds:5,generation:0)
+        let original = try Data(contentsOf:legacy.appendingPathComponent("people.json"))
+        try FileManager.default.createDirectory(at:destination,withIntermediateDirectories:true)
+        if populated {
+            try await SavedVoicesStore(directory:destination).enroll(name:"New",embedding:print,seconds:5,generation:0)
+        }
+        let store = SavedVoicesStore(appData:appData,migrationHome:home)
+        let snapshot = try await store.snapshot()
+        #expect(snapshot.voices.map(\.name) == [populated ? "New" : "Old"])
+        #expect(SavedVoicesStore.readVoicesReadOnly(directory:destination).map(\.name) == snapshot.voices.map(\.name))
+        try await store.forgetEveryone()
+        let reopened = try await SavedVoicesStore(appData:appData,migrationHome:home).snapshot()
+        #expect(reopened.voices.isEmpty)
+        #expect(try Data(contentsOf:legacy.appendingPathComponent("people.json")) == original)
+    }
     @Test func enrollmentRenameForgetAndGenerationFence() async throws {
         let root=try temporary(); defer { try? FileManager.default.removeItem(at:root) }
         let store=SavedVoicesStore(directory:root.appendingPathComponent("voices"))

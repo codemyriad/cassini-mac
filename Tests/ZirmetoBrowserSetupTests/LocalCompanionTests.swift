@@ -26,6 +26,34 @@ private final class CompanionFiles {
     }
 }
 @Suite struct LocalCompanionTests {
+    @Test(arguments:["old","new","both"])
+    func updatesAllPreviouslyLoadedPaths(_ layout: String) throws {
+        let f = try CompanionFiles(), fm = FileManager.default
+        let legacy = f.home.appendingPathComponent("Library/Application Support/Cassini/BrowserCompanion/extension")
+        if layout != "old" { _ = try f.install.install() }
+        if layout != "new" {
+            try fm.createDirectory(at:legacy.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try fm.copyItem(at:f.source,to:legacy)
+        }
+        try f.edit { $0["version"] = "0.3.0" }
+        #expect(try f.install.install().updated)
+        let expected = try Data(contentsOf:f.manifest)
+        #expect(try Data(contentsOf:f.install.destination.appendingPathComponent("manifest.json")) == expected)
+        if layout == "new" { #expect(!fm.fileExists(atPath:legacy.path)) }
+        else { #expect(try Data(contentsOf:legacy.appendingPathComponent("manifest.json")) == expected) }
+    }
+
+    @Test func foreignLegacyExtensionIsNeverReplaced() throws {
+        let f = try CompanionFiles(), fm = FileManager.default
+        let legacy = f.home.appendingPathComponent("Library/Application Support/Cassini/BrowserCompanion/extension")
+        try fm.createDirectory(at:legacy,withIntermediateDirectories:true)
+        let manifest = legacy.appendingPathComponent("manifest.json")
+        let foreign = Data(#"{"key":"d3Jvbmc=","version":"0.1"}"#.utf8)
+        try foreign.write(to:manifest)
+        #expect(throws:(any Error).self) { _ = try f.install.install() }
+        #expect(try Data(contentsOf:manifest) == foreign)
+    }
+
     @Test func freshInstallHasThePinnedIdentityAndStableEqualVersionDoesNotRewrite() throws {
         let f = try CompanionFiles(), first = try f.install.install()
         #expect(first.updated && first.version == "0.2.2")

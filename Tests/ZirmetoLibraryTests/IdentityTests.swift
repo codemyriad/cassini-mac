@@ -37,6 +37,40 @@ struct IdentityTests {
             #expect(result.defaultTranscript?.load.transcript?.items.first?.text == word.text)
         }
         let newer = try #require(try ZirmetoReader.read(audio).tags?.comments)
+        func current(_ comments: [Comment]) throws -> ZirmetoFile {
+            try rewrite(PortableMeetingTags.packet(comments:comments))
+        }
+        let missing = try current(newer.filter { $0.name != "ZIRMETO_TX_MAIN_PAYLOAD_000" })
+        #expect(missing.state == .ok)
+        #expect(missing.errors.contains { $0.code == "chunk-missing" })
+        let zero = String(repeating:"0",count:64)
+        func replacing(_ name: String) -> [Comment] {
+            newer.filter { $0.name != name } + [Comment(name:name,value:zero)]
+        }
+        let corrupt = try current(replacing("ZIRMETO_PAYLOAD_SHA256"))
+        #expect(corrupt.state == .invalidZirmetoMetadata)
+        #expect(corrupt.payloadTrust == "mismatched")
+        let disagreement = try current(replacing("ZIRMETO_AUDIO_OPUS_SHA256"))
+        #expect(disagreement.state == .unverified)
+        #expect(disagreement.defaultTranscript?.load.transcript != nil)
+
+        let original = try #require(try ZirmetoReader.read(audio).manifest?.raw)
+        func withManifest(_ manifest: JSON) throws -> ZirmetoFile {
+            let (_,payload) = try PortableMeetingTags.chunkSet(manifest.encoded(),prefix:"ZIRMETO_PAYLOAD_",
+                mime:"application/vnd.cassini.portable-meeting+json",shouldCancel:{ false })
+            return try current(newer.filter { !$0.name.hasPrefix("ZIRMETO_PAYLOAD_") && $0.name != "ZIRMETO_AUDIO_OPUS_SHA256" } + payload)
+        }
+        let integrity = try #require(original["integrity"])
+        let stale = try withManifest(original.setting("integrity",to:integrity.setting("opusAudioSha256",to:.string(zero))))
+        #expect(stale.state == .staleAudio)
+        #expect(stale.defaultTranscript?.load.transcript != nil)
+        var entries = try #require(original["transcripts"]?.array)
+        entries.append(.object([("id",.string("extra")),("format",.string("future.words")),("default",.bool(false))]))
+        let extra = try withManifest(original.setting("transcripts",to:.array(entries)))
+        #expect(extra.state == .ok)
+        #expect(extra.errors.contains { $0.code == "unsupported-transcript-format" })
+        #expect(extra.defaultTranscript?.load.transcript != nil)
+
         let older = try #require(try ZirmetoReader.read(fixture("edited")).tags?.comments)
         for comments in [newer + older, older + newer] {
             let preferred = try rewrite(PortableMeetingTags.packet(comments:comments))

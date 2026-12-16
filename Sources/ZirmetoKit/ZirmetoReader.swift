@@ -32,11 +32,9 @@ public enum ZirmetoReader {
         let current = "ZIRMETO_"
         if tags[current + "FORMAT"] != nil {
             let candidate = readFamily(tags, prefix:current, digest:digest)
+            guard tags[legacy + "FORMAT"] != nil else { return candidate }
             if candidate.errors.isEmpty && (candidate.state == .ok || (!verifyAudio && candidate.manifest != nil)) {
                 return candidate
-            }
-            if tags[legacy + "FORMAT"] == nil {
-                return candidate.manifest == nil ? candidate : invalid(candidate, Finding("invalid-family", "Incomplete or unverified metadata"))
             }
         }
         return readFamily(tags, prefix:legacy, digest:digest)

@@ -49,7 +49,8 @@ assert production_profile == {'com.apple.security.app-sandbox': True,
     'com.apple.security.temporary-exception.files.home-relative-path.read-write':
         ['/Library/Application Support/' + b for b in ANCESTORS] +
         ['/Library/Application Support/' + b + '/NativeMessagingHosts/' for b in BROWSERS] +
-        ['/Library/Application Support/Zirmeto', '/Library/Application Support/Zirmeto/BrowserCompanion/']}
+        ['/Library/Application Support/Zirmeto', '/Library/Application Support/Zirmeto/BrowserCompanion/',
+         '/Library/Application Support/Cassini', '/Library/Application Support/Cassini/BrowserCompanion/']}
 assert parent_profile['com.apple.security.app-sandbox'] and not parent_profile.get('com.apple.security.network.client')
 if a.app:
     assert profile(a.app) == parent_profile

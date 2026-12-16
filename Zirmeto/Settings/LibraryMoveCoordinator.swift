@@ -26,6 +26,7 @@ import ZirmetoLibrary
         // Upgrade an early local pointer without a journal, if present. No wire
         // or meeting metadata changes are involved.
         let location = LibraryLocationModel.shared
+        guard location.problem == nil else { return }
         if location.location.pendingMoves.isEmpty, !location.location.previousPaths.isEmpty {
             let moves = location.roots.dropFirst().flatMap { root in
                 ((try? LibraryMove.remaining(in:root)) ?? []).sorted().map { LibraryPendingMove(source:root,folderName:$0) }
@@ -83,7 +84,7 @@ import ZirmetoLibrary
     func beginShutdown() { closing = true; observing = false; chooser?.cancel(nil); task?.cancel(); retryTask?.cancel() }
     func waitForShutdown() async { await task?.value }
     func maybeRetryDeferred() {
-        guard !closing, !busy, !MeetingTrashCoordinator.shared.busy && !MeetingRenameCoordinator.shared.working && !MeetingDateTimeCoordinator.shared.working && !MeetingExportCoordinator.shared.isBusy && !BulkZipExportCoordinator.shared.isBusy, retryTask == nil, waitingCount > 0 else { return }
+        guard LibraryLocationModel.shared.problem == nil, !closing, !busy, !MeetingTrashCoordinator.shared.busy && !MeetingRenameCoordinator.shared.working && !MeetingDateTimeCoordinator.shared.working && !MeetingExportCoordinator.shared.isBusy && !BulkZipExportCoordinator.shared.isBusy, retryTask == nil, waitingCount > 0 else { return }
         retryTask = Task {
             do { try await Task.sleep(for:.seconds(2)) } catch { retryTask = nil; return }
             guard !closing, !busy else { retryTask = nil; return }
@@ -126,6 +127,7 @@ import ZirmetoLibrary
         CaptureCollection.shared.setLibraryMoveBlocked(true)
         task = Task {
             let location = LibraryLocationModel.shared
+            var reauthorized = false
             do {
                 MeetingRenameCoordinator.shared.cancel()
                 MeetingDateTimeCoordinator.shared.cancel()
@@ -142,10 +144,11 @@ import ZirmetoLibrary
                 #endif
                 await TranscriptionQueue.shared.pauseForMove() // preserves the active child/path
                 if let destination {
-                    try location.choose(destination.url)
+                    reauthorized = try location.choose(destination.url) == .reauthorized
                     LibraryStore.shared.reloadLocation() // new recordings/readers use the new root immediately
                 }
-                let selected = location.location.pendingMoves.filter { move in
+                let selected = reauthorized ? [] : location.location.pendingMoves.filter { move in
+                    guard !location.unresolvedPreviousPaths.contains(move.sourcePath) else { return false }
                     switch selection {
                     case .pending: return move.phase == .pending
                     case .failed(let root): return move.phase == .failed && (root == nil || root == move.sourcePath)
@@ -183,7 +186,8 @@ import ZirmetoLibrary
             TranscriptionQueue.shared.consider(LibraryStore.shared.meetings,automatic:!LibraryStore.shared.context.screenshot && !MeetingRenameFixture.enabled && (!RecordingFixture.enabled || RecordingFixture.transcribes))
             withExtendedLifetime(destination) {}
             busy = false; CaptureCollection.shared.setLibraryMoveBlocked(false)
-            task = nil; maybeRetryDeferred()
+            task = nil
+            if !reauthorized { maybeRetryDeferred() }
         }
     }
 }

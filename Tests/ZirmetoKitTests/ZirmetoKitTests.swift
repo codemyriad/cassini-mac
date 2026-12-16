@@ -56,6 +56,7 @@ private func vector(_ name: String) throws -> Data {
         let f = try ZirmetoReader.read(vector("009-bad-payload-sha256"))
         #expect(f.state == .invalidZirmetoMetadata)
         #expect(f.errors.first?.code == "payload-sha256-mismatch")
+        #expect(f.payloadTrust == "mismatched")
     }
 
     @Test func staleAudioKeepsTranscript() throws {

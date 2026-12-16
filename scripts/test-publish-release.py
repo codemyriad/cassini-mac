@@ -20,7 +20,10 @@ SITE = 'https://zirmeto.talk/download/mac'
 def feed(version, build):
     return ('<?xml version="1.0" encoding="utf-8"?><!-- sparkle-sign-warning: --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">'
             '<channel><item><title>Zirmeto '+version+'</title><sparkle:version>'+str(build)+'</sparkle:version><sparkle:shortVersionString>'+version+
-            '</sparkle:shortVersionString><enclosure url="'+SITE+'/Zirmeto-'+version+'.dmg" length="3"/></item></channel></rss>'
+            '</sparkle:shortVersionString><sparkle:minimumUpdateVersion>16</sparkle:minimumUpdateVersion><enclosure url="'+SITE+'/Zirmeto-'+version+'.dmg" length="3"/></item>'
+            '<item><sparkle:version>16</sparkle:version><sparkle:shortVersionString>'+version+'</sparkle:shortVersionString>'
+            '<link>'+SITE+'/</link><sparkle:informationalUpdate><sparkle:belowVersion>16</sparkle:belowVersion>'
+            '</sparkle:informationalUpdate></item></channel></rss>'
             '<!-- sparkle-signatures:\nedSignature: x\nlength: 1\n-->').encode()
 
 
@@ -53,7 +56,7 @@ def release_dir(root, base=SITE, version='0.1.2', build=12):
         dict(action='verifyHTTPS', url=base+'/Zirmeto-'+version+'.dmg', bytes=3, sha256=sums['Zirmeto.dmg'], edSignature='sig'),
         dict(action='upload', file='Zirmeto.dmg', url=base+'/Zirmeto.dmg', overwrite=True),
         dict(action='upload', file='notes/'+version+'.html', url=base+'/notes/'+version+'.html', overwrite=False),
-        dict(action='upload', file='appcast.xml', url=base+'/appcast.xml', overwrite=True)]
+        dict(action='upload', file='appcast.xml', url=publish.FEED_URL, overwrite=True)]
     (output/'publication.json').write_text(json.dumps(dict(version=version, baseURL=base, steps=steps)))
     (output/'release.json').write_text(json.dumps(dict(version=version, build=build, baseURL=base, notarized=True, bytes=3, sha256=sums['Zirmeto.dmg'])))
     return output, sums
@@ -61,7 +64,7 @@ def release_dir(root, base=SITE, version='0.1.2', build=12):
 
 class PublishTests(unittest.TestCase):
     def setUp(self):
-        # Never touch the real ~/.zirmeto-release.lock.
+        # Never touch the real ~/.cassini-release.lock.
         self.lockdir = tempfile.TemporaryDirectory(); self.addCleanup(self.lockdir.cleanup)
         publish.LOCK = Path(self.lockdir.name)/'release.lock'
 
@@ -70,9 +73,9 @@ class PublishTests(unittest.TestCase):
             output, _ = release_dir(Path(temporary)); runner = FakeRunner()
             publish.publish(output, runner=runner, log=lambda _: None, env=Path('/nonexistent/r2.env'))
             rclone = [call[4:] for call in runner.copies]
-            self.assertEqual([args[2] for args in rclone], ['zirmeto:zirmeto/download/mac/Zirmeto-0.1.2.dmg',
-                'zirmeto:zirmeto/download/mac/Zirmeto.dmg', 'zirmeto:zirmeto/download/mac/notes/0.1.2.html',
-                'zirmeto:zirmeto/download/mac/appcast.xml'])
+            self.assertEqual([args[2] for args in rclone], ['cassinitalk:cassini-talk/download/mac/Zirmeto-0.1.2.dmg',
+                'cassinitalk:cassini-talk/download/mac/Zirmeto.dmg', 'cassinitalk:cassini-talk/download/mac/notes/0.1.2.html',
+                'cassinitalk:cassini-talk/download/mac/appcast.xml'])
             self.assertTrue(all(args[0] == 'copyto' and '--dry-run' in args for args in rclone))
             self.assertIn('--immutable', rclone[0]); self.assertIn('--immutable', rclone[2])
             self.assertNotIn('--immutable', rclone[1]); self.assertNotIn('--immutable', rclone[3])
@@ -103,7 +106,7 @@ class PublishTests(unittest.TestCase):
     def testAnRcloneFailureStopsThePlan(self):
         with tempfile.TemporaryDirectory() as temporary:
             output, _ = release_dir(Path(temporary))
-            runner = FakeRunner(fail_on='zirmeto:zirmeto/download/mac/Zirmeto-0.1.2.dmg')
+            runner = FakeRunner(fail_on='cassinitalk:cassini-talk/download/mac/Zirmeto-0.1.2.dmg')
             with self.assertRaises(RuntimeError):
                 publish.publish(output, runner=runner, log=lambda _: None)
             self.assertEqual(len(runner.copies), 1)
@@ -115,10 +118,24 @@ class PublishTests(unittest.TestCase):
                     'https://zirmeto.talk.example/download/mac/appcast.xml', SITE+'/appcast.xml?x=1']:
             with self.subTest(url=url), self.assertRaises(ValueError):
                 publish.bucket_key(url)
-        for arguments in [['sync', 'a', 'zirmeto:zirmeto/download/mac/'], ['delete', 'zirmeto:zirmeto/download/mac/x'],
-                          ['purge', 'zirmeto:zirmeto/'], ['copyto', 'a', 'zirmeto:zirmeto/index.html']]:
+        for arguments in [['sync', 'a', 'cassinitalk:cassini-talk/download/mac/'], ['delete', 'cassinitalk:cassini-talk/download/mac/x'],
+                          ['purge', 'cassinitalk:cassini-talk/'], ['copyto', 'a', 'cassinitalk:cassini-talk/index.html']]:
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 publish.rclone(arguments, runner=FakeRunner())
+
+    def testMissingManualTransitionBlocksUploads(self):
+        self.assertEqual(publish.ENV, Path.home()/'.config/cassini-talk/r2.env')
+        self.assertEqual(publish.bucket_key('https://cassini.talk/download/mac/appcast.xml'), 'download/mac/appcast.xml')
+        with tempfile.TemporaryDirectory() as temporary:
+            output, sums = release_dir(Path(temporary))
+            path = output/'appcast.xml'
+            path.write_bytes(path.read_bytes().replace(b'informationalUpdate', b'other'))
+            sums[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            (output/'SHA256SUMS').write_text(''.join(d+'  '+n+'\n' for n,d in sums.items()))
+            runner = FakeRunner()
+            with self.assertRaisesRegex(ValueError, 'manual transition'):
+                publish.publish(output, runner=runner, log=lambda _: None)
+            self.assertEqual(runner.calls, [])
 
     def testAReleaseForAnotherBaseOrWithChangedBytesIsRefused(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -208,9 +225,9 @@ class PublishTests(unittest.TestCase):
         # but publishing 0.1.1 now would roll Zirmeto.dmg back.
         with tempfile.TemporaryDirectory() as temporary:
             output, _ = release_dir(Path(temporary), version='0.1.1', build=11)
-            for deployed in [None, feed('0.1.0', 9)]:
-                runner = FakeRunner(deployed=deployed, listing=['Zirmeto-0.1.2.dmg', 'Zirmeto-0.1.0.dmg'])
-                with self.subTest(deployed=deployed), self.assertRaisesRegex(ValueError, 'newer Zirmeto-0.1.2.dmg'):
+            for deployed, name in [(None, 'Zirmeto'), (feed('0.1.0', 9), 'Cassini-talk')]:
+                runner = FakeRunner(deployed=deployed, listing=[name+'-0.1.2.dmg', 'Zirmeto-0.1.0.dmg'])
+                with self.subTest(deployed=deployed), self.assertRaisesRegex(ValueError, 'newer DMG for 0.1.2'):
                     publish.publish(output, runner=runner, log=lambda _: None)
                 self.assertEqual(runner.copies, [])
             # Retrying the same version, or a newer one, is not blocked by it.

@@ -163,6 +163,18 @@ public struct ZirmetoFile: Sendable {
     public var tags: TagSet?
     public var formatId: String?
     var metadataPrefix: String?
+    /// Manifest trust reported by the conformance adapter, independent of transcript failures.
+    public var payloadTrust: String {
+        switch state {
+        case .plainAudio: return "not-applicable"
+        case .unknownZirmetoFormat: return "unverified"
+        case .invalidZirmetoMetadata:
+            let mismatch = errors.contains { $0.code == "payload-sha256-mismatch" &&
+                ($0.tag == "CASSINI_PAYLOAD_SHA256" || $0.tag == "ZIRMETO_PAYLOAD_SHA256") }
+            return mismatch ? "mismatched" : "unverified"
+        default: return "verified"
+        }
+    }
     public var manifest: Manifest?
     /// Every word-timed transcript, keyed by id, in manifest order.
     public var transcripts: [(entry: TranscriptEntry, load: TranscriptLoad)]

@@ -9,14 +9,14 @@ coordinator-owned). The versioned DMG is uploaded immutably and verified over
 HTTPS before the latest copy, the release notes and, last, the appcast.
 Before any upload it reads the appcast deployed in the bucket and refuses a
 lower version or a build that is not higher; only a byte-identical retry of the
-deployed release is allowed. An exclusive lock on ~/.zirmeto-release.lock is held
+deployed release is allowed. An exclusive lock on ~/.cassini-release.lock is held
 from that read through the last upload, and the deployed appcast is read again
 just before the feed upload, which aborts if it changed.
 
 A dry run is the default: rclone --dry-run reports each copy and changes
 nothing. Uploading is public at once, so it needs --publish <version> and
 --clean-vm-qa-passed, and only after Mac QA has passed and the coordinator has
-confirmed the release. Credentials are sourced from ~/.config/zirmeto/r2.env
+confirmed the release. Credentials are sourced from ~/.config/cassini-talk/r2.env
 inside sh -c and are never read, printed or passed on the command line here.
 """
 import argparse
@@ -31,18 +31,20 @@ import sys
 import xml.etree.ElementTree as ET
 
 SITE = 'https://zirmeto.talk/download/mac'
-REMOTE = 'zirmeto:zirmeto/'
+FEED_URL = 'https://cassini.talk/download/mac/appcast.xml'
+REMOTE = 'cassinitalk:cassini-talk/'
 PREFIX = 'download/mac/'
-ENV = Path.home()/'.config/zirmeto/r2.env'
+ENV = Path.home()/'.config/cassini-talk/r2.env'
 # One machine publishes; this lock stops two publishers on it from interleaving.
-LOCK = Path.home()/'.zirmeto-release.lock'
+LOCK = Path.home()/'.cassini-release.lock'
 # rclone subcommands this script may run; anything that can delete is absent.
 ALLOWED = {'copyto', 'lsf', 'cat'}
 SPARKLE = '{http://www.andymatuschak.org/xml-namespaces/sparkle}'
 
 
 def bucket_key(url):
-    # Only https://zirmeto.talk/download/mac/<name> maps, to download/mac/<name>.
+    if url == FEED_URL:
+        return PREFIX+'appcast.xml'
     if not url.startswith(SITE+'/'):
         raise ValueError('Refusing a URL outside '+SITE+'/: '+url)
     rest = url[len(SITE)+1:]
@@ -84,11 +86,23 @@ def load(output):
     uploads = [step for step in plan['steps'] if step['action'] == 'upload']
     if not uploads or uploads[-1]['file'] != 'appcast.xml' or plan['steps'][1]['action'] != 'verifyHTTPS':
         raise ValueError('Unexpected publication order: the DMG is verified second and the appcast goes last')
+    if uploads[-1]['url'] != FEED_URL:
+        raise ValueError('The appcast must use the pinned feed URL')
     for step in uploads:
         local = (output/step['file']).resolve()
         if output.resolve() not in local.parents or sums.get(step['file']) != sha256_file(local):
             raise ValueError('Local file differs from SHA256SUMS: '+step['file'])
         bucket_key(step['url'])
+    try:
+        normal, manual = ET.parse(output/'appcast.xml').findall('channel/item')
+    except (ValueError, ET.ParseError):
+        raise ValueError('Expected an installable release and a manual transition') from None
+    if (normal.findtext(SPARKLE+'minimumUpdateVersion') != '16' or normal.find('enclosure') is None or
+            normal.find(SPARKLE+'informationalUpdate') is not None or
+            manual.findtext(SPARKLE+'informationalUpdate/'+SPARKLE+'belowVersion') != '16' or
+            manual.findtext(SPARKLE+'version') != '16' or manual.findtext('link') != SITE+'/' or
+            manual.find('enclosure') is not None):
+        raise ValueError('Missing manual transition for Cassini installations')
     return plan, report
 
 
@@ -109,6 +123,8 @@ def feed_release(feed):
     except ET.ParseError:
         raise ValueError('An appcast is not well-formed XML') from None
     for item in root.iter('item'):
+        if item.find(SPARKLE+'informationalUpdate') is not None and item.find('enclosure') is None:
+            continue
         version, build = item.findtext(SPARKLE+'shortVersionString'), item.findtext(SPARKLE+'version')
         if version is None or build is None or not re.fullmatch(r'[0-9]+', build.strip()):
             raise ValueError('The deployed appcast has an item without a version and numeric build')
@@ -122,7 +138,7 @@ def deployed(env=ENV, runner=subprocess.run):
     """The appcast in the bucket (not the CDN, which may serve an older copy) or None, and the
     versions of the versioned DMGs already there. An rclone error stops the publish."""
     listed = (rclone(['lsf', REMOTE+PREFIX, '--files-only', '--max-depth', '1'], env=env, runner=runner).stdout or '').splitlines()
-    versions = [match.group(1) for name in listed if (match := re.fullmatch(r'Zirmeto-([0-9]+(?:\.[0-9]+)*)\.dmg', name))]
+    versions = [match.group(1) for name in listed if (match := re.fullmatch(r'(?:Cassini-talk|Zirmeto)-([0-9]+(?:\.[0-9]+)*)\.dmg', name))]
     feed = rclone(['cat', REMOTE+PREFIX+'appcast.xml'], env=env, runner=runner, binary=True).stdout if 'appcast.xml' in listed else None
     return feed, versions
 
@@ -138,7 +154,7 @@ def check_against_deployed(output, report, deployed, dmg_versions=()):
     # A publish that stopped after the latest copy leaves a newer versioned DMG than the feed.
     newer = [other for other in dmg_versions if version_key(other) > version_key(version)]
     if newer:
-        raise ValueError('Refusing to publish '+version+': the bucket already holds the newer Zirmeto-'+max(newer, key=version_key)+'.dmg')
+        raise ValueError('Refusing to publish '+version+': the bucket already holds a newer DMG for '+max(newer, key=version_key))
     if deployed is None:
         return 'no deployed appcast; this is the first release'
     if isinstance(deployed, str):

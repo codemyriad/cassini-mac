@@ -33,10 +33,10 @@ seed derives that public key before building. Do not replace it for routine buil
 For example (use approved version/build values):
 
 ```sh
-python3 scripts/release.py --version 0.1.0 --build 2 \
+python3 scripts/release.py --version 0.1.4 --build 16 \
   --base-url https://zirmeto.talk/download/mac \
-  --release-notes Distribution/release-notes/0.1.0.html \
-  --output build/release-2
+  --release-notes Distribution/release-notes/0.1.4.html \
+  --output build/release-16
 ```
 
 The output directory must not already exist. The build log and safe notary
@@ -49,8 +49,8 @@ inside-out before the app, while engine/worker signatures are made before their
 `bundle-sha256.json` files. There is no post-build re-signing. The download/archive
 signature is made after stapling the DMG. The appcast itself is also signed.
 
-The base URL is configurable; the script derives the feed, versioned DMG,
-latest copy and notes paths from it. Output includes the immutable
+The feed stays pinned. The configurable base URL determines the versioned DMG,
+latest copy and notes paths. Output includes the immutable
 `Zirmeto-<version>.dmg`, a byte-identical `Zirmeto.dmg` copy, `appcast.xml`,
 `SHA256SUMS`, `release.json`, and the ordered `publication.json` checklist.
 Both DMGs are checked against the public Ed25519 key. Required
@@ -60,23 +60,23 @@ Both DMGs are checked against the public Ed25519 key. Required
 No versioned artifact or existing staging directory is overwritten.
 
 **Publishing (D34.1).** `scripts/publish-release.py` runs `publication.json` with rclone
-into the Mac-owned prefix `download/mac/` of the zirmeto.talk bucket, and nothing else:
-it only runs `rclone copyto` to keys under that prefix, never `sync`, delete or move, and
+into the Mac-owned prefix `download/mac/` of the existing `cassinitalk:cassini-talk/` remote.
+It only runs `rclone copyto` to keys under that prefix, never `sync`, delete or move, and
 never touches the site's `index.html` or `404.html`. Credentials stay in
-`~/.config/zirmeto/r2.env` (see the coordination repo's ZIRMETO-PUBLISHING.md);
-the script sources them inside `sh -c` and never prints them.
+`~/.config/cassini-talk/r2.env` (see the coordination repo's ZIRMETO-PUBLISHING.md).
+The script sources them inside `sh -c` and never prints them.
 
 A dry run is the default and changes nothing:
 
 ```sh
-python3 scripts/publish-release.py build/release-2
+python3 scripts/publish-release.py build/release-16
 ```
 
 An upload is public at once. Run it only after notarization and clean-VM QA have passed
 on this exact DMG and the coordinator has confirmed the release:
 
 ```sh
-python3 scripts/publish-release.py build/release-2 --publish 0.1.0 --clean-vm-qa-passed
+python3 scripts/publish-release.py build/release-16 --publish 0.1.4 --clean-vm-qa-passed
 ```
 
 It checks every file against `SHA256SUMS` and the release's base URL. Before any upload,
@@ -84,7 +84,7 @@ in a dry run too, it reads the appcast deployed in the bucket (not the CDN copy)
 a lower version or a build that is not higher than the deployed one, because Sparkle offers
 only a higher build and an older upload would roll back the latest copy and the feed. The
 one exception is a retry whose appcast is byte-identical to the deployed one. An exclusive
-lock on `~/.zirmeto-release.lock` is held from that read through the last upload (a second
+lock on `~/.cassini-release.lock` is held from that read through the last upload (a second
 publisher on this machine fails at once), and the deployed appcast is read again just
 before the feed upload, which aborts if it changed. Then:
 
