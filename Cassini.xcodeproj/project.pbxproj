@@ -2089,6 +2089,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				"OTHER_LDFLAGS[sdk=macosx26*]" = "$(inherited) -weak_framework FoundationModels";
+				"OTHER_LDFLAGS[sdk=macosx27*]" = "$(inherited) -weak_framework FoundationModels";
 				PRODUCT_BUNDLE_IDENTIFIER = io.codemyriad.cassini;
 				PRODUCT_NAME = Cassini;
 				SDKROOT = macosx;
@@ -2179,6 +2181,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				"OTHER_LDFLAGS[sdk=macosx26*]" = "$(inherited) -weak_framework FoundationModels";
+				"OTHER_LDFLAGS[sdk=macosx27*]" = "$(inherited) -weak_framework FoundationModels";
 				PRODUCT_BUNDLE_IDENTIFIER = io.codemyriad.cassini;
 				PRODUCT_NAME = Cassini;
 				SDKROOT = macosx;

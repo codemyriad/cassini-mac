@@ -4,7 +4,7 @@ import Foundation
 /// D-1528 cold start. No meeting history, model, or summary required.
 public enum RecurringTopic {
     // Both languages are boundaries even within a code-switched turn.
-    private static let stop = Set("""
+    private static let english = Set("""
     a an the and or but so for on of in at to by from with it this that these those about
     i we they he she you our your my their us is was were be are am have has had do did
     can may could will would should need want not now just today yes no yeah okay ok
@@ -27,6 +27,8 @@ public enum RecurringTopic {
     come coming give put try trying use using way thing things good great fine cool nice
     alright yep yup oh ah hmm mhm umm uhm er hey bye gonna wanna one two own
     don doesn isn won didn wasn wouldn shouldn couldn aren haven hasn weren hadn ain
+    """.split(whereSeparator: \.isWhitespace).map(String.init))
+    private static let italian = Set("""
     il la lo gli le un una uno e o ma per su di da in con tra fra che al alla del della
     dei delle degli nel nella sul sulla questo questa io noi voi loro nostro nostra
     è sono era siamo abbiamo hanno ha si sì non anche quindi allora oggi ciao grazie
@@ -49,6 +51,7 @@ public enum RecurringTopic {
     magari insomma ecco praticamente veramente certo giusto esatto beh eh boh mh
     dunque vabbè vabbé vabbene adesso sto stai sta stiamo stanno vado faccio dell nell dall sull
     """.split(whereSeparator: \.isWhitespace).map(String.init))
+    private static let stop = english.union(italian)
     private static let elisions: Set<String> = [
         "l", "d", "all", "dall", "dell", "nell", "sull", "c", "un", "quest", "quell", "anch", "cos", "com"
     ]
@@ -71,6 +74,7 @@ public enum RecurringTopic {
 
     package struct Topic: Sendable {
         package let draft: String
+        package let inferredLanguage: String
         let text: String
         let offsets: [Int]
 
@@ -115,7 +119,7 @@ public enum RecurringTopic {
             .prefix { $0 != "-" && $0 != "_" }.lowercased()
         let unknown = primary.isEmpty || primary == "und"
         guard unknown || primary == "en" || primary == "it" else { return nil }
-        var total = 0, hits = 0
+        var total = 0, hits = 0, balance = 0
         var counts: [Pair: Int] = [:]
         var ordered: [(pair: Pair, spelling: String, offset: Int)] = []
         var previous: (key: String, spelling: String, offset: Int)?
@@ -152,7 +156,13 @@ public enum RecurringTopic {
                 }
                 if unknown {
                     total += 1
-                    if word != "AI" && stop.contains(word.lowercased()) { hits += 1 }
+                    let key = word.lowercased()
+                    if word != "AI" && stop.contains(key) {
+                        hits += 1
+                        // Shared stop words count toward the threshold but cast no vote.
+                        if english.contains(key) { balance += 1 }
+                        if italian.contains(key) { balance -= 1 }
+                    }
                 }
                 if let quote = word.firstIndex(where: { $0 == "'" || $0 == "’" }),
                    elisions.contains(word[..<quote].lowercased()) {
@@ -196,6 +206,7 @@ public enum RecurringTopic {
             var winners = [first]
             if let second = best(disjointFrom: first.pair) { winners.append(second) }
             return Topic(draft: winners.map { $0.spelling }.joined(separator: " · "),
+                         inferredLanguage: balance < 0 ? "it" : "en",
                          text: spoken.joined(separator: "\n"), offsets: winners.map { $0.offset })
         }
         return nil

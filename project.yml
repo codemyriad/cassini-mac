@@ -256,6 +256,8 @@ targets:
         com.apple.security.assets.music.read-write: true
     settings:
       base:
+        "OTHER_LDFLAGS[sdk=macosx26*]": "$(inherited) -weak_framework FoundationModels"
+        "OTHER_LDFLAGS[sdk=macosx27*]": "$(inherited) -weak_framework FoundationModels"
         PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.cassini
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_NAME: Cassini

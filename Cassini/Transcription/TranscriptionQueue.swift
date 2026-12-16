@@ -24,12 +24,20 @@ private final class OffMainModelBox: @unchecked Sendable {
 /// this child writes only app-owned sidecars. Failed jobs require an explicit retry.
 @MainActor @Observable final class TranscriptionQueue {
     static let shared = TranscriptionQueue()
-    // No published generation weights ship with the tier catalog. Only a
-    // completed opt-in installation can supply this local backend.
-    @ObservationIgnored var titleRefiner: DownloadedTitleRefiner? {
-        didSet { refinement?.cancel() }
+    @ObservationIgnored private let refinements = TitleRefinementQueue {
+        LibraryStore.shared.refresh(affected: $0)
     }
-    @ObservationIgnored private var refinement: Task<Void, Never>?
+
+    // An explicitly installed backend takes precedence over Apple Intelligence.
+    var titleRefiner: DownloadedTitleRefiner? {
+        get { refinements.downloaded }
+        set { refinements.downloaded = newValue }
+    }
+
+    private func updateRefinementIdle() {
+        refinements.setIdle(!closing && !paused && task == nil && pending.isEmpty && activeRecordingFolder == nil)
+    }
+
     static let transcriptionModePreference = "CassiniTranscriptionMode"
     private typealias WarmWorkerLease = WarmWorkerCoordinator<WarmSpeechWorker, WarmWorkerModels?>.Lease
     init() {
@@ -413,6 +421,7 @@ private final class OffMainModelBox: @unchecked Sendable {
     func stop(_ meeting: LibraryMeeting) -> Task<Void, Never>? {
         let path = meeting.folder.path, id = meeting.id, folder = meeting.folder
         guard !closing, !trashing.contains(path), !stoppingFolders.contains(path), !meeting.metadataReadOnly else { return nil }
+        defer { updateRefinementIdle() }
         stoppingFolders.insert(path)
         queuedFolders.remove(path)
         pending.removeAll { $0.folder.path == path }; prepared.remove(path)
@@ -457,7 +466,8 @@ private final class OffMainModelBox: @unchecked Sendable {
         return stopTask
     }
     func cancel(meeting folder: URL) async {
-        refinement?.cancel()
+        let refining = refinements.cancel(folder: folder)
+        defer { updateRefinementIdle() }
         let path = folder.path
         trashing.insert(path)
         queuedFolders.remove(path)
@@ -478,6 +488,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         let stopping = stoppingTasks[path]
         _ = try? await metadata?.value
         await child?.value
+        await refining?.value
         #if DEBUG
         if stopping != nil { fixtureOnBarrierAwaitingStops?("trash") }
         #endif
@@ -491,14 +502,17 @@ private final class OffMainModelBox: @unchecked Sendable {
         userStoppedRevisions.removeValue(forKey:folder.path)
         LiveTranscriptFeed.shared.clear(folder: folder)
     }
+    var isRefining: Bool { refinements.isRunning }
     var isBusy: Bool { task != nil || preparation != nil || !pending.isEmpty || !stoppingFolders.isEmpty || !stoppingTasks.isEmpty }
     func beginShutdown() {
-        refinement?.cancel()
+        refinements.setIdle(false)
         guard !closing else { return }; closing = true
         preemptFollower()
         task?.cancel(); preparePending()
     }
     func waitForShutdown() async {
+        refinements.setIdle(false)
+        await refinements.waitForCompletion()
         await terminateWarmWorkerAndWait()
         await preparation?.value
         pending.removeAll(); prepared.removeAll(); queuedFolders.removeAll()
@@ -533,8 +547,9 @@ private final class OffMainModelBox: @unchecked Sendable {
     // Persist accepted queue intent before any inactive folder can move.
     // The active child's paths remain protected; queued folders are rediscovered.
     func pauseForMove() async {
-        refinement?.cancel()
         paused = true
+        refinements.setIdle(false)
+        await refinements.waitForCompletion()
         await terminateWarmWorkerAndWait()
         await preparation?.value
         pending.removeAll(); prepared.removeAll(); queuedFolders.removeAll()
@@ -548,16 +563,23 @@ private final class OffMainModelBox: @unchecked Sendable {
         }
         await waitForWorkerTeardown()
     }
-    func resumeAfterMove() { guard !closing else { return }; paused = false; known = Set(active.map { [$0.path] } ?? []) }
+    func resumeAfterMove() {
+        guard !closing else { return }
+        paused = false
+        known = Set(active.map { [$0.path] } ?? [])
+        updateRefinementIdle()
+    }
     func consider(_ meetings: [LibraryMeeting], automatic: Bool) {
         attemptTracker.reconcile(activePaths: Set(meetings.compactMap { TranscribingPresentation.isActive($0.state) ? $0.folder.path : nil }))
-        if meetings.contains(where: { $0.state.lifecycle == .recording }) { refinement?.cancel() }
-        guard automatic, !closing, !paused else { return }
-        let mode = transcriptionMode
+        guard !closing, !paused else { return }
         let recordingMeeting = meetings.first {
             $0.state.lifecycle == .recording && !trashing.contains($0.folder.path) && !stoppingFolders.contains($0.folder.path)
         }
         activeRecordingFolder = recordingMeeting?.folder
+        defer { updateRefinementIdle() }
+        if recordingMeeting != nil { refinements.setIdle(false) }
+        guard automatic else { return }
+        let mode = transcriptionMode
         let byPath = Dictionary(uniqueKeysWithValues:meetings.map { ($0.folder.path,$0) })
         pending.removeAll { queued in
             let path = queued.folder.path
@@ -582,6 +604,11 @@ private final class OffMainModelBox: @unchecked Sendable {
             if mode == .recordOnly, meeting.state.transcript == .none { continue }
             if let stopped = userStoppedRevisions[meeting.folder.path], (meeting.metadataRevision ?? -1) <= stopped { continue }
             enqueue(meeting, automatic: true)
+        }
+        if !RecordingFixture.transcribes {
+            for meeting in meetings where !trashing.contains(meeting.folder.path) {
+                refinements.consider(meeting)
+            }
         }
         if mode == .transcribeWhileRecording {
             if task == nil, pending.isEmpty, let recording = recordingMeeting {
@@ -628,6 +655,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         else { automaticPending.remove(path); if retry { explicitRetries.insert(path) } else { explicitRetries.remove(path) } }
         queuedFolders.insert(path)
         attemptTracker.enqueue(path: path, hasPartialProgress: meeting.hasPartialTranscriptProgress)
+        refinements.setIdle(false)
         pending.append(meeting); preparePending()
     }
     func writeDown(_ detail: MeetingDetailModel) {
@@ -683,10 +711,10 @@ private final class OffMainModelBox: @unchecked Sendable {
         }
     }
     private func startNext() {
+        defer { updateRefinementIdle() }
         guard !closing, !paused, task == nil, !pending.isEmpty else { return }
         let nextPath = pending[0].folder.path
         guard prepared.contains(nextPath) else { return }
-        refinement?.cancel()
         let meeting = pending.removeFirst(); active = meeting.folder
         attemptTracker.beginAttempt(path: nextPath, hasPartialProgress: meeting.hasPartialTranscriptProgress)
         queuedFolders.remove(nextPath)
@@ -934,20 +962,10 @@ private final class OffMainModelBox: @unchecked Sendable {
                 LiveTranscriptFeed.shared.clear(folder: meeting.folder)
             }
             if retryDeferred || alreadySettled { known.remove(meeting.folder.path) }
-            startNext()
-            if completedSuccessfully, let titleRefiner, task == nil, pending.isEmpty,
-               activeRecordingFolder == nil, !closing, !paused, !trashing.contains(meeting.folder.path) {
-                let folder = meeting.folder, id = meeting.id
-                refinement?.cancel()
-                refinement = Task.detached(priority: .utility) {
-                    do {
-                        try await titleRefiner.refine(folder: folder, id: id)
-                        await MainActor.run {
-                            if !Task.isCancelled { LibraryStore.shared.refresh(affected: folder) }
-                        }
-                    } catch { /* Optional inference cannot turn a successful transcription into a failure. */ }
-                }
+            if completedSuccessfully, !RecordingFixture.transcribes, !closing, !trashing.contains(meeting.folder.path) {
+                refinements.enqueue(folder: meeting.folder, id: meeting.id)
             }
+            startNext()
             if task == nil, pending.isEmpty, transcriptionMode == .transcribeWhileRecording, let recording = activeRecordingFolder {
                 ensureResourceMonitor(for: recording)
             }

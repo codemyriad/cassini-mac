@@ -178,7 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let exports = MeetingExportCoordinator.shared
             let bulkExports = BulkZipExportCoordinator.shared
             let moves = LibraryMoveCoordinator.shared
-            let wait = testHadWork || MeetingRenameCoordinator.shared.working || MeetingDateTimeCoordinator.shared.working || RecordingOverview.saving || queue.isBusy || imports.isBusy || exports.isBusy || bulkExports.isBusy || moves.busy || MeetingTrashCoordinator.shared.busy || RecordingPageModel.hasPendingEdits
+            let wait = testHadWork || MeetingRenameCoordinator.shared.working || MeetingDateTimeCoordinator.shared.working || RecordingOverview.saving || queue.isBusy || queue.isRefining || imports.isBusy || exports.isBusy || bulkExports.isBusy || moves.busy || MeetingTrashCoordinator.shared.busy || RecordingPageModel.hasPendingEdits
             CaptureCollection.shared.beginShutdown()
             imports.beginShutdown()
             MeetingRenameCoordinator.shared.beginShutdown()
