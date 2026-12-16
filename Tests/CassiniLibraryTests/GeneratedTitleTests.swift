@@ -10,23 +10,63 @@ import Testing
 
     @Test func recurringTopics() {
         let english = word("I think we should, I think we should. Solar Panels launch. solar panels launch. Battery storage. Battery storage.")
-        #expect(RecurringTopic.draft(items: [english], day: nil) == "Solar Panels · Battery storage")
+        #expect(RecurringTopic.draft(items: [english], language: "en", day: nil) == "Solar Panels · Battery storage")
         let italian = word("Allora cioè sì, allora cioè sì, parliamo dell’energia solare e l'energia solare.")
-        #expect(RecurringTopic.draft(items: [italian], day: nil) == "energia solare")
+        #expect(RecurringTopic.draft(items: [italian], language: "it", day: nil) == "energia solare")
         let labelled = word("12:45 Alex Smith: blue\n12:46 Alex Smith: bird\nblue\nbird")
-        #expect(RecurringTopic.draft(items: [labelled], day: nil) == nil)
-        #expect(RecurringTopic.draft(items: [word("AI safety. ai safety. AI SAFETY.")], day: nil) == "AI safety")
-        #expect(RecurringTopic.draft(items: [word("co-op plan. CO-OP plan.")], day: nil) == "co-op plan")
+        #expect(RecurringTopic.draft(items: [labelled], language: "en", day: nil) == nil)
+        #expect(RecurringTopic.draft(items: [word("AI safety. ai safety. AI SAFETY.")], language: "en", day: nil) == "AI safety")
+        #expect(RecurringTopic.draft(items: [word("co-op plan. CO-OP plan.")], language: "en", day: nil) == "co-op plan")
         let boundary = [word("Solar"), word("panels", "b"), word("Solar"), word("panels", "b")]
-        #expect(RecurringTopic.draft(items: boundary, day: nil) == nil)
-        #expect(RecurringTopic.draft(items: [english], excluding: ["a"], day: "2026-12-15") == "2026-12-15")
+        #expect(RecurringTopic.draft(items: boundary, language: "en", day: nil) == nil)
+        #expect(RecurringTopic.draft(items: [english], excluding: ["a"], language: "en", day: "2026-12-15") == "2026-12-15")
         #expect(RecurringTopic.draft(items: [word("I don't think. I don't think. Hello!")],
-                                     room: "  Blue   Room ", day: "2026-12-15") == "Blue Room · 2026-12-15")
+                                     language: "en", room: "  Blue   Room ", day: "2026-12-15") == "Blue Room · 2026-12-15")
+    }
+
+    @Test func languageGate() {
+        let pair = "Solar panels. Solar panels."
+        for language in ["de", "de-DE", "fr", "es"] {
+            #expect(RecurringTopic.draft(items: [word("the and we are " + pair)], language: language,
+                                         room: "Lab", day: "2026-12-15") == "Lab · 2026-12-15")
+        }
+        for language in ["en-GB", "it-IT", "IT_it"] {
+            #expect(RecurringTopic.draft(items: [word(pair)], language: language, day: nil) == "Solar panels")
+        }
+        for language in [nil, "", "und", "UND_us"] {
+            func draft(_ text: String) -> String? {
+                RecurringTopic.draft(items: [word("Alex: 123 " + text + " " + pair)], language: language, day: nil)
+            }
+            #expect(draft("the and il la") == "Solar panels")
+            #expect(draft("the and il la AI x") == "Solar panels")
+            #expect(draft("the and il AI x y") == nil)
+        }
+    }
+
+    @Test func unicodeTopics() {
+        func draft(_ text: String) -> String? {
+            RecurringTopic.draft(items: [word(text)], language: "it", day: nil)
+        }
+        #expect(draft("qualità dati. QUALITÀ dati.") == "qualità dati")
+        #expect(draft("cafe\u{301} latte. café latte.")?.unicodeScalars.count == 10)
+        #expect(draft("q\u{307}bit lab. Q\u{307}BIT lab.") == "q\u{307}bit lab")
+        #expect(draft("Straße plan. STRASSE plan.") == nil)
+        #expect(draft("東京 plan. 東京 plan.") == nil)
+        #expect(draft("SS plan. SS plan.") == "SS plan")
+    }
+
+    @Test func standaloneEvidenceUsesBothFirstOccurrences() throws {
+        let gap = String(repeating: "🌙", count: 1500)
+        let text = "Alex: Solar panels. Solar panels. " + gap + " Battery storage. Battery storage."
+        let topic = try #require(RecurringTopic.extract(items: [word(text)], language: "en"))
+        #expect(topic.evidence.unicodeScalars.count == 1199)
+        #expect(topic.evidence.hasPrefix("Solar panels"))
+        #expect(topic.evidence.hasSuffix("Battery storage."))
     }
 
     @Test func longInput() {
         let items = Array(repeating: word("yeah okay Stripe Billing."), count: 25_000)
-        #expect(RecurringTopic.draft(items: items, day: nil) == "Stripe Billing")
+        #expect(RecurringTopic.draft(items: items, language: "en", day: nil) == "Stripe Billing")
     }
 
     @Test func draftRefinementAndConcurrentRename() throws {

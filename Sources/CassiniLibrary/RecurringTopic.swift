@@ -62,10 +62,63 @@ public enum RecurringTopic {
     }
 
     public static func draft(items: [LibraryTranscriptItem], excluding hidden: Set<String> = [],
-                             room: String? = nil, day: String?) -> String? {
+                             language: String?, room: String? = nil, day: String?) -> String? {
+        if let topic = extract(items: items, excluding: hidden, language: language) { return topic.draft }
+        guard let day else { return nil }
+        let name = room?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return MeetingRename.normalized([name, day].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+    }
+
+    package struct Topic: Sendable {
+        package let draft: String
+        let text: String
+        let offsets: [Int]
+
+        package var evidence: String {
+            let points = Array(text.unicodeScalars)
+            guard points.count > 1200 else { return text }
+            let size = offsets.count == 1 ? 1200 : 599
+            return offsets.map { offset in
+                let start = min(max(0, offset - size / 2), points.count - size)
+                return String(String.UnicodeScalarView(points[start..<(start + size)]))
+            }.joined(separator: "\n")
+        }
+    }
+
+    private static var token: Regex<Substring> {
+        /(?:\p{L}\p{M}*)+(?:[-'’](?:\p{L}\p{M}*)+)*|\S/.matchingSemantics(.unicodeScalar)
+    }
+
+    private static func isLetter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: true
+        default: false
+        }
+    }
+
+    package static func words(_ text: String) -> [String] {
+        text.precomposedStringWithCanonicalMapping.matches(of: token).compactMap {
+            $0.output.unicodeScalars.first.map(isLetter) == true ? String($0.output) : nil
+        }
+    }
+
+    package static func contentKeys(_ words: [String]) -> Set<String> {
+        Set(words.compactMap { word in
+            let key = word.lowercased()
+            return word == "AI" || !stop.contains(key) ? key : nil
+        })
+    }
+
+    package static func extract(items: [LibraryTranscriptItem], excluding hidden: Set<String> = [],
+                                language: String?) -> Topic? {
+        let primary = (language ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix { $0 != "-" && $0 != "_" }.lowercased()
+        let unknown = primary.isEmpty || primary == "und"
+        guard unknown || primary == "en" || primary == "it" else { return nil }
+        var total = 0, hits = 0
         var counts: [Pair: Int] = [:]
-        var ordered: [(pair: Pair, spelling: String)] = []
-        var previous: (key: String, spelling: String)?
+        var ordered: [(pair: Pair, spelling: String, offset: Int)] = []
+        var previous: (key: String, spelling: String, offset: Int)?
         // ASR already separates speaker IDs. Coalesce only contiguous words
         // from the same speaker, then handle labels embedded in pasted turns.
         var lines: [String] = []
@@ -81,38 +134,55 @@ public enum RecurringTopic {
         }
         if !run.isEmpty { lines.append(run.joined(separator: " ")) }
         let prefix = /^(?:\[[^\]\n]*\]\s*)*(?:\d{1,2}:\d\d(?::\d\d)?\s+)?(?:[^:\n]{1,80}:\s+)?/
-        let token = /\p{L}+(?:[-'’]\p{L}+)*|\S/
-        let locale = Locale(identifier: "en_US_POSIX")
+        let tokenizer = token
+        var spoken: [String] = []
+        var offset = 0
         for line in lines.lazy.flatMap({ $0.split(whereSeparator: \.isNewline) }) {
             previous = nil
-            let body = line.trimmingCharacters(in: .whitespaces).replacing(prefix, with: "")
-            for match in body.matches(of: token) {
+            let body = String(line).precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespaces)
+                .replacing(prefix, with: "")
+            spoken.append(body)
+            let scalars = body.unicodeScalars
+            var cursor = scalars.startIndex
+            for match in body.matches(of: tokenizer) {
                 var word = match.output
+                guard word.unicodeScalars.first.map(isLetter) == true else {
+                    previous = nil
+                    continue
+                }
+                if unknown {
+                    total += 1
+                    if word != "AI" && stop.contains(word.lowercased()) { hits += 1 }
+                }
                 if let quote = word.firstIndex(where: { $0 == "'" || $0 == "’" }),
                    elisions.contains(word[..<quote].lowercased()) {
                     previous = nil
                     word = word[word.index(after: quote)...]
                 }
-                let key = word.folding(options: .caseInsensitive, locale: locale)
-                guard word.first?.isLetter == true, word.unicodeScalars.count <= 40,
+                let key = word.lowercased()
+                guard word.unicodeScalars.count <= 40,
                       !word.contains("'"), !word.contains("’"),
-                      word.unicodeScalars.count >= 3 || word.uppercased() == word,
+                      word.unicodeScalars.count >= 3 || (word.uppercased() == word && key != word),
                       word == "AI" || !stop.contains(key) else {
                     previous = nil
                     continue
                 }
                 if let previous, previous.key != key {
                     let pair = Pair(left: previous.key, right: key)
-                    if counts[pair] == nil { ordered.append((pair, previous.spelling + " " + String(word))) }
+                    if counts[pair] == nil { ordered.append((pair, previous.spelling + " " + String(word), previous.offset)) }
                     counts[pair, default: 0] += 1
                 }
-                previous = (key, String(word))
+                offset += scalars.distance(from: cursor, to: word.startIndex)
+                cursor = word.startIndex
+                previous = (key, String(word), offset)
             }
+            offset += scalars.distance(from: cursor, to: scalars.endIndex) + 1
         }
+        guard !unknown || (total > 0 && 100 * hits >= 40 * total) else { return nil }
 
         // Two linear scans, with ties broken by first mention.
-        func best(disjointFrom used: Pair? = nil) -> (pair: Pair, spelling: String)? {
-            var winner: (pair: Pair, spelling: String)?
+        func best(disjointFrom used: Pair? = nil) -> (pair: Pair, spelling: String, offset: Int)? {
+            var winner: (pair: Pair, spelling: String, offset: Int)?
             var high = 1
             for entry in ordered {
                 guard let count = counts[entry.pair], count > high,
@@ -123,11 +193,12 @@ public enum RecurringTopic {
             return winner
         }
         if let first = best() {
-            return [first.spelling, best(disjointFrom: first.pair)?.spelling].compactMap { $0 }.joined(separator: " · ")
+            var winners = [first]
+            if let second = best(disjointFrom: first.pair) { winners.append(second) }
+            return Topic(draft: winners.map { $0.spelling }.joined(separator: " · "),
+                         text: spoken.joined(separator: "\n"), offsets: winners.map { $0.offset })
         }
-        guard let day else { return nil }
-        let name = room?.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return MeetingRename.normalized([name, day].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+        return nil
     }
 
     static func recordingDay(_ meeting: LibraryMeeting) -> String? {

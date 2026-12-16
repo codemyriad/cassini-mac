@@ -1221,9 +1221,9 @@ public enum MeetingTranscriber {
             try publish(status: "done")
             // Separate best-effort revision: a title failure must never fail ASR.
             // Read only this folder so merged and hidden speakers are resolved.
-            if meeting.titleIsUntitled, !received, let completedRevision,
+            if !received, let completedRevision,
                let completed = scanner.meeting(at: directory),
-               completed.metadataRevision == completedRevision {
+               completed.titleIsUntitled, completed.metadataRevision == completedRevision {
                 try? GeneratedTitle.publishDraft(for: completed)
             }
             SegmentRecognitionCache.Store.remove(in: directory)

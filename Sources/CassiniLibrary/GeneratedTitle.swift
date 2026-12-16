@@ -11,7 +11,8 @@ public enum GeneratedTitle {
         guard meeting.titleIsUntitled, meeting.state.origin != .received,
               meeting.state.transcript == .done,
               let title = RecurringTopic.draft(items: meeting.transcriptItems,
-                  excluding: meeting.backgroundSpeakerIDs, day: RecurringTopic.recordingDay(meeting)) else { return }
+                  excluding: meeting.backgroundSpeakerIDs, language: meeting.transcriptLanguage,
+                  day: RecurringTopic.recordingDay(meeting)) else { return }
         try commit(title, stage: .instant, for: meeting)
     }
 

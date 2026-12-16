@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import XCTest
+import CassiniLibrary
 @testable import CassiniSummary
 
 // MARK: - Deterministic Mock Backend
@@ -828,14 +829,25 @@ extension CassiniSummaryTests {
     }
 
     func testStandaloneRefinementMakesOnlyOneTitleRequest() async throws {
-        let backend = MockLLMBackend(responses: [.init(content: #"{"best_title":"Stripe Invoice Rollout"}"#)])
+        let item = LibraryTranscriptItem(speaker: "a", startMs: 0, endMs: 10,
+            text: "Alex: Stripe invoice rollout. Stripe invoice.")
+        let topic = try XCTUnwrap(RecurringTopic.extract(items: [item], language: "en"))
+        let backend = MockLLMBackend(responses: [.init(content: "Stripe Invoice Rollout")])
         let result = try await ProgressiveTitleEngine.refineTranscript(
-            backend: backend, transcript: "Alex: Stripe invoice rollout", language: "en", ctxSize: 4096)
+            backend: backend, topic: topic, language: "en", ctxSize: 4096)
         XCTAssertEqual(result.refinedTitle, "Stripe Invoice Rollout")
         let requests = await backend.recordedRequests
         XCTAssertEqual(requests.count, 1)
         XCTAssertEqual(requests.first?.thinkingBudget, 0)
         XCTAssertTrue(requests.first?.messages.last?.content.contains("Stripe invoice rollout") == true)
+    }
+
+    func testStandaloneRejectsUngroundedOrLeakedOutput() {
+        for raw in ["Stripe imaginary rollout", "Invoice rollout\nReasoning", "<think>Stripe invoice",
+                    "Thinking Process: Stripe invoice", "Billing rollout", "Stripe"] {
+            XCTAssertNil(ProgressiveTitleEngine.standaloneTitle(raw, draft: "Stripe invoice",
+                evidence: "Stripe invoice billing rollout", language: "en"), raw)
+        }
     }
 
     func testUnverifiedSummaryCannotRefine() async throws {
@@ -850,6 +862,6 @@ extension CassiniSummaryTests {
         let hardware = HardwareProfile(totalRamGiB: 8, freeRamGiB: 5, freeDiskGiB: 8)
         XCTAssertNil(try DownloadedTitleRefiner.selection(for: "embeddinggemma-2-text-int8", hardware: hardware))
         XCTAssertNil(try DownloadedTitleRefiner.selection(for: "gemma-4-26b-a4b-it-thinking", hardware: hardware))
-        XCTAssertNotNil(try DownloadedTitleRefiner.selection(for: "gemma-4-e2b-it-iq4_xs-q8_0", hardware: hardware))
+        XCTAssertEqual(try DownloadedTitleRefiner.selection(for: "gemma-4-e2b-it-iq4_xs-q8_0", hardware: hardware)?.thinkingBudget, 0)
     }
 }

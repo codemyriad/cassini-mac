@@ -20,7 +20,8 @@ public struct DownloadedTitleRefiner: Sendable {
         guard let tier = catalog.tiers.first(where: {
             $0.defaultModel.id == modelID || $0.defaultModel.idHighRam == modelID
         }), LocalLLMTierSelector.isEligible(tier, for: hardware) else { return nil }
-        let selected = LocalLLMTierSelector.select(hardware: hardware, catalog: catalog, overrideTierID: tier.id)
+        var selected = LocalLLMTierSelector.select(hardware: hardware, catalog: catalog, overrideTierID: tier.id)
+        selected.thinkingBudget = 0 // Disable reasoning at server launch as well as in the request.
         return selected.recommendedModel == modelID ? selected : nil
     }
 
@@ -32,20 +33,18 @@ public struct DownloadedTitleRefiner: Sendable {
               let asset = plan.files.first(where: { $0.path.hasSuffix(".gguf") && $0.rawSHA256 == plan.pin.sourceSHA256 }),
               let meeting = LibraryScanner().meeting(at: folder), meeting.id == id,
               meeting.state.transcript == .done, meeting.titleGeneration == .instant,
-              ModelStorage.isInstalled(plan, in: root, verifyHashes: true) else { return }
+              let topic = RecurringTopic.extract(items: meeting.transcriptItems,
+                  excluding: meeting.backgroundSpeakerIDs, language: meeting.transcriptLanguage),
+              topic.draft == meeting.title, !Task.isCancelled,
+              ModelStorage.isInstalled(plan, in: root, verifyHashes: true), !Task.isCancelled else { return }
 
-        let labels = Dictionary(uniqueKeysWithValues: meeting.visibleSpeakers.map { ($0.id, $0.displayName) })
-        let transcript = meeting.speakerTurns.compactMap { turn in
-            labels[turn.speaker].map { "\($0): \(turn.text)" }
-        }.joined(separator: "\n")
-        guard !transcript.isEmpty, !Task.isCancelled else { return }
         let weights = root.appendingPathComponent("models").appendingPathComponent(plan.pin.id)
             .appendingPathComponent(plan.pin.sourceSHA256).appendingPathComponent(asset.path)
         let backend = try await open(weights, selection)
         try Task.checkCancellation()
         let result = try await ProgressiveTitleEngine.refineTranscript(
-            backend: backend, transcript: transcript, language: meeting.transcriptLanguage,
-            ctxSize: selection.ctxSize ?? 24576, thinkingBudget: selection.thinkingBudget)
+            backend: backend, topic: topic, language: meeting.transcriptLanguage,
+            ctxSize: selection.ctxSize ?? 24576)
         try Task.checkCancellation()
         if let title = result.refinedTitle {
             try GeneratedTitle.commit(title, stage: .refined, for: meeting)
