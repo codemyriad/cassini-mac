@@ -41,6 +41,45 @@ import CassiniLibrary
         }
     }
 
+    @Test(arguments: ["und", ""])
+    func infersEnglishFromTranscript(_ language: String) async throws {
+        let f = try Meeting()
+        defer { f.cleanup() }
+        let text = Self.transcript.replacingOccurrences(of: #""en""#, with: "\"\(language)\"")
+            .replacingOccurrences(of: "Hello welcome.", with: "We are going to talk about the project today.")
+        try Data(text.utf8).write(to: f.sidecar)
+        await f.run(Model(availability: .available, supports: { $0.identifier == "en" }) { input in
+            #expect(input.language == "en")
+            return Self.refined
+        })
+        let result = try f.read()
+        #expect(result.title == Self.refined)
+        #expect(result.titleGeneration == .refined)
+    }
+
+    @Test @MainActor func scanSkipsRefusedDigestUntilTranscriptChanges() async throws {
+        let f = try Meeting()
+        defer { f.cleanup() }
+        var attempts = 0
+        let model = Model(availability: .available, supports: { _ in true }) { _ in "Sorry, I cannot" }
+        let queue = TitleRefinementQueue(attempt: { folder, id, previous in
+            attempts += 1
+            return await AppleTitleRefiner.attempt(folder: folder, id: id, previous: previous, model: model)
+        }, refresh: { _ in Issue.record("Refusal should preserve the draft") })
+        queue.setIdle(true)
+        queue.consider(try f.read())
+        await queue.waitForCompletion()
+        queue.setIdle(false)
+        queue.consider(try f.read())
+        queue.setIdle(true)
+        await queue.waitForCompletion()
+        #expect(attempts == 1)
+        try Data((Self.transcript + " ").utf8).write(to: f.sidecar)
+        queue.consider(try f.read())
+        await queue.waitForCompletion()
+        #expect(attempts == 2)
+    }
+
     @Test func available() async throws {
         let f = try Meeting()
         defer { f.cleanup() }

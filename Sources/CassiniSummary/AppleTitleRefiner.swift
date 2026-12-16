@@ -22,12 +22,16 @@ public enum AppleTitleRefiner {
     }
 
     public static func refine(folder: URL, id: UUID) async -> Bool {
+        await attempt(folder: folder, id: id, previous: nil).changed
+    }
+
+    static func attempt(folder: URL, id: UUID, previous: Data?) async -> TitleRefinementQueue.Result {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
-            return await refine(folder: folder, id: id, model: systemModel)
+            return await attempt(folder: folder, id: id, previous: previous, model: systemModel)
         }
         #endif
-        return false
+        return .skipped
     }
 
     #if canImport(FoundationModels)
@@ -57,20 +61,29 @@ public enum AppleTitleRefiner {
     #endif
 
     static func refine(folder: URL, id: UUID, model: Model) async -> Bool {
+        await attempt(folder: folder, id: id, previous: nil, model: model).changed
+    }
+
+    static func attempt(folder: URL, id: UUID, previous: Data?, model: Model) async -> TitleRefinementQueue.Result {
         guard model.availability == .available, !Task.isCancelled,
               let meeting = LibraryScanner().meeting(at: folder), meeting.id == id,
               meeting.state.lifecycle == .saved, meeting.state.origin != .received,
               meeting.state.transcript == .done, !meeting.metadataReadOnly,
-              meeting.titleGeneration == .instant,
-              let language = meeting.transcriptLanguage,
-              language.wholeMatch(of: /[a-zA-Z]{2,3}([_-][a-zA-Z0-9]{2,8})*/) != nil,
-              language.lowercased() != "und", model.supports(Locale(identifier: language)) else { return false }
+              meeting.titleGeneration == .instant, let digest = meeting.sidecarDigest,
+              digest != previous else { return .skipped }
+        let changed = await refine(meeting, model: model)
+        return .init(digest: digest, changed: changed)
+    }
 
-        // A date or room fallback is not a topic. Recompute the same winners from
-        // the scanned transcript so their scalar offsets and digest match the draft.
+    private static func refine(_ meeting: LibraryMeeting, model: Model) async -> Bool {
+        // Recompute the same winners and language votes from the visible transcript.
+        let reported = (meeting.transcriptLanguage ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard let topic = RecurringTopic.extract(items: meeting.transcriptItems,
-                  excluding: meeting.backgroundSpeakerIDs, language: language),
+                  excluding: meeting.backgroundSpeakerIDs, language: reported),
               topic.draft == meeting.title, !Task.isCancelled else { return false }
+        let language = reported.isEmpty || reported.lowercased() == "und" ? topic.inferredLanguage : reported
+        guard language.wholeMatch(of: /[a-zA-Z]{2,3}([_-][a-zA-Z0-9]{2,8})*/) != nil,
+              model.supports(Locale(identifier: language)) else { return false }
         let input = Input(draft: topic.draft, language: language, evidence: topic.evidence)
         guard let raw = try? await model.generate(input), !Task.isCancelled,
               let title = validated(raw, input: input, speakers: meeting.visibleSpeakers.map(\.displayName)),
