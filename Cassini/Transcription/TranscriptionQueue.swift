@@ -25,6 +25,7 @@ private final class OffMainModelBox: @unchecked Sendable {
 @MainActor @Observable final class TranscriptionQueue {
     static let shared = TranscriptionQueue()
     @ObservationIgnored private var refinement: Task<Void, Never>?
+    @ObservationIgnored private var refinementID: UUID?
     static let transcriptionModePreference = "CassiniTranscriptionMode"
     private typealias WarmWorkerLease = WarmWorkerCoordinator<WarmSpeechWorker, WarmWorkerModels?>.Lease
     init() {
@@ -452,7 +453,8 @@ private final class OffMainModelBox: @unchecked Sendable {
         return stopTask
     }
     func cancel(meeting folder: URL) async {
-        refinement?.cancel()
+        let refining = refinement
+        refining?.cancel()
         let path = folder.path
         trashing.insert(path)
         queuedFolders.remove(path)
@@ -473,6 +475,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         let stopping = stoppingTasks[path]
         _ = try? await metadata?.value
         await child?.value
+        await refining?.value
         #if DEBUG
         if stopping != nil { fixtureOnBarrierAwaitingStops?("trash") }
         #endif
@@ -486,7 +489,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         userStoppedRevisions.removeValue(forKey:folder.path)
         LiveTranscriptFeed.shared.clear(folder: folder)
     }
-    var isBusy: Bool { task != nil || preparation != nil || !pending.isEmpty || !stoppingFolders.isEmpty || !stoppingTasks.isEmpty }
+    var isBusy: Bool { refinement != nil || task != nil || preparation != nil || !pending.isEmpty || !stoppingFolders.isEmpty || !stoppingTasks.isEmpty }
     func beginShutdown() {
         refinement?.cancel()
         guard !closing else { return }; closing = true
@@ -494,6 +497,8 @@ private final class OffMainModelBox: @unchecked Sendable {
         task?.cancel(); preparePending()
     }
     func waitForShutdown() async {
+        refinement?.cancel()
+        await refinement?.value
         await terminateWarmWorkerAndWait()
         await preparation?.value
         pending.removeAll(); prepared.removeAll(); queuedFolders.removeAll()
@@ -528,8 +533,9 @@ private final class OffMainModelBox: @unchecked Sendable {
     // Persist accepted queue intent before any inactive folder can move.
     // The active child's paths remain protected; queued folders are rediscovered.
     func pauseForMove() async {
-        refinement?.cancel()
         paused = true
+        refinement?.cancel()
+        await refinement?.value
         await terminateWarmWorkerAndWait()
         await preparation?.value
         pending.removeAll(); prepared.removeAll(); queuedFolders.removeAll()
@@ -933,10 +939,22 @@ private final class OffMainModelBox: @unchecked Sendable {
             if completedSuccessfully, !RecordingFixture.transcribes, task == nil, pending.isEmpty,
                activeRecordingFolder == nil, !closing, !paused, !trashing.contains(meeting.folder.path) {
                 let folder = meeting.folder, id = meeting.id
-                refinement?.cancel()
-                refinement = Task.detached(priority: .utility) {
+                // Keep superseded work inside the barriers even if it is already committing.
+                let previous = refinement
+                previous?.cancel()
+                let token = UUID()
+                refinementID = token
+                refinement = Task(priority: .utility) {
+                    await previous?.value
+                    defer {
+                        if self.refinementID == token {
+                            self.refinement = nil
+                            self.refinementID = nil
+                        }
+                    }
+                    guard !Task.isCancelled else { return }
                     if await AppleTitleRefiner.refine(folder: folder, id: id), !Task.isCancelled {
-                        await LibraryStore.shared.refresh(affected: folder)
+                        LibraryStore.shared.refresh(affected: folder)
                     }
                 }
             }

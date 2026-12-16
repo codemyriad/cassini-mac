@@ -85,19 +85,25 @@ public enum AppleTitleRefiner {
         guard !raw.contains(where: \.isNewline), raw.unicodeScalars.count <= 160,
               !raw.contains("<"), !raw.contains(">"), !raw.contains("…"), !raw.contains("..."),
               raw.firstMatch(of: /(?i)\b(thinking process|sorry|cannot|can['’]t|unable|refuse|as an ai|i (can|won['’]t)|non posso|mi dispiace|je ne peux|no puedo|ich kann)\b/) == nil else { return nil }
-        let title = raw.trimmingCharacters(in: .whitespaces).precomposedStringWithCanonicalMapping
+        let title = TitleValidator.sanitizeTitle(raw)
+        guard title.range(of: #"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]"#, options: .regularExpression) == nil else { return nil }
+        func numbers(_ text: String) -> Set<String> {
+            Set(text.matches(of: /\d+(?:[.,]\d+)*/).map { String($0.output) })
+        }
+        guard numbers(title).isSubset(of: numbers(input.evidence)) else { return nil }
         let words = RecurringTopic.words(title)
         guard (2...6).contains(words.count), TitleValidator.validate(title, speakers: speakers).valid else { return nil }
-        if let detected = TranscriptCompiler.detectLanguage(title),
-           detected != input.language.prefix(while: { $0 != "-" && $0 != "_" }).lowercased() { return nil }
 
         // D-1540: generic labels with a single concrete term still scored poorly.
         // Require two distinct grounded terms, one from the recurring topic itself.
         let draft = RecurringTopic.contentKeys(RecurringTopic.words(input.draft))
         let spoken = RecurringTopic.contentKeys(RecurringTopic.words(input.evidence))
         let keys = RecurringTopic.contentKeys(words)
-        let specific = Set(TitleValidator.specificWords(in: title, speakers: speakers))
-        let topics = keys.intersection(specific).subtracting(["welcome", "hello", "thanks", "key", "action", "items"])
+        // Keep the original grounding key even when specificity folds accents
+        // or splits a compound. A hyphenated word still counts as one topic.
+        let topics = keys.subtracting(["welcome", "hello", "thanks", "key", "action", "items"]).filter {
+            !TitleValidator.specificWords(in: $0, speakers: speakers).isEmpty
+        }
         guard topics.count >= 2, !topics.isDisjoint(with: draft),
               keys.isSubset(of: draft.union(spoken)) else { return nil }
         return title

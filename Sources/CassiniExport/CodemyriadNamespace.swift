@@ -13,7 +13,7 @@ enum CodemyriadNamespace {
     static let key = "codemyriad.io"
     /// meeting.json members placed in `meeting`; all other members (except the session
     /// link, notes and published) go to `passthrough`.
-    static let meetingMembers = ["version","title","titleSource","speakers","speakerMerges","transcript","etaMinutes","error","quoteOverride","received","recordingDetails","startedAt","startedAtSource","moments"]
+    static let meetingMembers = ["version","title","titleSource","titleGeneration","speakers","speakerMerges","transcript","etaMinutes","error","quoteOverride","received","recordingDetails","startedAt","startedAtSource","moments"]
     static let linkMembers: Set<String> = ["id","revision","notes","namePrefix","namePrefixSource","published"]
     /// Mac-local meeting.json member, never exported: for a received file carrying another
     /// writer's schema-1 namespace, the revision Mac last gave that namespace and a digest of
@@ -153,6 +153,15 @@ enum CodemyriadNamespace {
             guard unchanged(raw,since:meeting) else { throw MetadataChanged() }
             var baseNamespace = original
             var passthroughMigrated = false
+            if let generation = baseNamespace["passthrough"]?["titleGeneration"],
+               let fields = baseNamespace["passthrough"]?.object, let metadata = baseNamespace["meeting"] {
+                let remaining = fields.filter { $0.0 != "titleGeneration" }
+                baseNamespace = try baseNamespace.setting("passthrough",to:remaining.isEmpty ? nil : .object(remaining))
+                if metadata["titleGeneration"] == nil {
+                    baseNamespace = try baseNamespace.setting("meeting",to:metadata.setting("titleGeneration",to:generation))
+                }
+                passthroughMigrated = true
+            }
             // D116: migrate pre-D116 passthrough.moments into meeting.moments and strip it from passthrough.
             if let passthroughObj = baseNamespace["passthrough"]?.object,
                let legacyMoments = baseNamespace["passthrough"]?["moments"]?.array {
@@ -266,7 +275,7 @@ enum CodemyriadNamespace {
     private static func edits(_ original: JSON, raw: JSON?, importedTranscript: [String:Any]) -> (copy: JSON, changed: Bool) {
         var copy = original, changed = false
         guard let raw else { return (copy,false) }
-        func set(_ key: String, _ value: JSON) {
+        func set(_ key: String, _ value: JSON?) {
             guard copy[key] != value, let next = try? copy.setting(key,to:value) else { return }
             copy = next; changed = true
         }
@@ -274,8 +283,10 @@ enum CodemyriadNamespace {
         // "meeting-window" (import always stores a title, so null only follows a clear).
         if raw["titleSource"]?.string == "user", let title = raw["title"], title.string != nil {
             set("title",title); set("titleSource",.string("user"))
-        } else if raw["titleSource"]?.string == "meeting-window", raw["title"] == .null, copy["title"] != .null {
+            set("titleGeneration",nil)
+        } else if raw["titleSource"]?.string == "meeting-window", raw["title"] == .null, copy["title"] != .null || copy["titleGeneration"] != nil {
             set("title",.null); set("titleSource",.string("meeting-window"))
+            set("titleGeneration",nil)
         }
         // D112 (L-87): a date and time the user set on Mac travels verbatim in x.meeting.
         if raw["startedAtSource"]?.string == "user", let startedAt = raw["startedAt"], startedAt.string != nil {

@@ -55,6 +55,44 @@ import CassiniLibrary
         #expect(result.titleGeneration == .refined)
     }
 
+    @Test func publicRefinerPreservesDraftWhenFrameworkIsUnavailable() async throws {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) { return }
+        #endif
+        let f = try Meeting()
+        defer { f.cleanup() }
+        let revision = try f.read().metadataRevision
+        let changed = await AppleTitleRefiner.refine(folder: f.folder, id: f.id)
+        #expect(!changed)
+        #expect(try f.read().metadataRevision == revision)
+        #expect(try f.read().title == Self.draft)
+    }
+
+    @Test func groundedTitlesKeepAccentsAndCompounds() {
+        for (title, language) in [("Qualità energia", "it"), ("Co-op rollout", "en")] {
+            let input = AppleTitleRefiner.Input(draft: title, language: language, evidence: title)
+            #expect(AppleTitleRefiner.validated(title, input: input, speakers: []) == title)
+        }
+    }
+
+    @Test func sanitizedRepliesAndNumericGrounding() {
+        let input = AppleTitleRefiner.Input(draft: Self.draft, language: "en", evidence: "Solar panels at 12 sites")
+        for reply in ["“Solar panels.”", "**Solar panels**!", "`Solar panels`"] {
+            #expect(AppleTitleRefiner.validated(reply, input: input, speakers: []) == Self.draft)
+        }
+        #expect(AppleTitleRefiner.validated("12 Solar panels", input: input, speakers: []) == "12 Solar panels")
+        for reply in ["15 Solar panels 2029", "12 Solar panels 2029", "2 Solar panels"] {
+            #expect(AppleTitleRefiner.validated(reply, input: input, speakers: []) == nil)
+        }
+    }
+
+    @Test func rejectsEvenGroundedCJK() {
+        for title in ["データベース移行と解雇", "会議 議事録", "Solar panels 会議", "Solar panels 한국"] {
+            let input = AppleTitleRefiner.Input(draft: title, language: "en", evidence: title)
+            #expect(AppleTitleRefiner.validated(title, input: input, speakers: []) == nil)
+        }
+    }
+
     @Test func unavailableUnsupportedLanguageAndUserOwnership() async throws {
         for user in [false, true] {
             let f = try Meeting(user: user)
