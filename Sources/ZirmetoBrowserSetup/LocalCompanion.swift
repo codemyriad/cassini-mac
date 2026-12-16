@@ -17,8 +17,9 @@ public struct LocalCompanionInstallation {
     @_spi(Testing) public func install(beforePublish: () throws -> Void) throws -> Result {
         let current = try install(at:destination, create:true, beforePublish:beforePublish)
         let legacy = home.appendingPathComponent("Library/Application Support/Cassini/BrowserCompanion/extension")
-        guard FileManager.default.fileExists(atPath:legacy.path) else { return current }
-        let previous = try install(at:legacy, create:false, beforePublish:beforePublish)
+        // A refused legacy refresh must not invalidate the prepared destination.
+        guard FileManager.default.fileExists(atPath:legacy.path),
+              let previous = try? install(at:legacy, create:false, beforePublish:beforePublish) else { return current }
         return .init(updated:current.updated || previous.updated, version:current.version)
     }
     private func install(at destination: URL, create: Bool, beforePublish: () throws -> Void) throws -> Result {

@@ -5,6 +5,7 @@ import Darwin
 @testable import ZirmetoLibrary
 
 struct SavedVoicesTests {
+    private let legacyPath = "Library/Containers/io.codemyriad.cassini/Data/Library/Application Support/Cassini/voices"
     private var print: [Float] { [1]+Array(repeating:0,count:511) }
     private func temporary() throws -> URL {
         let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -15,7 +16,7 @@ struct SavedVoicesTests {
     func appStoreImportsOnceUnlessAlreadyPopulated(_ populated: Bool) async throws {
         let home = try temporary()
         defer { try? FileManager.default.removeItem(at:home) }
-        let legacy = home.appendingPathComponent("Library/Containers/io.codemyriad.cassini/Data/Library/Application Support/Cassini/voices")
+        let legacy = home.appendingPathComponent(legacyPath)
         let appData = home.appendingPathComponent("Zirmeto"), destination = appData.appendingPathComponent("voices")
         let old = SavedVoicesStore(directory:legacy)
         try await old.enroll(name:"Old",embedding:print,seconds:5,generation:0)
@@ -33,6 +34,40 @@ struct SavedVoicesTests {
         #expect(reopened.voices.isEmpty)
         #expect(try Data(contentsOf:legacy.appendingPathComponent("people.json")) == original)
     }
+    @Test(arguments:["", "{", "{}", #"{"version":2,"generation":9,"voices":[]}"#])
+    func invalidLegacyDocumentLeavesNewStoreWritable(_ contents: String) async throws {
+        try await checkSkippedImport(Data(contents.utf8))
+    }
+
+    @Test(.enabled(if: geteuid() != 0))
+    func unreadableLegacyDocumentLeavesNewStoreWritable() async throws {
+        let valid = Data(#"{"version":1,"generation":9,"voices":[]}"#.utf8)
+        try await checkSkippedImport(valid, unreadable:true)
+    }
+
+    private func checkSkippedImport(_ original: Data, unreadable: Bool = false) async throws {
+        let home = try temporary()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at:home) }
+        let legacy = home.appendingPathComponent(legacyPath)
+        try fm.createDirectory(at:legacy,withIntermediateDirectories:true)
+        let file = legacy.appendingPathComponent("people.json")
+        try original.write(to:file)
+        if unreadable { try fm.setAttributes([.posixPermissions:0o000],ofItemAtPath:file.path) }
+
+        let appData = home.appendingPathComponent("Zirmeto")
+        let store = SavedVoicesStore(appData:appData,migrationHome:home)
+        let initial = try await store.snapshot()
+        #expect(!initial.readOnly)
+        #expect(initial.voices.isEmpty)
+        #expect(initial.generation == 0)
+        try await store.enroll(name:"New",embedding:print,seconds:5,generation:initial.generation)
+        if unreadable { try fm.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path) }
+        let reopened = try await SavedVoicesStore(appData:appData,migrationHome:home).snapshot()
+        #expect(reopened.voices.map(\.name) == ["New"])
+        #expect(try Data(contentsOf:file) == original)
+    }
+
     @Test func enrollmentRenameForgetAndGenerationFence() async throws {
         let root=try temporary(); defer { try? FileManager.default.removeItem(at:root) }
         let store=SavedVoicesStore(directory:root.appendingPathComponent("voices"))

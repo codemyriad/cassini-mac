@@ -180,18 +180,21 @@ public actor SavedVoicesStore {
         let source = legacyDirectory.appendingPathComponent("people.json")
         let fd = open(source.path,O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else {
-            if errno == ENOENT { return }
-            throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO)
+            let code = errno
+            if code == ENOENT || code == EPERM || code == EACCES { return }
+            throw POSIXError(POSIXErrorCode(rawValue:code) ?? .EIO)
         }
         let input = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
         defer { try? input.close() }
         var info = stat()
-        guard fstat(fd,&info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-              info.st_size > 0, info.st_size <= 16 << 20,
-              let data = try input.read(upToCount:16 << 20), data.count == info.st_size else {
+        guard fstat(fd,&info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid() else {
             throw SavedVoicesError.unsafeStorage
         }
-        _ = try JSONDecoder().decode(Document.self,from:data)
+        // Data Protection can deny a read even after open. Only import a complete, supported document.
+        guard info.st_size > 0, info.st_size <= 16 << 20,
+              let data = try? input.read(upToCount:16 << 20), data.count == info.st_size,
+              let document = try? JSONDecoder().decode(Document.self,from:data),
+              document.version == 1 else { return }
         let stage = directory.appendingPathComponent(".import-" + UUID().uuidString)
         try data.write(to:stage,options:.withoutOverwriting)
         defer { try? FileManager.default.removeItem(at:stage) }

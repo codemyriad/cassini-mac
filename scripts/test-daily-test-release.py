@@ -707,7 +707,7 @@ class TestModeBuilder(unittest.TestCase):
         release=load('stable_builder','release.py')
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);notes=root/'notes.html';notes.write_text('User changes')
-            args=SimpleNamespace(test_release=False,version='1.0',build=2,release_notes=notes,
+            args=SimpleNamespace(test_release=False,version='1.0',build=16,release_notes=notes,
                 base_url=release.BASE_URL,notary_config=root/'unused',output=root/'output')
             with patch.object(release,'ROOT',root),patch.object(release,'notary_credentials',return_value=[]),patch.object(release,'unlock_signing_keychain',return_value=(root/'keychain','identity')),patch.object(release,'verify_update_key',return_value=root/'key'),patch.object(release,'dmg_tools'),patch.object(release,'run',return_value=b'/unused'),patch.object(release.subprocess,'run',side_effect=Reached) as compile_app:
                 with self.assertRaises(Reached):release.release(args)

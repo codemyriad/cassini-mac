@@ -50,7 +50,11 @@ private final class CompanionFiles {
         let manifest = legacy.appendingPathComponent("manifest.json")
         let foreign = Data(#"{"key":"d3Jvbmc=","version":"0.1"}"#.utf8)
         try foreign.write(to:manifest)
-        #expect(throws:(any Error).self) { _ = try f.install.install() }
+        let result = try f.install.install()
+        #expect(result.updated && result.version == "0.2.2")
+        let installed = f.install.destination.appendingPathComponent("background.js")
+        #expect(try Data(contentsOf:installed) == Data("reviewed bytes".utf8))
+        #expect(try fm.contentsOfDirectory(atPath:legacy.path) == ["manifest.json"])
         #expect(try Data(contentsOf:manifest) == foreign)
     }
 
