@@ -200,7 +200,9 @@ private actor RecordingEdits {
     func flush() { guard !discarded else { return }; if titleDirty { scheduleTitle(immediate:true) } }
     private func scheduleTitle(immediate: Bool = false) {
         titleTask?.cancel(); titleGeneration += 1
-        let generation = titleGeneration, value = title.trimmingCharacters(in:.whitespacesAndNewlines)
+        let generation = titleGeneration
+        let trimmed = title.trimmingCharacters(in:.whitespacesAndNewlines)
+        let value = meeting.titleIsUntitled && trimmed == UXText.text("library.untitled") ? "" : trimmed
         titleTask = Task {
             defer { if titleGeneration == generation { titleTask = nil } }
             do {

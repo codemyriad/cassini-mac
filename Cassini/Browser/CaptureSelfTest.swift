@@ -868,6 +868,12 @@ final class CaptureProbeProcess: @unchecked Sendable {
             let sessionData = try Data(contentsOf: pending.snapshot.directory.appendingPathComponent("session.json"))
             let sessionJSON = try JSONSerialization.jsonObject(with: sessionData) as? [String:Any]
             try require(sessionJSON?["title"] as? String == "","Native recording keeps an empty title on disk")
+            try require(pendingEditor.title == untitled,"Native editor starts with the localized placeholder")
+            pendingEditor.changeTitle()
+            await RecordingPageModel.flushAll()
+            let metadataURL = pending.snapshot.directory.appendingPathComponent("meeting.json")
+            let metadata = try JSONSerialization.jsonObject(with: Data(contentsOf: metadataURL)) as? [String:Any]
+            try require(metadata?["title"] is NSNull && metadata?["titleSource"] as? String == "meeting-window","Committing the unchanged placeholder keeps the native recording untitled")
             pending.titleOverride = " \n "
             try require(pending.displayTitle == untitled,"Whitespace-only edits use the localized untitled label")
             pending.titleOverride = nil

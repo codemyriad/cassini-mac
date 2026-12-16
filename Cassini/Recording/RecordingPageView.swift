@@ -33,6 +33,7 @@ struct RecordingPageView: View {
                         editorIdentifier: "recording-title-editor",
                         editing: $editingTitle,
                         onCommit: { value in
+                            guard value != model.displayTitle else { return }
                             model.title = value
                             model.changeTitle()
                             model.flush()
