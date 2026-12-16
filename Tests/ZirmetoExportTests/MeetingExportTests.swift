@@ -8,6 +8,12 @@ import ZirmetoRecording
 @testable import ZirmetoExport
 
 struct MeetingExportTests {
+    @Test func portableExportUsesSharedCatalogKeys() {
+        let prefix = "export.\(MeetingExportKind.zirmeto.catalogName)"
+        #expect(LibraryLocalization.shared.contains("\(prefix).label"))
+        #expect(LibraryLocalization.shared.contains("\(prefix).description.short"))
+    }
+
     @Test(.enabled(if:ProcessInfo.processInfo.environment["ZIRMETO_OPUS_ASSETS"] != nil))
     func recordingSurvivesSealingNineMinutesLaterAndRoundTrip() throws {
         let root = try root(); defer { try? FileManager.default.removeItem(at:root) }

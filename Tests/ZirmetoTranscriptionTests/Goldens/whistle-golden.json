@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "D11 golden, produced by zirmeto-live (SpeechGate + Silero VAD v6.3 + Whistle with engine needle 3.3.0 and pinned weights) on segmentation-input.wav, a 16 kHz mono PCM16 file. Both apps must reproduce the segment boundaries exactly and the words exactly (text, startMs, endMs). Word times = segment start (floor ms) + round(word seconds * 1000). D26.1: silero-input-hpf-butter2-100hz-v1 filters VAD only; recognition PCM is unchanged.",
+  "note": "D11 golden, produced by cassini-live (SpeechGate + Silero VAD v6.3 + Whistle with engine needle 3.3.0 and pinned weights) on segmentation-input.wav, a 16 kHz mono PCM16 file. Both apps must reproduce the segment boundaries exactly and the words exactly (text, startMs, endMs). Word times = segment start (floor ms) + round(word seconds * 1000). D26.1: silero-input-hpf-butter2-100hz-v1 filters VAD only; recognition PCM is unchanged.",
   "input": "segmentation-input.wav",
   "inputSha256": "1d93aacf85e8ef17c804ff11d910c24a4f38631ae267a49da056fd89fcb227dd",
   "sampleRate": 16000,

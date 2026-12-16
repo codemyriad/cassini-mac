@@ -67,8 +67,8 @@ public enum LocalLLMTierCatalogError: Error, Equatable, Sendable {
 
 public struct LocalLLMTierCatalog: Codable, Equatable, Sendable {
     public static let expectedSchemaVersion = "cassini-local-llm-tiers-v1"
-    public static let pinnedUXCommit = "60778129f138a148c622dc8569ca57b2a0ff8f00"
-    public static let pinnedSHA256 = "204a1487e85135e0952884ca73f5dd5aef1299f958868ba00288365ea54fb2b5"
+    public static let pinnedUXCommit = "aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7"
+    public static let pinnedSHA256 = "9259ee07844e957da5d6e0223601401dd29fc2a573067d3d8d88d7ba89340fc2"
 
     public let schemaVersion: String
     public let updatedAt: String

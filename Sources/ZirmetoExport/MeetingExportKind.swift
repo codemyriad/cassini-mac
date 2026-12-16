@@ -5,7 +5,7 @@ import ZirmetoLibrary
 public enum MeetingExportKind: String, Sendable, CaseIterable {
     case zirmeto, markdown, plainText, srt, vtt, originalAudio
 
-    public var catalogName: String { self == .zirmeto ? "zirmetoFile" : rawValue }
+    public var catalogName: String { self == .zirmeto ? "cassiniFile" : rawValue }
     public func suffix(for meeting: LibraryMeeting) -> String {
         switch self {
         case .zirmeto: "opus"

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "D11 full-pipeline golden: pipeline-input-48k.wav -> zirmeto-fir-48k-16k-v1 -> SpeechGate (Silero v6.3) -> Whistle (needle 3.3.0, pinned weights). Resampled samples must match pipeline-resampled-16k.f32 within 1e-6; segments exactly; words exactly (allowing the coordinator to accept a documented single-word divergence caused by float rounding). D26.1: silero-input-hpf-butter2-100hz-v1 filters VAD only; recognition PCM is unchanged.",
+  "note": "D11 full-pipeline golden: pipeline-input-48k.wav -> cassini-fir-48k-16k-v1 -> SpeechGate (Silero v6.3) -> Whistle (needle 3.3.0, pinned weights). Resampled samples must match pipeline-resampled-16k.f32 within 1e-6; segments exactly; words exactly (allowing the coordinator to accept a documented single-word divergence caused by float rounding). D26.1: silero-input-hpf-butter2-100hz-v1 filters VAD only; recognition PCM is unchanged.",
   "input": "pipeline-input-48k.wav",
   "inputSha256": "b7062e41f452236812aa3417a68eb50372a99851ab4a18d1c4f4f99e2e2e3963",
   "segments": [

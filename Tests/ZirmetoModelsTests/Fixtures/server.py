@@ -4,7 +4,7 @@
 import os,sys
 # Optional failure-only diagnostics. Register before the heavier HTTP imports;
 # the ready marker prevents the parent signalling an unregistered handler.
-if directory:=os.environ.get('CASSINI_FIXTURE_DIAGNOSTICS'):
+if directory:=os.environ.get('ZIRMETO_FIXTURE_DIAGNOSTICS'):
  import faulthandler,signal
  os.makedirs(directory,mode=0o700,exist_ok=True)
  diagnostic=open(os.path.join(directory,f'{os.getpid()}.python-stack.txt'),'w')
