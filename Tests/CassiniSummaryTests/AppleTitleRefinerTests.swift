@@ -44,9 +44,10 @@ import CassiniLibrary
     @Test func available() async throws {
         let f = try Meeting()
         defer { f.cleanup() }
-        await f.run(Model(availability: .available, supports: { $0.identifier == "en" }) { excerpt, language in
-            #expect(language == "en")
-            #expect(excerpt.contains("installation"))
+        await f.run(Model(availability: .available, supports: { $0.identifier == "en" }) { input in
+            #expect(input.language == "en")
+            #expect(input.draft == Self.draft)
+            #expect(input.evidence.contains("installation"))
             return Self.refined
         })
         let result = try f.read()
@@ -63,7 +64,7 @@ import CassiniLibrary
                 await f.run(Model(availability: state, supports: { _ in
                     #expect(state == .available && !user)
                     return user
-                }) { _, _ in
+                }) { _ in
                     Issue.record("Ineligible request reached generation")
                     return Self.refined
                 })
@@ -77,12 +78,14 @@ import CassiniLibrary
         defer { f.cleanup() }
         let revision = try f.read().metadataRevision
         for reply in ["", "Project update", "Next steps", "Hello welcome", "Solar update",
-                      "Lunar panels installation", "Sorry, I cannot title Solar panels", "Solar panels\nNext steps"] {
-            await f.run(Model(availability: .available, supports: { _ in true }) { _, _ in reply })
+                      "Lunar panels installation", "Sorry, I cannot title Solar panels", "Solar panels\nNext steps",
+                      "Thinking Process: Solar panels", "Solar panels…", "<think>Solar panels</think>",
+                      "Solar panels installation and solar panels installation"] {
+            await f.run(Model(availability: .available, supports: { _ in true }) { _ in reply })
         }
         enum Failure: Error { case refusal, inference }
         for error in [Failure.refusal, Failure.inference] {
-            await f.run(Model(availability: .available, supports: { _ in true }) { _, _ in throw error })
+            await f.run(Model(availability: .available, supports: { _ in true }) { _ in throw error })
         }
         #expect(try f.read().title == Self.draft)
         #expect(try f.read().metadataRevision == revision)
@@ -92,19 +95,19 @@ import CassiniLibrary
         let f = try Meeting()
         defer { f.cleanup() }
         let task = Task {
-            await f.run(Model(availability: .available, supports: { _ in true }) { _, _ in
+            await f.run(Model(availability: .available, supports: { _ in true }) { _ in
                 withUnsafeCurrentTask { $0?.cancel() }
                 return Self.refined
             })
         }
         await task.value
         #expect(try f.read().title == Self.draft)
-        await f.run(Model(availability: .available, supports: { _ in true }) { _, _ in
+        await f.run(Model(availability: .available, supports: { _ in true }) { _ in
             try Data((Self.transcript + " ").utf8).write(to: f.sidecar, options: .atomic)
             return Self.refined
         })
         #expect(try f.read().title == Self.draft)
-        await f.run(Model(availability: .available, supports: { _ in true }) { _, _ in
+        await f.run(Model(availability: .available, supports: { _ in true }) { _ in
             try MeetingRename.apply("Personal", to: f.read())
             return Self.refined
         })
@@ -112,21 +115,30 @@ import CassiniLibrary
 
         let deleted = try Meeting()
         defer { deleted.cleanup() }
-        await deleted.run(Model(availability: .available, supports: { _ in true }) { _, _ in
+        await deleted.run(Model(availability: .available, supports: { _ in true }) { _ in
             try FileManager.default.removeItem(at: deleted.folder)
             return Self.refined
         })
         #expect(!FileManager.default.fileExists(atPath: deleted.folder.path))
     }
 
-    @Test func scalarBudgetAndSpeakerFiltering() {
+    @Test func scalarBudgetAndSpeakerFiltering() throws {
+        let padding = String(repeating: "🌍 ", count: 1000)
         let items: [LibraryTranscriptItem] = [
-            .init(speaker: "hidden", startMs: 0, endMs: 1, text: "hidden"),
-            .init(speaker: "a", startMs: 1, endMs: 1, text: "silent"),
-            .init(speaker: "a", startMs: 1, endMs: 2, text: String(repeating: "e\u{301}", count: 100_000))
+            .init(speaker: "hidden", startMs: 0, endMs: 1, text: "hidden topic. hidden topic. hidden topic."),
+            .init(speaker: "a", startMs: 1, endMs: 1, text: "silent test. silent test. silent test."),
+            .init(speaker: "a", startMs: 1, endMs: 2, text: padding + "Solar panels. Solar panels. " + padding)
         ]
-        let excerpt = AppleTitleRefiner.excerpt(items, excluding: ["hidden"])
-        #expect(excerpt.unicodeScalars.count == 1200)
-        #expect(excerpt == String(repeating: "e\u{301}", count: 600))
+        let topic = try #require(RecurringTopic.extract(items: items, excluding: ["hidden"], language: "en"))
+        #expect(topic.draft == Self.draft)
+        #expect(topic.evidence.unicodeScalars.count == 1200)
+        #expect(topic.evidence.contains("Solar panels"))
+    }
+
+    @Test func unrelatedTopicCannotReplaceDraft() {
+        let input = AppleTitleRefiner.Input(draft: Self.draft, language: "en",
+                                            evidence: "Solar panels. Battery storage.")
+        #expect(AppleTitleRefiner.validated("Battery storage", input: input, speakers: []) == nil)
+        #expect(AppleTitleRefiner.validated("Solar battery storage", input: input, speakers: []) != nil)
     }
 }

@@ -934,9 +934,9 @@ private final class OffMainModelBox: @unchecked Sendable {
                activeRecordingFolder == nil, !closing, !paused, !trashing.contains(meeting.folder.path) {
                 let folder = meeting.folder, id = meeting.id
                 refinement?.cancel()
-                refinement = Task {
+                refinement = Task.detached(priority: .utility) {
                     if await AppleTitleRefiner.refine(folder: folder, id: id), !Task.isCancelled {
-                        LibraryStore.shared.refresh(affected: folder)
+                        await LibraryStore.shared.refresh(affected: folder)
                     }
                 }
             }
