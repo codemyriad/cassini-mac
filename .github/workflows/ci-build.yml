@@ -171,19 +171,6 @@ jobs:
           path: build/ci-upload/debug
           retention-days: 3
           compression-level: 0
-      - name: Render D-1319 documentation from the tested Debug app
-        if: matrix.arch == 'arm64'
-        env:
-          ZIRMETO_SCREENSHOT_APP: ${{ github.workspace }}/build/Build/Products/Debug/Zirmeto.app
-          ZIRMETO_SCREENSHOT_OUT_DIR: ${{ github.workspace }}/build/doc-shots
-          ZIRMETO_SCREENSHOT_DIRECT: '1'
-        run: bash scripts/screenshot-refresh.sh
-      - uses: actions/upload-artifact@v7
-        if: matrix.arch == 'arm64'
-        with:
-          name: doc-shots
-          path: build/doc-shots
-          retention-days: 3
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

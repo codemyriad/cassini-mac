@@ -394,6 +394,16 @@ jobs:
     - run: test "$RUNNER_ENVIRONMENT" = github-hosted
     - name: Snapshot clean Debug app bundle for isolated smoke phases
       run: ditto build/Build/Products/Debug/Zirmeto.app "$RUNNER_TEMP/clean-Debug-Zirmeto.app"
+    - name: Render D-1319 documentation from the tested Debug app
+      env:
+        ZIRMETO_SCREENSHOT_APP: ${{ github.workspace }}/build/Build/Products/Debug/Zirmeto.app
+        ZIRMETO_SCREENSHOT_OUT_DIR: ${{ github.workspace }}/build/doc-shots
+      run: bash scripts/screenshot-refresh.sh
+    - uses: actions/upload-artifact@v7
+      with:
+        name: doc-shots
+        path: build/doc-shots
+        retention-days: 3
     - name: Recording status observation and immediate Saving feedback without devices
       run: python3 scripts/test-recording-saving.py build/Build/Products/Debug/Zirmeto.app --output build/recording-status/saving-clock.json
     - uses: actions/upload-artifact@v7
