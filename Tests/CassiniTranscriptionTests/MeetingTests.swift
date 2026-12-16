@@ -501,3 +501,29 @@ final class TranscriptionMeetingTests: XCTestCase {
         XCTAssertNil(whileContended.state.error)
     }
 }
+
+extension TranscriptionMeetingTests {
+    func testCompletionDraftsWithoutSummaryOrModel() throws {
+        final class Voice: SpeechProbabilityProvider {
+            func reset() {}
+            func probability(_ frame: [Float]) throws -> Float { 0.95 }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try RecordingSession(parent: root, title: "", source: "macos")
+        try session.addTrack(id: "mic", label: "Mic", kind: "microphone", sampleRate: 16000, channels: 1)
+        try session.append(id: "mic", pcm: Data(repeating: 16, count: 64000), offsetMs: 0)
+        try session.finish()
+        try MeetingTranscriber.run(directory: session.directory, detector: Voice(), model: "whistle", initialETA: 0.15) { _ in
+            let words = ["Solar", "panels", "and", "solar", "panels"].enumerated().map { index, text in
+                WhistleTranscript.Word(word: text, start: Double(index) * 0.2, end: Double(index + 1) * 0.2, probability: 1)
+            }
+            return WhistleTranscript(text: "Solar panels and solar panels", language: "en", words: words)
+        }
+        let saved = try XCTUnwrap(LibraryScanner(root: root).meeting(at: session.directory))
+        XCTAssertEqual(saved.state.transcript, .done)
+        XCTAssertEqual(saved.title, "Solar panels")
+        XCTAssertEqual(saved.titleGeneration, .instant)
+        XCTAssertNil(saved.summaryMarkdown)
+    }
+}

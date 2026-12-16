@@ -7,6 +7,15 @@ import CryptoKit
 public enum GeneratedTitle {
     public enum Stage: String, Sendable { case instant, refined }
 
+    public static func publishDraft(for meeting: LibraryMeeting) throws {
+        guard meeting.titleIsUntitled, meeting.state.origin != .received,
+              meeting.state.transcript == .done,
+              let title = RecurringTopic.draft(items: meeting.transcriptItems,
+                  excluding: meeting.backgroundSpeakerIDs, language: meeting.transcriptLanguage,
+                  day: RecurringTopic.recordingDay(meeting)) else { return }
+        try commit(title, stage: .instant, for: meeting)
+    }
+
     public static func commit(_ title: String, stage: Stage, for meeting: LibraryMeeting) throws {
         guard !meeting.metadataReadOnly, meeting.state.lifecycle == .saved,
               meeting.state.origin != .received, let revision = meeting.metadataRevision,
