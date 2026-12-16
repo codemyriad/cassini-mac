@@ -13,7 +13,7 @@ enum CodemyriadNamespace {
     static let key = "codemyriad.io"
     /// meeting.json members placed in `meeting`; all other members (except the session
     /// link, notes and published) go to `passthrough`.
-    static let meetingMembers = ["version","title","titleSource","speakers","speakerMerges","transcript","etaMinutes","error","quoteOverride","received","recordingDetails","startedAt","startedAtSource","moments"]
+    static let meetingMembers = ["version","title","titleSource","titleGeneration","speakers","speakerMerges","transcript","etaMinutes","error","quoteOverride","received","recordingDetails","startedAt","startedAtSource","moments"]
     static let linkMembers: Set<String> = ["id","revision","notes","namePrefix","namePrefixSource","published"]
     /// Mac-local meeting.json member, never exported: for a received file carrying another
     /// writer's schema-1 namespace, the revision Mac last gave that namespace and a digest of
@@ -71,7 +71,8 @@ enum CodemyriadNamespace {
         fields.append(("revision",revision))
         fields.append(("meeting",.object(inMeeting)))
         if !passthrough.isEmpty { fields.append(("passthrough",.object(passthrough))) }
-        let automatic = received ? originalTitle : session?["title"]?.string
+        let automatic = (received ? originalTitle : session?["title"]?.string)
+            .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         fields.append(("automaticTitle",automatic.map { .string(String(String.UnicodeScalarView($0.unicodeScalars.prefix(500)))) } ?? .null))
         if !received, let tracks = session?["tracks"]?.array { fields.append(("tracks",.array(tracks.prefix(64).compactMap(track)))) }
         return .object(fields)
@@ -276,6 +277,11 @@ enum CodemyriadNamespace {
             set("title",title); set("titleSource",.string("user"))
         } else if raw["titleSource"]?.string == "meeting-window", raw["title"] == .null, copy["title"] != .null {
             set("title",.null); set("titleSource",.string("meeting-window"))
+        }
+        if (raw["titleSource"]?.string == "user" || raw["title"] == .null),
+           copy["titleGeneration"] != nil, let next = try? copy.setting("titleGeneration", to: nil) {
+            copy = next
+            changed = true
         }
         // D112 (L-87): a date and time the user set on Mac travels verbatim in x.meeting.
         if raw["startedAtSource"]?.string == "user", let startedAt = raw["startedAt"], startedAt.string != nil {

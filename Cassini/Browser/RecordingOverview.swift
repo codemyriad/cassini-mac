@@ -28,9 +28,12 @@ import Foundation
         if native.isRecording, native.elapsedMs >= (CaptureCollection.shared.first?.elapsedMs ?? 0) { return native.directory }
         return CaptureCollection.shared.first?.presentation.directory ?? native.directory
     }
+    static func displayTitle(_ title: String) -> String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? UXText.text("library.untitled") : title
+    }
     static var title: String {
-        if let browser = CaptureCollection.shared.first, !RecordingController.shared.isRecording || browser.elapsedMs > RecordingController.shared.elapsedMs { return browser.displayTitle ?? browser.presentation.title }
-        return RecordingController.shared.title
+        if let browser = CaptureCollection.shared.first, !RecordingController.shared.isRecording || browser.elapsedMs > RecordingController.shared.elapsedMs { return browser.displayTitle }
+        return displayTitle(RecordingController.shared.title)
     }
     static var levels: [String:Float] {
         if let first = CaptureCollection.shared.first, !RecordingController.shared.isRecording || first.elapsedMs > RecordingController.shared.elapsedMs {

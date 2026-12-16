@@ -130,6 +130,23 @@ public final class OwnedBrowserCapture: @unchecked Sendable {
     private var lastPublished = DispatchTime.now().uptimeNanoseconds
 
     /// Creates/checkpoints the folder: call from a background task, not UI code.
+    /// Native Record has no capture name. Localized placeholders belong only in the UI.
+    public enum Start: Sendable {
+        case native
+        case browser(title: String)
+    }
+
+    public convenience init(parent: URL, start: Start, microphone: Bool, captureLocal: Bool = true,
+                            id: UUID = UUID(), changed: @escaping @Sendable (OwnedCaptureSnapshot) -> Void = { _ in }) throws {
+        switch start {
+        case .native:
+            try self.init(parent: parent, title: "", microphone: microphone, browser: false, id: id, changed: changed)
+        case .browser(let title):
+            try self.init(parent: parent, title: title, microphone: microphone, captureLocal: captureLocal,
+                          id: id, managedBrowser: true, changed: changed)
+        }
+    }
+
     public init(parent: URL, title: String, microphone: Bool, browser: Bool = true, captureLocal: Bool = true, id: UUID = UUID(), managedBrowser: Bool = false,
                 changed: @escaping @Sendable (OwnedCaptureSnapshot) -> Void = { _ in }) throws {
         recording = try RecordingSession(parent:parent,title:title,source:browser ? "chromium" : "macos",id:id)

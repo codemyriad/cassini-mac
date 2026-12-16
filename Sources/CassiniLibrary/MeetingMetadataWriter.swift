@@ -47,7 +47,11 @@ public final class MeetingMetadataWriter: @unchecked Sendable {
     public func transaction(skippingUnchanged: Bool, _ edit: (inout [String: Any]) throws -> Void) throws {
         try perform(createOnly: false, skippingUnchanged: skippingUnchanged, edit)
     }
-    private func perform(createOnly: Bool, skippingUnchanged: Bool = false, _ edit: (inout [String: Any]) throws -> Void) throws {
+    /// Compare before incrementing. A rename followed by clear is still a cancellation.
+    func transaction(ifRevision revision: Int64, _ edit: (inout [String: Any]) throws -> Void) throws {
+        try perform(createOnly: false, skippingUnchanged: true, expectedRevision: revision, edit)
+    }
+    private func perform(createOnly: Bool, skippingUnchanged: Bool = false, expectedRevision: Int64? = nil, _ edit: (inout [String: Any]) throws -> Void) throws {
         lock.lock(); defer { lock.unlock() }
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw POSIXError(.ENOENT) }; defer { Darwin.close(fd) }
@@ -67,6 +71,7 @@ public final class MeetingMetadataWriter: @unchecked Sendable {
             let metadata = try AppMetadata.parse(data)
             try metadata.validate(id: id, received: directory.lastPathComponent.hasPrefix("Received-"))
             if createOnly { return }
+            if let expectedRevision, metadata.revision != expectedRevision { return }
             guard metadata.revision < AppMetadata.safe else { throw MetadataError.invalid }
             document = try JSONSerialization.jsonObject(with: data) as! [String: Any]
             original = try JSONParser.parse(data)
@@ -74,17 +79,22 @@ public final class MeetingMetadataWriter: @unchecked Sendable {
                 var probe = document
                 try edit(&probe)
                 if (probe as NSDictionary).isEqual(to: document) { return }
+                if expectedRevision != nil { document = probe }
             }
             document["revision"] = metadata.revision + 1
         } else {
             guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            guard expectedRevision == nil else { return }
             document = Self.defaultDocument(id: id)
             if !directory.lastPathComponent.hasPrefix("Received-"),
                let legacyTranscript = Self.legacySidecarTranscript(in: fd) {
                 document["transcript"] = legacyTranscript
             }
         }
-        try edit(&document)
+        if expectedRevision == nil { try edit(&document) }
+        if document["titleSource"] as? String == "user" || document["title"] is NSNull {
+            document.removeValue(forKey: "titleGeneration")
+        }
         let edited = try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys, .prettyPrinted])
         // D47/D56: everything the edit did not change is written back verbatim, including
         // members this app does not know (speakers[].voiceSource…) and their number literals.

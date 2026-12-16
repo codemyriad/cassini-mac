@@ -139,6 +139,8 @@ import CassiniRecording
         let cassiniOriginalBytes = try Data(contentsOf: #require(importedCassini.audioFiles.first))
         let plainOriginalBytes = try Data(contentsOf: #require(importedPlain.audioFiles.first))
         let cassiniMetadataBefore = try Data(contentsOf: importedCassini.folder.appendingPathComponent("meeting.json"))
+        let importedMetadata = try JSONParser.parse(cassiniMetadataBefore)
+        #expect(importedMetadata["titleSource"]?.string == "user")
         let plainMetadataBefore = try Data(contentsOf: importedPlain.folder.appendingPathComponent("meeting.json"))
 
         let scanned = try LibraryScanner(root: library).scan().meetings

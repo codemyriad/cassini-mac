@@ -24,7 +24,7 @@ struct RecordingPageView: View {
             VStack(alignment:.leading,spacing:22) {
                 VStack(alignment:.leading,spacing:6) {
                     InlineEditableTitle(
-                        title: model.title,
+                        title: model.displayTitle,
                         fontSize: 24,
                         weight: .bold,
                         singleLine: false,
@@ -33,6 +33,7 @@ struct RecordingPageView: View {
                         editorIdentifier: "recording-title-editor",
                         editing: $editingTitle,
                         onCommit: { value in
+                            guard value != model.displayTitle else { return }
                             model.title = value
                             model.changeTitle()
                             model.flush()

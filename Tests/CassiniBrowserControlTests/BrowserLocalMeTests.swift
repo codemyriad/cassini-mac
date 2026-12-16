@@ -23,6 +23,17 @@ private final class BrowserMePCMProbe: RecordedPCMObserver, @unchecked Sendable 
     func stop() { stops += 1 }
 }
 final class BrowserLocalMeTests: XCTestCase, @unchecked Sendable {
+    func testCaptureCollectionStartsNativeUnnamedAndPreservesBrowserName() async throws {
+        let root = try root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let native = try OwnedBrowserCapture(parent: root, start: .native, microphone: true)
+        XCTAssertEqual(native.snapshot.manifest.title, "")
+        try await native.finish()
+        let browser = try OwnedBrowserCapture(parent: root, start: .browser(title: "Budget review"), microphone: true)
+        XCTAssertEqual(browser.snapshot.manifest.title, "Budget review")
+        try await browser.finish()
+    }
+
     private func root() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)

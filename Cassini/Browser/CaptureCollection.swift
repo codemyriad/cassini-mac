@@ -58,7 +58,8 @@ private struct BrowserSourceObservation: Equatable {
     var peerScope: BrowserPeerScope?
     var levels: [CaptureSide:Float] = [:]
     var sourceProblem = false
-    var displayTitle: String?
+    var titleOverride: String?
+    var displayTitle: String { RecordingOverview.displayTitle(titleOverride ?? presentation.title) }
     @ObservationIgnored var lastMicSound: TimeInterval = ProcessInfo.processInfo.systemUptime
     var diskMinutes: Int?
     var fallbackAnnounced = false
@@ -127,14 +128,14 @@ private final class CaptureFiles: @unchecked Sendable {
         guard lock.withLock({ !closed && !moving }) else { return false }
         return (try? LibraryRouting.withRecordingAccess(file:locationFile,defaultRoot:defaultRoot) { _,_ in true }) == true
     }
-    func create(title: String, microphone: Bool, browser: Bool = true, captureLocal: Bool = true, changed: @escaping @Sendable (OwnedCaptureSnapshot) -> Void) throws -> OwnedBrowserCapture {
+    func create(start: OwnedBrowserCapture.Start, microphone: Bool, captureLocal: Bool = true, changed: @escaping @Sendable (OwnedCaptureSnapshot) -> Void) throws -> OwnedBrowserCapture {
         guard lock.withLock({ !closed && !moving }) else { throw BrowserIPCError.closed }
         return try LibraryRouting.withRecordingAccess(file:locationFile,defaultRoot:defaultRoot) { destination,access in
             guard lock.withLock({ !closed && !moving }) else { throw BrowserIPCError.closed }
             let id = UUID()
             CaptureActivityStore.shared.set(id,.preparing)
             do {
-                let owner = try OwnedBrowserCapture(parent:destination,title:title,microphone:microphone,browser:browser,captureLocal:captureLocal,id:id,managedBrowser:browser,changed:{ [access] snapshot in
+                let owner = try OwnedBrowserCapture(parent:destination,start:start,microphone:microphone,captureLocal:captureLocal,id:id,changed:{ [access] snapshot in
                     withExtendedLifetime(access) { changed(snapshot) }
                 })
                 do { try MeetingMetadataWriter(directory:owner.snapshot.directory,id:id).createIfNeeded() }
@@ -191,7 +192,7 @@ private final class CaptureFiles: @unchecked Sendable {
     @ObservationIgnored private let ownership = CallOwnershipStore()
     @ObservationIgnored private lazy var files = CaptureFiles(file:LibraryLaunchContext.locationFile,root:RecordingFixture.root ?? LibraryLocation.standardRoot)
     @ObservationIgnored private lazy var broker = BrowserAudioBroker(make:{ [weak self,files] title,mic,captureLocal in
-        try files.create(title:title,microphone:mic,captureLocal:captureLocal) { [weak self] snapshot in DispatchQueue.main.async { self?.changed(snapshot) } }
+        try files.create(start:.browser(title: title),microphone:mic,captureLocal:captureLocal) { [weak self] snapshot in DispatchQueue.main.async { self?.changed(snapshot) } }
     },created:{ [weak self] owner,info in Task { @MainActor in await self?.created(owner,info:info) } },stopNative:{ [weak self] owner,reply in
         Task { @MainActor in
             guard let self, let value = self.captures[owner.snapshot.manifest.id] else { reply(nil); return }
@@ -376,10 +377,10 @@ private final class CaptureFiles: @unchecked Sendable {
             else {
                 preparingFiles += 1
                 defer { preparingFiles -= 1 }
-                let files = self.files, title = UXText.text("library.untitled")
+                let files = self.files
                 let origin = Int(Date().timeIntervalSince1970*1000)
                 let owner = try await Task.detached { [weak self] in
-                    try files.create(title:title,microphone:true,browser:false) { [weak self] snapshot in DispatchQueue.main.async { self?.changed(snapshot) } }
+                    try files.create(start:.native,microphone:true) { [weak self] snapshot in DispatchQueue.main.async { self?.changed(snapshot) } }
                 }.value
                 guard !shuttingDown, generation == recordGeneration else { try await owner.finish(); settle(owner.snapshot); requestingRecord = false; return }
                 do { try broker.ownNative(owner,timelineOriginMs:origin,standInID:"native-" + owner.snapshot.manifest.id.uuidString) }
@@ -632,7 +633,7 @@ private final class CaptureFiles: @unchecked Sendable {
         let id = snapshot.manifest.id
         guard settling[id] == nil else { return }
         let folder = snapshot.directory
-        let title = captures[id]?.displayTitle ?? snapshot.manifest.title
+        let title = RecordingOverview.displayTitle(captures[id]?.titleOverride ?? snapshot.manifest.title)
         pendingDiscardSnapshots[id] = snapshot
         failedDiscards.removeValue(forKey: id)
         settling[id] = Task { [weak self] in
@@ -1117,7 +1118,7 @@ private final class CaptureFiles: @unchecked Sendable {
         }
         value.refreshMicrophoneSilence()
     }
-    func title(_ id: UUID, _ text: String) { captures[id]?.displayTitle = text }
+    func title(_ id: UUID, _ text: String) { captures[id]?.titleOverride = text }
     private func applyDiskBudget(_ ids: [UUID], _ budget: DiskBudget) {
         for id in ids where captures[id] != nil {
             captures[id]?.diskMinutes = budget.minutesLeft.flatMap { $0 < 30 ? $0 : nil }

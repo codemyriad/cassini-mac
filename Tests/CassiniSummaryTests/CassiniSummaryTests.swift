@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import XCTest
+import CassiniLibrary
 @testable import CassiniSummary
 
 // MARK: - Deterministic Mock Backend
@@ -783,5 +784,84 @@ final class CassiniSummaryTests: XCTestCase {
         XCTAssertTrue(compiledIT.compressed)
         XCTAssertTrue(compiledIT.text.contains("annullare il rilascio e rimandare tutto a martedì"))
         XCTAssertTrue(compiledIT.text.contains("Giulia: Sì."))
+    }
+}
+
+extension CassiniSummaryTests {
+    func testHybridChoiceSanitizedBeforeLegacyRanking() async throws {
+        let compiled = try TranscriptCompiler.compile("Alice: Stripe billing and invoice migration.")
+        for (best, expected) in [
+            (#", "best_title":"**Stripe Billing Rollout**""#, "Stripe Billing Rollout"),
+            (#", "best_title":"Weekly Sync""#, "Stripe Invoice Migration Cutover"),
+            (#", "best_title":123"#, "Stripe Invoice Migration Cutover"),
+            (#", "best_title":"  ""#, "Stripe Invoice Migration Cutover"),
+            ("", "Stripe Invoice Migration Cutover")
+        ] {
+            let response = #"{"candidates":["Weekly Sync","Stripe Billing Rollout","Stripe Invoice Migration Cutover"]"# + best + "}"
+            let backend = MockLLMBackend(responses: [.init(content: response)])
+            let result = try await ProgressiveTitleEngine.generateTitles(
+                backend: backend, compiled: compiled, summaryMarkdown: validEnglishSummary)
+            XCTAssertEqual(result.refinedTitle, expected)
+            XCTAssertEqual(result.candidates.count, 3)
+        }
+    }
+
+    func testHybridAnchorAndContextBudget() async throws {
+        let transcript = "OPEN" + String(repeating: "夜", count: 5000) + "CLOSE"
+        let anchor = ProgressiveTitleEngine.anchor(transcript)
+        XCTAssertEqual(anchor.unicodeScalars.count, 1200)
+        XCTAssertTrue(anchor.hasPrefix("OPEN"))
+        XCTAssertTrue(anchor.hasSuffix("CLOSE"))
+        XCTAssertEqual(ProgressiveTitleEngine.anchor("short"), "short")
+        let backend = MockLLMBackend(responses: [.init(content: "1. Stripe invoice migration")])
+        let compiled = try TranscriptCompiler.compile("Bob: Stripe invoice migration.")
+        let result = try await ProgressiveTitleEngine.generateTitles(
+            backend: backend, compiled: compiled, summaryMarkdown: String(repeating: "Billing ", count: 800),
+            originalTranscript: transcript, thinkingBudget: 128, ctxSize: 2048)
+        XCTAssertEqual(result.refinedTitle, "Stripe invoice migration")
+        let requests = await backend.recordedRequests
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.maxTokens, 288)
+        XCTAssertLessThanOrEqual(request.messages.reduce(0) { $0 + $1.content.utf8.count } + request.maxTokens + 128, 2048)
+        let prompt = try XCTUnwrap(request.messages.last?.content)
+        XCTAssertTrue(prompt.contains("OPEN") && prompt.hasSuffix("CLOSE") && prompt.contains("Billing"))
+        XCTAssertTrue(request.responseFormatJSON?.contains(#""required":["candidates","best_title"]"#) == true)
+    }
+
+    func testStandaloneRefinementMakesOnlyOneTitleRequest() async throws {
+        let item = LibraryTranscriptItem(speaker: "a", startMs: 0, endMs: 10,
+            text: "Alex: Stripe invoice rollout. Stripe invoice.")
+        let topic = try XCTUnwrap(RecurringTopic.extract(items: [item], language: "en"))
+        let backend = MockLLMBackend(responses: [.init(content: "Stripe Invoice Rollout")])
+        let result = try await ProgressiveTitleEngine.refineTranscript(
+            backend: backend, topic: topic, language: "en", ctxSize: 4096)
+        XCTAssertEqual(result.refinedTitle, "Stripe Invoice Rollout")
+        let requests = await backend.recordedRequests
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.thinkingBudget, 0)
+        XCTAssertTrue(requests.first?.messages.last?.content.contains("Stripe invoice rollout") == true)
+    }
+
+    func testStandaloneRejectsUngroundedOrLeakedOutput() {
+        for raw in ["Stripe imaginary rollout", "Invoice rollout\nReasoning", "<think>Stripe invoice",
+                    "Thinking Process: Stripe invoice", "Billing rollout", "Stripe"] {
+            XCTAssertNil(ProgressiveTitleEngine.standaloneTitle(raw, draft: "Stripe invoice",
+                evidence: "Stripe invoice billing rollout", language: "en"), raw)
+        }
+    }
+
+    func testUnverifiedSummaryCannotRefine() async throws {
+        let backend = MockLLMBackend(responses: [.init(content: "bad"), .init(content: "bad")])
+        let result = try await SummaryPipeline.run(backend: backend, transcript: "Bob: Solar panel installation.")
+        XCTAssertNil(result.titles.refinedTitle)
+        let requests = await backend.recordedRequests
+        XCTAssertEqual(requests.count, 2)
+    }
+
+    func testRefinementNeedsEligibleGenerativeTier() throws {
+        let hardware = HardwareProfile(totalRamGiB: 8, freeRamGiB: 5, freeDiskGiB: 8)
+        XCTAssertNil(try DownloadedTitleRefiner.selection(for: "embeddinggemma-2-text-int8", hardware: hardware))
+        XCTAssertNil(try DownloadedTitleRefiner.selection(for: "gemma-4-26b-a4b-it-thinking", hardware: hardware))
+        XCTAssertEqual(try DownloadedTitleRefiner.selection(for: "gemma-4-e2b-it-iq4_xs-q8_0", hardware: hardware)?.thinkingBudget, 0)
     }
 }

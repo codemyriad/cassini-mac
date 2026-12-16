@@ -187,10 +187,13 @@ private actor RecordingEdits {
         if let owned { return owned.microphoneSilent }
         return native ? RecordingController.shared.microphoneSilent : (frozen && LibraryLaunchContext.argument("-CassiniSilentMicrophone") != "NO")
     }
-    var displayTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? UXText.text("library.untitled") : title }
+    var displayTitle: String { RecordingOverview.displayTitle(title) }
     func changeTitle() {
         title = String(String.UnicodeScalarView(title.unicodeScalars.prefix(500)))
         guard !frozen, !discarded else { return }
+        if meeting.titleIsUntitled && title.trimmingCharacters(in: .whitespacesAndNewlines) == UXText.text("library.untitled") {
+            title = ""
+        }
         // Publish the current user input immediately; persistence is debounced.
         // Older writes cannot replace this value after a later binding update.
         if native { RecordingController.shared.title = displayTitle }
