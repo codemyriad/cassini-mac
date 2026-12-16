@@ -694,8 +694,7 @@ final class LibraryBoards: XCTestCase {
         let helpMenu = app.menuBars.menuBarItems["Help"]
         XCTAssertTrue(helpMenu.exists)
         helpMenu.click()
-        XCTAssertFalse(helpMenu.menus.menuItems["Zirmeto Help"].exists)
-        XCTAssertTrue(helpMenu.menus.menuItems["Zirmeto Help"].exists)
+        XCTAssertEqual(helpMenu.menus.menuItems.matching(NSPredicate(format:"title == %@", "Zirmeto Help")).count, 1)
         helpMenu.menus.menuItems["Zirmeto Help"].click()
         let helpWindow = app.windows["zirmeto-help-window"]
         XCTAssertTrue(helpWindow.waitForExistence(timeout:10),app.debugDescription)
