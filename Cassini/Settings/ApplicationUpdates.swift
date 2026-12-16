@@ -65,7 +65,8 @@ import Sparkle
         if RecordingOverview.active { result.insert(.recording) }
         if RecordingOverview.starting { result.insert(.starting) }
         if RecordingOverview.saving { result.insert(.saving) }
-        if TranscriptionQueue.shared.isBusy { result.insert(.transcription) }
+        let queue = TranscriptionQueue.shared
+        if queue.isBusy || queue.isRefining { result.insert(.transcription) }
         if LibraryImportCoordinator.shared.isBusy { result.insert(.importing) }
         if MeetingExportCoordinator.shared.isBusy || BulkZipExportCoordinator.shared.isBusy { result.insert(.exporting) }
         if LibraryMoveCoordinator.shared.busy { result.insert(.moving) }

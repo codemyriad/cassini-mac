@@ -863,6 +863,14 @@ final class CaptureProbeProcess: @unchecked Sendable {
             try require(fallbacks == [second.snapshot.manifest.id,expiring.snapshot.manifest.id,returningID,hungUp.snapshot.manifest.id],"Only the four browser losses announce fallback; a normal native start does not")
             report["nativeStartDoesNotReportFallback"] = true
             let nativeMenu = RecordingMenuPayload(recorder:.shared,runtime:.shared)
+            let untitled = UXText.text("library.untitled")
+            try require(!untitled.isEmpty && nativeMenu.title == untitled,"Native menu shows the localized untitled label")
+            let sessionData = try Data(contentsOf: pending.snapshot.directory.appendingPathComponent("session.json"))
+            let sessionJSON = try JSONSerialization.jsonObject(with: sessionData) as? [String:Any]
+            try require(sessionJSON?["title"] as? String == "","Native recording keeps an empty title on disk")
+            pending.titleOverride = " \n "
+            try require(pending.displayTitle == untitled,"Whitespace-only edits use the localized untitled label")
+            pending.titleOverride = nil
             try require(nativeMenu.sourceLines?.contains(UXText.text("errors.othersFallback.line")) != true,"A normal native menu does not claim browser fallback")
             stage = "denied microphone is not silence"
             // Exercise the silence threshold with the same input state rather

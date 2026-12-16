@@ -51,12 +51,12 @@ final class CaptureNotifications: NSObject, UNUserNotificationCenterDelegate, @u
             await authorization?.value
             guard let value = CaptureCollection.shared.captures[id], value.snapshot.phase == .recording,
                   value.savingSinceMs == nil else { return }
-            post(id,title:UXText.text("states.badge.recording",["liveBadge":LibraryFormat.liveBadge(value.elapsedMs)]),body:value.displayTitle ?? value.snapshot.manifest.title,kind:"start")
+            post(id,title:UXText.text("states.badge.recording",["liveBadge":LibraryFormat.liveBadge(value.elapsedMs)]),body:value.displayTitle,kind:"start")
         }
     }
     @MainActor func fallback(_ id: UUID) {
         guard let value = CaptureCollection.shared.captures[id] else { return }
-        post(id,title:value.displayTitle ?? value.snapshot.manifest.title,body:UXText.text("errors.othersFallback.line"),kind:"fallback")
+        post(id,title:value.displayTitle,body:UXText.text("errors.othersFallback.line"),kind:"fallback")
     }
     @MainActor func saved(folder: URL, title: String) {
         let message = UXText.text("recording.savedNotification",["title":title])

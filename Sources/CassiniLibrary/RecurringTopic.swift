@@ -205,6 +205,7 @@ public enum RecurringTopic {
         guard let start = meeting.start else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = TimeZone(secondsFromGMT: (meeting.recordingUtcOffsetMinutes ?? 0) * 60)
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.string(from: start)

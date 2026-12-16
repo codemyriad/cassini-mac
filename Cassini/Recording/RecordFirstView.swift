@@ -47,7 +47,7 @@ import CassiniRecording
     }
     @discardableResult func stopFromShortcut(notify: Bool) -> Task<Void,Never> {
         let native = RecordingController.shared
-        let folder = native.isRecording ? native.directory : nil, title = native.title
+        let folder = native.isRecording ? native.directory : nil, title = RecordingOverview.displayTitle(native.title)
         let owned = Array(CaptureCollection.shared.captures.values)
         RecordingOverview.stop()
         return Task {
@@ -61,7 +61,7 @@ import CassiniRecording
                 let snapshot = value.owner.snapshot
                 // D69.2: writer-only loss saves like a normal recording.
                 guard snapshot.manifest.state == "completed" || snapshot.manifest.writerOnly, snapshot.manifest.tracks.contains(where:{ $0.frames > 0 }) else { continue }
-                CaptureNotifications.shared.saved(folder:snapshot.directory,title:value.displayTitle ?? snapshot.manifest.title)
+                CaptureNotifications.shared.saved(folder:snapshot.directory,title:value.displayTitle)
             }
         }
     }

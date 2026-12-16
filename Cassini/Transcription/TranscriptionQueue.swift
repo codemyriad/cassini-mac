@@ -489,7 +489,8 @@ private final class OffMainModelBox: @unchecked Sendable {
         userStoppedRevisions.removeValue(forKey:folder.path)
         LiveTranscriptFeed.shared.clear(folder: folder)
     }
-    var isBusy: Bool { refinement != nil || task != nil || preparation != nil || !pending.isEmpty || !stoppingFolders.isEmpty || !stoppingTasks.isEmpty }
+    var isRefining: Bool { refinement != nil }
+    var isBusy: Bool { task != nil || preparation != nil || !pending.isEmpty || !stoppingFolders.isEmpty || !stoppingTasks.isEmpty }
     func beginShutdown() {
         refinement?.cancel()
         guard !closing else { return }; closing = true
