@@ -58,7 +58,7 @@ struct IdentityTests {
         func withManifest(_ manifest: JSON) throws -> ZirmetoFile {
             let (_,payload) = try PortableMeetingTags.chunkSet(manifest.encoded(),prefix:"ZIRMETO_PAYLOAD_",
                 mime:"application/vnd.cassini.portable-meeting+json",shouldCancel:{ false })
-            return try current(newer.filter { !$0.name.hasPrefix("ZIRMETO_PAYLOAD_") && $0.name != "ZIRMETO_AUDIO_OPUS_SHA256" } + payload)
+            return try current(newer.filter { (!$0.name.hasPrefix("ZIRMETO_PAYLOAD_") || $0.name == "ZIRMETO_PAYLOAD_SCHEMA") && $0.name != "ZIRMETO_AUDIO_OPUS_SHA256" } + payload)
         }
         let integrity = try #require(original["integrity"])
         let stale = try withManifest(original.setting("integrity",to:integrity.setting("opusAudioSha256",to:.string(zero))))

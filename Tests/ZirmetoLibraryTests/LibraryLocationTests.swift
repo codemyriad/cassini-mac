@@ -15,19 +15,23 @@ struct LibraryLocationTests {
         try saved.write(file:config)
         let loaded = try LibraryLocation.read(file:config)
         #expect(throws:(any Error).self) { _ = try LibraryAccess(loaded,tolerateMissingPrevious:true) }
-        let repaired = try #require(try loaded.regranting(primary,primaryUnavailable:true))
+        let repaired = try #require(try loaded.regranting(primary,primaryUnavailable:true) { Data("fresh:\($0.lastPathComponent)".utf8) })
         try repaired.write(file:config)
         let restored = try LibraryLocation.read(file:config)
         #expect(restored.previousPaths == saved.previousPaths)
         #expect(restored.pendingMoves == saved.pendingMoves)
+        #expect(restored.bookmarks[primary.path] == Data("fresh:Current".utf8))
         #expect(restored.bookmarks[old.path] == broken)
-        let lease = try LibraryAccess(restored,tolerateMissingPrevious:true)
+        var accessible = restored; accessible.bookmarks.removeValue(forKey:primary.path)
+        let lease = try LibraryAccess(accessible,tolerateMissingPrevious:true)
         #expect(lease.roots[0].path == LibraryLocation.canonical(primary).path)
         #expect(lease.unresolvedPreviousPaths == [old.path])
-        let both = try #require(try restored.regranting(old,primaryUnavailable:false))
+        let both = try #require(try restored.regranting(old,primaryUnavailable:false) { Data("fresh:\($0.lastPathComponent)".utf8) })
         #expect(both.bookmarks[primary.path] == restored.bookmarks[primary.path])
+        #expect(both.bookmarks[old.path] == Data("fresh:Old".utf8))
         #expect(both.pendingMoves == saved.pendingMoves)
-        _ = try LibraryAccess(both)
+        var bothAccessible = both; bothAccessible.bookmarks = [:]
+        #expect(try LibraryAccess(bothAccessible).unresolvedPreviousPaths.isEmpty)
     }
 
     @Test func recordingAccessRejectsMissingRelocatedRootWithoutRecreatingIt() throws {

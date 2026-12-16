@@ -59,13 +59,16 @@ public struct LibraryLocation: Codable, Sendable, Equatable {
         userHome.appendingPathComponent("Music/.cassini-library-location.json")
     }
     /// A fresh grant changes no routing or move intent.
-    public func regranting(_ folder: URL, primaryUnavailable: Bool) throws -> Self? {
+    public func regranting(_ folder: URL, primaryUnavailable: Bool,
+                           bookmark: (URL) throws -> Data = {
+                               try $0.bookmarkData(options:.withSecurityScope,
+                                   includingResourceValuesForKeys:nil,relativeTo:nil)
+                           }) throws -> Self? {
         let selected = Self.canonical(folder)
         guard let root = roots.first(where: { Self.canonical($0).path == selected.path }),
               primaryUnavailable || root.path != primaryPath else { return nil }
         var updated = self
-        updated.bookmarks[root.path] = try folder.bookmarkData(options:.withSecurityScope,
-            includingResourceValuesForKeys:nil,relativeTo:nil)
+        updated.bookmarks[root.path] = try bookmark(folder)
         return updated
     }
     public func validate() throws {
