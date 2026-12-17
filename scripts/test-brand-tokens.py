@@ -37,9 +37,16 @@ class BrandTokenSyncTests(unittest.TestCase):
         return base
 
     def test_real_repository_passes(self) -> None:
-        self.assertEqual(checker.verify(ROOT), 53)
+        self.assertEqual(checker.verify(ROOT), 54)
         doc = json.loads((ROOT / 'Zirmeto/Resources/Brand/tokens.json').read_text(encoding='utf-8'))
-        self.assertEqual(len(doc['tokens']), 53)
+        self.assertEqual(len(doc['tokens']), 54)
+        for mode in ('light', 'dark'):
+            roles = {key: value[mode] for key, value in doc['tokens'].items()}
+            for role in ('accent', 'accent-strong', 'accent-ink', 'highlight-ink'):
+                self.assertEqual(roles[role], roles['ink'])
+            self.assertEqual(roles['on-accent'], roles['ground'])
+            self.assertEqual(roles['highlight'], roles['line'])
+            self.assertEqual([key for key, value in roles.items() if value == roles['progress']], ['progress'])
         self.assertEqual(doc.get('exceptions'), [])
         for block in ('tokens', 'derived'):
             for tid, spec in doc.get(block, {}).items():
@@ -73,7 +80,7 @@ class BrandTokenSyncTests(unittest.TestCase):
             checker.verify(base)
 
     def test_light_or_dark_hex_drift_fails(self) -> None:
-        for old, new in [('#093351', '#093350'), ('#83CDDF', '#83CDDE'), ('#070B1173', '#070B1172'), ('#FAFAFB', '#FAFAFA')]:
+        for old, new in [('#093351', '#093350'), ('#83CDDF', '#83CDDE'), ('#070B1173', '#070B1172'), ('#FBFAF8', '#FAFAFA')]:
             with self.subTest(old=old, new=new):
                 base = self.make_tree()
                 swift = base / 'Zirmeto/Theme/ZirmetoTokens.swift'
@@ -109,7 +116,7 @@ class BrandTokenSyncTests(unittest.TestCase):
         upstream_path.write_text(json.dumps(pin, indent=2) + '\n', encoding='utf-8')
         swift = base / 'Zirmeto/Theme/ZirmetoTokens.swift'
         swift.write_text(checker.render_swift(base), encoding='utf-8')
-        self.assertEqual(checker.verify(base), 53)
+        self.assertEqual(checker.verify(base), 54)
         injected = swift.read_text(encoding='utf-8').replace(
             '    static let entries: [Entry] = [',
             '    static let futureRoleEntry = Entry(id: "future-role", swiftName: "futureRole", light: "#112233", dark: "#445566")\n'

@@ -178,7 +178,7 @@ struct RecordFirstView: View {
     }
     private func source(icon: String, title: String, description: String, caption: String?) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon).frame(width: 36, height: 36).background(ZirmetoTheme.subtleWash, in: Circle()).accessibilityHidden(true)
+            Image(systemName: icon).frame(width: 36, height: 36).background(ZirmetoTheme.sheetWell, in: Circle()).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(UXText.text(title)).fontWeight(.semibold)
                 Text(UXText.text(description)).foregroundStyle(ZirmetoTheme.secondaryInk).lineSpacing(4).fixedSize(horizontal: false, vertical: true)

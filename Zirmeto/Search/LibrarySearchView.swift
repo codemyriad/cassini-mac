@@ -94,14 +94,14 @@ struct LibrarySearchSidebarContent: View {
                         ForEach(model.names,id:\.self) { name in Button(name) { model.speaker = name; model.refresh() } }
                     } label: {
                         Text(model.speaker.map { UXText.text("search.filter.speaker",["name":$0]) } ?? UXText.text("search.filter.speakerNone"))
-                            .foregroundStyle(model.speaker != nil ? ZirmetoTheme.onAccent : ZirmetoTheme.ink)
+                            .foregroundStyle(ZirmetoTheme.ink)
                     }.menuIndicator(.hidden).menuStyle(.borderlessButton).buttonStyle(.plain).fixedSize()
                         .modifier(SearchChip(active:model.speaker != nil)).accessibilityIdentifier("search-speaker")
                     Menu {
                         ForEach(SearchDate.allCases,id:\.self) { date in Button(dateText(date)) { model.date = date; model.refresh() } }
                     } label: {
                         Text(dateText(model.date))
-                            .foregroundStyle(model.date != .any ? ZirmetoTheme.onAccent : ZirmetoTheme.ink)
+                            .foregroundStyle(ZirmetoTheme.ink)
                     }.menuIndicator(.hidden).menuStyle(.borderlessButton).buttonStyle(.plain).fixedSize()
                         .modifier(SearchChip(active:model.date != .any)).accessibilityIdentifier("search-date")
                     Button(UXText.text("search.filter.recordedByMe")) { model.own.toggle(); model.refresh() }.buttonStyle(.plain)
@@ -276,8 +276,9 @@ private struct SearchChip: ViewModifier {
     let active: Bool
     func body(content: Content) -> some View {
         content.font(.system(size:12,weight:.medium)).padding(.horizontal,12).frame(height:28)
-            .foregroundStyle(active ? ZirmetoTheme.onAccent : ZirmetoTheme.ink)
-            .background(active ? ZirmetoTheme.accentStrong : ZirmetoTheme.chipFill,in:Capsule())
+            .foregroundStyle(ZirmetoTheme.ink)
+            .background(active ? ZirmetoTheme.selectedOptionWash : ZirmetoTheme.chipFill,in:Capsule())
+            .overlay { if active { Capsule().strokeBorder(ZirmetoTheme.ink) } }
     }
 }
 
@@ -423,13 +424,13 @@ struct LibrarySearchField: NSViewRepresentable {
             }()
             let radius: CGFloat = cellFrame.height / 2
             if isFocused {
-                let focusRect = cellFrame.insetBy(dx: 1, dy: 1)
+                let focusRect = cellFrame.insetBy(dx: 1.5, dy: 1.5)
                 let focusRadius = focusRect.height / 2
                 let focusPath = NSBezierPath(roundedRect: focusRect, xRadius: focusRadius, yRadius: focusRadius)
                 ZirmetoTheme.nsField.setFill()
                 focusPath.fill()
-                NSColor.keyboardFocusIndicatorColor.setStroke()
-                focusPath.lineWidth = 2
+                ZirmetoTheme.nsInk.withAlphaComponent(0.40).setStroke()
+                focusPath.lineWidth = 3
                 focusPath.stroke()
             } else {
                 let path = NSBezierPath(roundedRect: cellFrame.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)

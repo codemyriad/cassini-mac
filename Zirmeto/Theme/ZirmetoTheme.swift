@@ -27,7 +27,7 @@ struct NativeSidebarMaterial: NSViewRepresentable {
     }
 }
 
-/// Tinted macOS 15 sidebar backdrop layering the panel colour (`#F6F6F7` light / `#181A1F` dark)
+/// Tinted macOS 15 sidebar backdrop layering the panel colour
 /// over `NativeSidebarMaterial` at `ZirmetoTheme.legacySidebarTintOpacity` so cards stay on top
 /// with subtle wallpaper bleed without overwhelming legibility. Animates both material and tint
 /// together on AppKit `NSAnimationContext` when `fadeDuration > 0` so no raw-material flash occurs.
@@ -138,7 +138,7 @@ struct LegacyTintedSidebarBackground: NSViewRepresentable {
     }
 }
 
-/// Semantic colour roles for the macOS app, backed by `ZirmetoTokens` (`brand/tokens.json` `5e0c34e`).
+/// Semantic colour roles for the macOS app, backed by `ZirmetoTokens`.
 enum ZirmetoTheme {
     /// All decided roles from `brand/tokens.json` are wired in Phase 1 WP1: Foundations.
     static let unappliedDecidedTokens: Set<String> = []
@@ -156,7 +156,7 @@ enum ZirmetoTheme {
     static let windowGround = ZirmetoTokens.ground
     static let surface = ZirmetoTokens.surface
     /// Meeting & recording page background (D-1199 item 33): light mode stays white (`surface`),
-    /// dark mode stays `ground` (`#0D1015`) so the sidebar reads as its own lighter layer.
+    /// dark mode stays `ground` so the sidebar reads as its own lighter layer.
     static let meetingPageBackground = Color(nsColor: NSColor(name: nil) { appearance in
         let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         return dark
@@ -229,7 +229,13 @@ enum ZirmetoTheme {
         ZirmetoTokens.inkEntry.resolvedNSColor(dark: dark).withAlphaComponent(0.10)
     }
 
-    // Accents (L-06, L-17, L-18, L-39)
+    // D125 reserves colour for progress bars, recording, speakers and status.
+    static let progress = ZirmetoTokens.progress
+    static let sheetEdge = ZirmetoTokens.ink.opacity(0.14)
+    static let sheetWell = Color(nsColor: adaptiveNS(
+        light: ZirmetoTokens.sunkenEntry.resolvedNSColor(dark: false),
+        dark: ZirmetoTokens.fieldEntry.resolvedNSColor(dark: true)
+    ))
     static let accent = ZirmetoTokens.accent
     static let nsAccent: NSColor = ZirmetoTokens.ns.accent
     static let accentStrong = ZirmetoTokens.accentStrong
@@ -251,7 +257,7 @@ enum ZirmetoTheme {
         dark: ZirmetoTokens.onAccentEntry.resolvedNSColor(dark: true).withAlphaComponent(0.14)
     )
     static func nsLegacyMatchFill(dark: Bool, isCurrent: Bool) -> NSColor {
-        ZirmetoTokens.highlightEntry.resolvedNSColor(dark: dark).withAlphaComponent(isCurrent ? 1.0 : 0.65)
+        (isCurrent ? ZirmetoTokens.inkEntry : ZirmetoTokens.highlightEntry).resolvedNSColor(dark: dark)
     }
 
     // Record & spectrogram roles (L-07, L-20; HARMONY 10.2, 10.3)
@@ -465,5 +471,66 @@ struct PageSecondaryButtonStyle: ButtonStyle {
             )
             .contentShape(RoundedRectangle(cornerRadius: 6))
             .opacity(isEnabled ? 1 : 0.45)
+    }
+}
+
+extension View {
+    func inkProminentButton() -> some View {
+        buttonStyle(.borderedProminent)
+            .tint(ZirmetoTheme.ink)
+            .foregroundStyle(ZirmetoTheme.onAccent)
+    }
+
+    func centerSheetSurface() -> some View {
+        background(ZirmetoTheme.raised)
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(ZirmetoTheme.sheetEdge, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+
+    func transferProgressBar() -> some View {
+        progressViewStyle(TransferProgressStyle())
+    }
+
+    /// Keep native switch sizing, focus, dragging, and accessibility. The system
+    /// thumb stays white even on birch, so paint the on state over the control.
+    func inkSwitch(isOn: Bool) -> some View {
+        overlay {
+            if isOn {
+                Capsule().fill(ZirmetoTheme.ink)
+                    .overlay(alignment: .trailing) {
+                        Circle().fill(ZirmetoTheme.onAccent).aspectRatio(1, contentMode: .fit).padding(2)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+private struct TransferProgressStyle: ProgressViewStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        if let fraction = configuration.fractionCompleted {
+            ProgressView(configuration).progressViewStyle(.linear)
+                .mask(Color.clear) // Preserve native measurements and accessible value.
+                .overlay {
+                    GeometryReader { proxy in
+                        Capsule().fill(ZirmetoTokens.line)
+                            .overlay(alignment: .leading) {
+                                Rectangle().fill(ZirmetoTheme.progress)
+                                    .frame(width: proxy.size.width * min(1, max(0, fraction)))
+                            }
+                            .clipShape(Capsule())
+                            .frame(height: min(4, proxy.size.height))
+                            .frame(maxHeight: .infinity)
+                    }
+                }
+        } else {
+            ProgressView(configuration).progressViewStyle(.linear)
+                .tint(ZirmetoTheme.progress)
+                .background(ZirmetoTokens.line, in: Capsule())
+        }
     }
 }

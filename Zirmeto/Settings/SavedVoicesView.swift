@@ -147,7 +147,7 @@ struct SavedVoicesView: View {
                     if !SavedVoicesStore.validName(name) { Text(UXText.text("savedVoices.rename.blank")).foregroundStyle(ZirmetoTheme.warnInk) }
                     HStack { Spacer(); Button(UXText.text("common.cancel")) { renaming=nil }.keyboardShortcut(.cancelAction)
                         Button(UXText.text("savedVoices.rename.save")) { voices.rename(voice,name:name); renaming=nil }
-                            .keyboardShortcut(.defaultAction).disabled(!SavedVoicesStore.validName(name)) }
+                            .inkProminentButton().keyboardShortcut(.defaultAction).disabled(!SavedVoicesStore.validName(name)) }
                 }.padding(24).frame(width:380)
             }
             .confirmationDialog(UXText.text("confirm.deleteVoiceProfile.title",["name":deleting?.name ?? ""]),
@@ -217,7 +217,8 @@ struct VoiceEnrollmentView: View {
                 }
             }
             Text(UXText.text("voices.enroll.testPhraseLabel")).fontWeight(.semibold)
-            Text(UXText.text("voices.enroll.testPhrase")).padding(14).background(ZirmetoTheme.surface,in:RoundedRectangle(cornerRadius:8))
+            Text(UXText.text("voices.enroll.testPhrase")).padding(14).background(ZirmetoTheme.field,in:RoundedRectangle(cornerRadius:8))
+                .overlay { RoundedRectangle(cornerRadius:8).strokeBorder(ZirmetoTheme.cardStroke) }
             if !voices.modelReady {
                 Button(UXText.text("models.download")) { voices.download() }.disabled(voices.downloading)
             }
@@ -232,7 +233,7 @@ struct VoiceEnrollmentView: View {
                 Spacer()
                 Button(UXText.text("common.cancel")) { voices.cancelEnrollment(); voices.enrollmentPresented=false }.keyboardShortcut(.cancelAction).disabled(voices.savingEnrollment)
                 Button(UXText.text("voices.enroll.save")) { voices.saveEnrollment() }
-                    .disabled(!voices.sampleReady || voices.busy || !SavedVoicesStore.validName(voices.enrollmentName)).keyboardShortcut(.defaultAction)
+                    .disabled(!voices.sampleReady || voices.busy || !SavedVoicesStore.validName(voices.enrollmentName)).inkProminentButton().keyboardShortcut(.defaultAction)
             }
         }.padding(24).frame(width:490).fixedSize(horizontal:false,vertical:true)
             .interactiveDismissDisabled(voices.busy)
@@ -250,7 +251,7 @@ struct SavedVoiceModelRow: View {
                         .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2)
                         .fixedSize(horizontal:false,vertical:true)
                     if voices.downloading {
-                        ProgressView(value:voices.progress).frame(maxWidth:160).padding(.top,2)
+                        ProgressView(value:voices.progress).transferProgressBar().frame(maxWidth:160).padding(.top,2)
                     } else if voices.modelReady {
                         Text(UXText.text("models.statusWithSize",["status":UXText.text("models.status.on"),"size":LibraryFormat.size(bytes:voices.installedBytes)]))
                             .font(.system(size:11,weight:.semibold))
@@ -305,7 +306,7 @@ struct DiarizationModelRow: View {
                         .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2)
                         .fixedSize(horizontal:false,vertical:true)
                     if diarization.downloading {
-                        ProgressView(value:diarization.progress).frame(maxWidth:160).padding(.top,2)
+                        ProgressView(value:diarization.progress).transferProgressBar().frame(maxWidth:160).padding(.top,2)
                     } else if diarization.modelReady {
                         Text(UXText.text("models.statusWithSize",["status":UXText.text("models.status.on"),"size":LibraryFormat.size(bytes:diarization.installedBytes)]))
                             .font(.system(size:11,weight:.semibold))

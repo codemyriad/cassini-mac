@@ -62,7 +62,7 @@ struct MeetingDateTimeView: View {
                     .disabled(coordinator.working)
                     .accessibilityIdentifier("set-date-time-cancel")
                 Button(UXText.text("savedVoices.rename.save")) { coordinator.apply() }
-                    .keyboardShortcut(.defaultAction)
+                    .inkProminentButton().keyboardShortcut(.defaultAction)
                     .disabled(coordinator.working)
                     .accessibilityIdentifier("set-date-time-save")
             }

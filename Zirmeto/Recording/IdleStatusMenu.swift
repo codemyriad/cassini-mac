@@ -74,8 +74,8 @@ struct IdleStatusMenu: View {
         Button(action:perform) {
             Text(UXText.text(title)).frame(maxWidth:.infinity,alignment:.leading)
                 .padding(.horizontal,6).frame(height:24).contentShape(Rectangle())
-        }.foregroundStyle(hovered == id ? ZirmetoTheme.onAccent : ZirmetoTheme.primaryInk)
-            .background(hovered == id ? ZirmetoTheme.accent : Color.clear,in:RoundedRectangle(cornerRadius:4))
+        }.foregroundStyle(ZirmetoTheme.primaryInk)
+            .background(hovered == id ? ZirmetoTheme.neutralPillFill : Color.clear,in:RoundedRectangle(cornerRadius:4))
             .onHover { hovered = $0 ? id : nil }.accessibilityIdentifier("idle-menu-" + id)
     }
 }

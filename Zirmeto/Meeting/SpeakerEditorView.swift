@@ -27,7 +27,7 @@ struct SpeakerEditorView:View {
         }.font(.system(size:13)).foregroundStyle(ZirmetoTheme.ink)
             .padding(24).frame(width:470)
             .background(ZirmetoTheme.raised,in:RoundedRectangle(cornerRadius:12))
-            .overlay(RoundedRectangle(cornerRadius:12).stroke(ZirmetoTheme.lineSoft,lineWidth:1))
+            .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(ZirmetoTheme.sheetEdge,lineWidth:1))
             .shadow(color:ZirmetoTheme.shadow,radius:24,y:12)
             .accessibilityElement(children:.contain).accessibilityLabel(UXText.text("speakers.dialog.a11y"))
             .accessibilityAddTraits(.isModal).accessibilityIdentifier("speaker-editor")
@@ -140,7 +140,7 @@ struct SpeakerEditorView:View {
                              focusChanged:{nameFocused=$0},submit:{if edit.canApply {edit.apply()}})
                 .frame(maxWidth:.infinity).padding(10)
                 .background(ZirmetoTheme.field,in:RoundedRectangle(cornerRadius:6))
-                .overlay(RoundedRectangle(cornerRadius:6).stroke(nameFocused && !edit.isBackgroundVoice ? ZirmetoTheme.accent : ZirmetoTheme.fieldLine,lineWidth:1))
+                .overlay(RoundedRectangle(cornerRadius:6).stroke(nameFocused && !edit.isBackgroundVoice ? ZirmetoTheme.ink : ZirmetoTheme.cardStroke,lineWidth:1))
                 .opacity(edit.isBackgroundVoice ? 0.65 : 1)
         }
     }
@@ -155,9 +155,10 @@ struct SpeakerEditorView:View {
             }
             Spacer(minLength:0)
             SpeakerBackgroundSwitch(isOn:$edit.isBackgroundVoice,enabled:!edit.working)
+                .inkSwitch(isOn: edit.isBackgroundVoice)
                 .frame(width:38,height:22)
                 .accessibilityIdentifier("speaker-background-voice")
-        }.padding(14).background(ZirmetoTheme.surface,in:RoundedRectangle(cornerRadius:10))
+        }.padding(14).background(ZirmetoTheme.field,in:RoundedRectangle(cornerRadius:10))
             .overlay(RoundedRectangle(cornerRadius:10).stroke(ZirmetoTheme.cardStroke,lineWidth:1))
     }
     private var savedVoices:some View {
@@ -189,7 +190,7 @@ struct SpeakerEditorView:View {
                     SpeakerActionButton(control:.someoneElse,title:UXText.text("speakers.duplicate.someoneElse"),enabled:!edit.working) { edit.savedVoiceID=nil }
                 }
             }
-        }.padding(12).background(ZirmetoTheme.surface,in:RoundedRectangle(cornerRadius:10))
+        }.padding(12).background(ZirmetoTheme.field,in:RoundedRectangle(cornerRadius:10))
             .overlay(RoundedRectangle(cornerRadius:10).stroke(ZirmetoTheme.cardStroke,lineWidth:1))
             .opacity(edit.isBackgroundVoice ? 0.45 : 1)
             .disabled(edit.isBackgroundVoice)
@@ -211,11 +212,12 @@ struct SpeakerEditorView:View {
                     isOn: Binding(get: { canUseRemember ? edit.rememberVoice : false }, set: { if canUseRemember { edit.rememberVoice = $0 } }),
                     enabled: canUseRemember
                 )
+                    .inkSwitch(isOn: canUseRemember && edit.rememberVoice)
                     .frame(width:38,height:22)
                     .opacity(canUseRemember ? 1 : 0.45)
                     .accessibilityIdentifier("speaker-remember-voice")
             }
-        }.padding(14).background(ZirmetoTheme.surface,in:RoundedRectangle(cornerRadius:10))
+        }.padding(14).background(ZirmetoTheme.field,in:RoundedRectangle(cornerRadius:10))
                 .overlay(RoundedRectangle(cornerRadius:10).stroke(ZirmetoTheme.cardStroke,lineWidth:1))
     }
     private var failure:some View {
@@ -565,6 +567,10 @@ private struct SpeakerActionButton:NSViewRepresentable {
     func updateNSView(_ button:Button,context:Context) {
         button.title=title;button.setAccessibilityLabel(title)
         button.invoke=action;button.isEnabled=enabled && context.environment.isEnabled
+        if control == .save {
+            button.bezelColor = ZirmetoTheme.nsInk
+            button.contentTintColor = ZirmetoTokens.ns.onAccent
+        }
         button.keyEquivalent=key;button.keyEquivalentModifierMask=[]
         button.isBordered=symbol == nil
         button.image=symbol.flatMap {NSImage(systemSymbolName:$0,accessibilityDescription:nil)}

@@ -152,7 +152,7 @@ struct RecordingPageView: View {
                 VStack(alignment:.leading,spacing:18) {
                     Text(UXText.text("errors.othersFallback.why.title")).font(.system(size:20,weight:.bold))
                     Text(UXText.text("errors.othersFallback.why.body")).foregroundStyle(ZirmetoTheme.ink2).fixedSize(horizontal:false,vertical:true)
-                    HStack { Spacer(); Button(UXText.text("common.close")) { explainingFallback = false }.keyboardShortcut(.defaultAction) }
+                    HStack { Spacer(); Button(UXText.text("common.close")) { explainingFallback = false }.inkProminentButton().keyboardShortcut(.defaultAction) }
                 }.font(.system(size:13)).padding(26).frame(width:480).onExitCommand { explainingFallback = false }
             }
             .onAppear {

@@ -145,7 +145,7 @@ struct TranscribingStatusView: View {
     var body: some View {
         VStack(alignment:.leading, spacing:10) {
             HStack(spacing:10) {
-                StatusSpinner(ink:ZirmetoTheme.accent,size:12).accessibilityHidden(true)
+                StatusSpinner(ink:ZirmetoTheme.ink,size:12).accessibilityHidden(true)
                 statusText.monospacedDigit()
                     .accessibilityIdentifier("transcribing-status")
                 Button { showingDetails.toggle() } label: {
@@ -167,15 +167,14 @@ struct TranscribingStatusView: View {
             }
             if let fraction = presentation.progressFraction {
                 ProgressView(value: fraction, total: 1.0)
-                    .progressViewStyle(.linear)
-                    .tint(ZirmetoTheme.accent)
+                    .transferProgressBar()
                     .frame(height: 3)
                     .accessibilityLabel(presentation.status)
                     .accessibilityIdentifier("transcribing-progress-bar")
             } else if reduceMotion {
-                Capsule().fill(ZirmetoTheme.chipFill).frame(height:3).accessibilityHidden(true)
+                Capsule().fill(ZirmetoTokens.line).frame(height:3).accessibilityHidden(true)
             } else {
-                ProgressView().progressViewStyle(.linear).tint(ZirmetoTheme.accent)
+                ProgressView().transferProgressBar()
                     .frame(height:3).accessibilityLabel(presentation.status)
             }
         }.padding(.horizontal,horizontalPadding).padding(.vertical,14)
@@ -203,18 +202,18 @@ struct TranscribingStatusView: View {
         case .done:
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 11))
-                .foregroundStyle(ZirmetoTheme.accent)
+                .foregroundStyle(ZirmetoTheme.ink)
                 .frame(width: 12, height: 12)
                 .accessibilityHidden(true)
         case .active:
             if reduceMotion {
                 Image(systemName: "circle.inset.filled")
                     .font(.system(size: 11))
-                    .foregroundStyle(ZirmetoTheme.accent)
+                    .foregroundStyle(ZirmetoTheme.ink)
                     .frame(width: 12, height: 12)
                     .accessibilityHidden(true)
             } else {
-                StatusSpinner(ink: ZirmetoTheme.accent, size: 11)
+                StatusSpinner(ink: ZirmetoTheme.ink, size: 11)
                     .frame(width: 12, height: 12)
                     .accessibilityHidden(true)
             }

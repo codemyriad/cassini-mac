@@ -88,7 +88,7 @@ struct ContentColumn: View {
                                 } label: {
                                     Label(UXText.text("mac.legacy.jumpToCurrent"), systemImage: "arrow.down.to.line")
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.bordered).tint(ZirmetoTheme.ink)
                                 .controlSize(.small)
                                 .padding(16)
                                 .transition(.opacity)
