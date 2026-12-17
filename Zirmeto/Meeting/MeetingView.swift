@@ -673,14 +673,15 @@ struct MeetingView: View {
                 HStack(spacing: 16) {
                     Button(UXText.text("meeting.companionCard.setUp")) {
                         CompanionSetup.shared.presenter = .library
-                    }.buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(ZirmetoTheme.onAccent)
-                        .padding(.horizontal, 14).frame(height: 32).background(ZirmetoTheme.accentStrong, in: RoundedRectangle(cornerRadius: 6))
+                    }.buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(ZirmetoTheme.ink)
+                        .padding(.horizontal, 14).frame(height: 32).background(ZirmetoTheme.neutralPillFill, in: RoundedRectangle(cornerRadius: 6))
                     Button(UXText.text("common.notNow")) { suggestionDismissed = true }.buttonStyle(.plain).foregroundStyle(ZirmetoTheme.accentInk)
                 }.padding(.top, 6)
             }
             Spacer(minLength: 0)
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(ZirmetoTheme.accentTint, in: RoundedRectangle(cornerRadius: 7))
+            .background(ZirmetoTheme.surface, in: RoundedRectangle(cornerRadius: 7))
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(ZirmetoTheme.cardStroke) }
             .accessibilityElement(children: .contain).accessibilityLabel(UXText.text("meeting.companionCard.a11y")).accessibilityIdentifier("meeting-companion-card")
     }
     private var playerTransport: some View {
@@ -790,22 +791,28 @@ private struct MeetingScrollEdgeModifier: ViewModifier {
 }
 
 private struct FloatingGlassCapsuleModifier: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
     func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: .capsule)
-        } else {
-            content
-                .background(ZirmetoTokens.raised, in: Capsule())
-                .overlay(Capsule().stroke(ZirmetoTokens.lineSoft, lineWidth: 1).allowsHitTesting(false))
-                .shadow(color: ZirmetoTokens.shadow, radius: 10, y: 5)
+        let dark = scheme == .dark
+        let tint = dark ? ZirmetoTokens.line : ZirmetoTheme.surface
+        Group {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                content.glassEffect(.regular.tint(tint.opacity(0.8)), in: .capsule)
+            } else {
+                content.background(tint, in: Capsule())
+            }
+            #else
+            content.background(tint, in: Capsule())
+            #endif
         }
-        #else
-        content
-            .background(ZirmetoTokens.raised, in: Capsule())
-            .overlay(Capsule().stroke(ZirmetoTokens.lineSoft, lineWidth: 1).allowsHitTesting(false))
-            .shadow(color: ZirmetoTokens.shadow, radius: 10, y: 5)
-        #endif
+        .overlay {
+            Capsule().strokeBorder(ZirmetoTheme.ink.opacity(dark ? 0.30 : 0.20), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: dark ? ZirmetoTheme.shadow : ZirmetoTheme.ink.opacity(0.18),
+                radius: dark ? 10 : 16, y: dark ? 5 : 7)
     }
 }
 
@@ -867,7 +874,8 @@ struct InlineMeetingLine: View {
             Text(UXText.text(id)).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading)
             if let actionID, let action { Button(UXText.text(actionID), action: action).buttonStyle(PageSecondaryButtonStyle()) }
         }.padding(12).foregroundStyle(info ? ZirmetoTheme.accentInk : ZirmetoTheme.inlineWarnInk)
-            .background(info ? ZirmetoTheme.accentTint : ZirmetoTheme.inlineWarnTint, in: RoundedRectangle(cornerRadius: 7))
+            .background(info ? ZirmetoTheme.surface : ZirmetoTheme.inlineWarnTint, in: RoundedRectangle(cornerRadius: 7))
+            .overlay { if info { RoundedRectangle(cornerRadius: 7).strokeBorder(ZirmetoTheme.cardStroke) } }
     }
 }
 

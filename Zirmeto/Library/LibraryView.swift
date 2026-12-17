@@ -1721,7 +1721,7 @@ struct LibraryView: View {
                 }
                 Spacer()
                 Button(UXText.text("export.zip.selected")) { bulkExporter.exportSelected() }
-                    .buttonStyle(.borderedProminent)
+                    .inkProminentButton()
                     .controlSize(.large)
                     .disabled(!bulkExporter.canExportSelected)
                     .accessibilityIdentifier("preview-export-selected-zip")

@@ -16,7 +16,7 @@ struct MeetingRenameView: View {
                 Spacer()
                 if rename.working { ProgressView().controlSize(.small) }
                 Button(UXText.text("common.cancel")) { rename.cancel() }.keyboardShortcut(.cancelAction).disabled(rename.working)
-                Button(UXText.text("meeting.rename.confirm")) { rename.apply() }.keyboardShortcut(.defaultAction)
+                Button(UXText.text("meeting.rename.confirm")) { rename.apply() }.inkProminentButton().keyboardShortcut(.defaultAction)
                     .disabled(!rename.canApply).accessibilityIdentifier("rename-confirm")
             }
         }.font(.system(size:13)).padding(24).frame(width:430)
@@ -56,6 +56,7 @@ private struct RenameNameField: NSViewRepresentable {
     func makeNSView(context: Context) -> Field {
         let field = Field(); field.stringValue = text; field.isEditable = true; field.isSelectable = true
         field.isBezeled = true; field.bezelStyle = .roundedBezel; field.drawsBackground = true
+        field.backgroundColor = ZirmetoTheme.nsField
         field.font = .systemFont(ofSize:13); field.usesSingleLineMode = true
         field.delegate = context.coordinator
         field.setAccessibilityIdentifier("rename-name"); field.setAccessibilityLabel(UXText.text("meeting.rename.field"))

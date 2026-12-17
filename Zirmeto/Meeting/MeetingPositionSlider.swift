@@ -57,7 +57,7 @@ struct MeetingPositionSlider: View {
         slider.doubleValue = 40000
         let right = cell.knobRect(flipped:slider.isFlipped).midX
         var report = ["nativeTrackMatchesThumbTravel": abs(slider.track.minX-left) < 0.001 && abs(slider.track.minX+slider.track.width-right) < 0.001]
-        let expectedAccent = ZirmetoTheme.nsAccent.usingColorSpace(.sRGB)
+        let expectedAccent = ZirmetoTheme.nsInk.usingColorSpace(.sRGB)
         report["nativeTrackUsesZirmetoAccent"] = expectedAccent != nil && slider.trackFillColor?.usingColorSpace(.sRGB) == expectedAccent
         report["nativePointerClampsToTrack"] = slider.pointerPosition(at:-100,knobOffset:0) == 0 && slider.pointerPosition(at:1000,knobOffset:0) == 40000
         let grabbedX = CGFloat(slider.track.x(at:10000,duration:40000)) + 5
@@ -238,14 +238,23 @@ private struct NativeMeetingSlider: NSViewRepresentable {
         if !slider.mouseTracking { slider.doubleValue = min(duration,max(0,position)) }
         slider.isEnabled = isEnabled
     }
+    private final class InkSliderCell: NSSliderCell {
+        override func drawKnob(_ knobRect: NSRect) {
+            ZirmetoTheme.nsInk.withAlphaComponent(isEnabled ? 1 : 0.45).setFill()
+            let radius = min(knobRect.width, knobRect.height) / 2
+            NSBezierPath(roundedRect: knobRect, xRadius: radius, yRadius: radius).fill()
+        }
+    }
     final class TimeSlider: NSSlider {
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
-            trackFillColor = ZirmetoTheme.nsAccent
+            cell = InkSliderCell()
+            trackFillColor = ZirmetoTheme.nsInk
         }
         required init?(coder: NSCoder) {
             super.init(coder: coder)
-            trackFillColor = ZirmetoTheme.nsAccent
+            cell = InkSliderCell()
+            trackFillColor = ZirmetoTheme.nsInk
         }
         var geometryChanged: ((ListeningTimeline.Track) -> Void)?
         var trackingChanged: ((Double?) -> Void)?

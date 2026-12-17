@@ -15,7 +15,7 @@ struct LocalCompanionGuide: View {
             VStack(alignment:.leading,spacing:18) {
                 instruction(1,"companion.local.step1") {
                     Button(UXText.text("companion.local.copyExtensions",["browser":setup.selectedBrowserName])) { setup.copyAddressAndOpen() }
-                        .buttonStyle(.borderedProminent).accessibilityIdentifier("companion-copy-address")
+                        .inkProminentButton().accessibilityIdentifier("companion-copy-address")
                     Text(UXText.text("companion.local.extensionsPasteHint")).font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2)
                     if setup.launchFailed {
                         failure("companion.local.openFailed") { setup.copyAddressAndOpen() }
@@ -32,7 +32,7 @@ struct LocalCompanionGuide: View {
                         failure("companion.local.prepareFailed") { setup.localBackground.trigger() }
                     } else if !setup.prepared { ProgressView().controlSize(.small) }
                 }
-            }.padding(18).background(ZirmetoTheme.surface,in:RoundedRectangle(cornerRadius:8))
+            }.padding(18).background(ZirmetoTheme.field,in:RoundedRectangle(cornerRadius:8))
                 .overlay { RoundedRectangle(cornerRadius:8).stroke(ZirmetoTheme.cardStroke) }
             Text(UXText.text("companion.local.devModeNote",["browser":setup.selectedBrowserName]))
                 .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2).fixedSize(horizontal:false,vertical:true)
@@ -44,10 +44,11 @@ struct LocalCompanionGuide: View {
             HStack {
                 Spacer()
                 Button(UXText.text("common.notNow")) { setup.close() }.keyboardShortcut(.cancelAction)
-                Button(UXText.text("common.done")) { setup.close() }.keyboardShortcut(.defaultAction)
+                Button(UXText.text("common.done")) { setup.close() }.buttonStyle(.bordered).keyboardShortcut(.defaultAction)
                     .disabled(!captures.setupComplete).accessibilityIdentifier("companion-local-done")
             }.controlSize(.large)
         }.font(.system(size:13)).padding(26).frame(width:560)
+            .centerSheetSurface()
             .accessibilityElement(children:.contain).accessibilityIdentifier("companion-local-guide")
             .overlay(alignment:.bottomLeading) {
                 if let copied = setup.copiedNotice {

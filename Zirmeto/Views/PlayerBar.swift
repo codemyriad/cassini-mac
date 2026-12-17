@@ -4,6 +4,7 @@ import SwiftUI
 
 /// Transport controls, pinned to the bottom of the content column.
 struct PlayerBar: View {
+    @Environment(\.colorScheme) private var scheme
     @Bindable var session: SessionModel
     @Bindable var player: PlayerController
 
@@ -19,8 +20,13 @@ struct PlayerBar: View {
             }
             controls
         }
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .background {
+            let dark = scheme == .dark
+            Rectangle().fill(.bar)
+                .overlay((dark ? ZirmetoTokens.line : ZirmetoTheme.surface).opacity(0.8))
+                .overlay(Rectangle().strokeBorder(ZirmetoTheme.ink.opacity(dark ? 0.30 : 0.20)))
+                .shadow(color: dark ? .clear : ZirmetoTheme.ink.opacity(0.18), radius: 16, y: 7)
+        }
     }
 
     private var controls: some View {
@@ -74,6 +80,7 @@ struct PlayerBar: View {
                 in: 0...Double(max(player.durationMs, 1))
             )
             .controlSize(.small)
+            .tint(ZirmetoTheme.ink)
             .accessibilityLabel(UXText.text("player.position"))
 
             Text("-" + formatClock(max(0, player.durationMs - player.currentMs)))
@@ -95,6 +102,11 @@ struct PlayerBar: View {
 
             Toggle(UXText.text("mac.legacy.followAlong"), isOn: $session.follow)
                 .toggleStyle(.switch)
+                .overlay(alignment: .trailing) {
+                    // Measure only the switch, leaving its native label visible.
+                    Toggle("", isOn: .constant(false)).labelsHidden().toggleStyle(.switch)
+                        .hidden().inkSwitch(isOn: session.follow).allowsHitTesting(false)
+                }
                 .controlSize(.small)
                 .disabled(session.timeline == nil)
                 .onChange(of: session.follow) { _, on in

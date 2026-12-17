@@ -249,7 +249,7 @@ struct LibraryRowOpenAnchor: NSViewRepresentable {
             let rect = hostView.convert(bounds.insetBy(dx: 0.75, dy: 0.75), from: self)
             contextMenuRingLayer.path = CGPath(roundedRect: rect, cornerWidth: 10, cornerHeight: 10, transform: nil)
             effectiveAppearance.performAsCurrentDrawingAppearance {
-                contextMenuRingLayer.strokeColor = NSColor.selectedContentBackgroundColor.cgColor
+                contextMenuRingLayer.strokeColor = ZirmetoTheme.nsInk.cgColor
             }
         }
         func setContextMenuRingVisible(_ visible: Bool) {

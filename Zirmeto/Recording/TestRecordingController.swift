@@ -338,7 +338,7 @@ private struct TestRecordingSourceRow: View {
         HStack(alignment: .center, spacing: 14) {
             Image(systemName: iconName)
                 .frame(width: 36, height: 36)
-                .background(ZirmetoTheme.subtleWash, in: Circle())
+                .background(ZirmetoTheme.sheetWell, in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(UXText.text(promptKey)).fontWeight(.semibold)

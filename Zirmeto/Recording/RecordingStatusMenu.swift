@@ -128,8 +128,8 @@ struct RecordingStatusMenu: View {
                 Text(item.title); Spacer()
                 if let shortcut = item.shortcut { Text(shortcut).font(.system(size:11.5)) }
             }.padding(.horizontal,6).frame(height:24).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(hovered == item.id ? ZirmetoTheme.onAccent : ZirmetoTheme.primaryInk)
-            .background(hovered == item.id ? ZirmetoTheme.accent : Color.clear,in:RoundedRectangle(cornerRadius:4))
+        }.buttonStyle(.plain).foregroundStyle(ZirmetoTheme.primaryInk)
+            .background(hovered == item.id ? ZirmetoTheme.neutralPillFill : Color.clear,in:RoundedRectangle(cornerRadius:4))
             .onHover { over in hovered = over ? item.id : nil }.accessibilityIdentifier("recording-menu-" + item.id)
         if item.id == "stop" { button.keyboardShortcut(RecordingRuntime.shared.shortcut.choice.key,modifiers:RecordingRuntime.shared.shortcut.choice.modifiers) }
         else { button }

@@ -163,8 +163,8 @@ struct MeetingTranscriptText: NSViewRepresentable {
                                 .foregroundColor: ZirmetoTokens.highlightInkEntry.resolvedNSColor(dark: dark)], range: range)
         }
         if let range = selectedFindRange, range.location >= 0, range.length > 0, NSMaxRange(range) <= text.length {
-            text.addAttributes([.backgroundColor: ZirmetoTokens.accentEntry.resolvedNSColor(dark: dark),
-                                .foregroundColor: ZirmetoTokens.onAccentEntry.resolvedNSColor(dark: dark)], range: range)
+            text.addAttributes([.backgroundColor: ZirmetoTokens.inkEntry.resolvedNSColor(dark: dark),
+                                .foregroundColor: ZirmetoTokens.groundEntry.resolvedNSColor(dark: dark)], range: range)
         }
         return text
     }
@@ -351,12 +351,20 @@ extension MeetingTranscriptText {
             var search = MeetingTranscriptText(items:host,positionMs:-1,seek:{ _ in },findRanges:[NSRange(location:0,length:2),NSRange(location:3,length:6)],selectedFindRange:NSRange(location:0,length:2))
             let target = makeView(); search.update(target)
             func fill(_ offset:Int) -> NSColor? { target.textStorage?.attribute(.backgroundColor,at:offset,effectiveRange:nil) as? NSColor }
+            func matchesPalette(dark: Bool, selected: Int, other: Int) -> Bool {
+                let text = target.textStorage?.attribute(.foregroundColor, at: selected, effectiveRange: nil) as? NSColor
+                return fill(selected) == ZirmetoTokens.inkEntry.resolvedNSColor(dark: dark)
+                    && text == ZirmetoTokens.groundEntry.resolvedNSColor(dark: dark)
+                    && fill(other) == ZirmetoTokens.highlightEntry.resolvedNSColor(dark: dark)
+            }
+            report["findLightPalette"] = matchesPalette(dark: false, selected: 0, other: 3)
             let first = fill(0), inactive = fill(3)
             search.selectedFindRange = NSRange(location:3,length:6); search.update(target)
             report["findSelectionInvalidatesNativeCache"] = first != inactive && fill(0) == inactive && fill(3) == first
             let light = fill(3)
             search.dark = true; search.update(target)
-            report["findAppearanceInvalidatesNativeCache"] = fill(3) != light && fill(3) == ZirmetoTokens.accentEntry.resolvedNSColor(dark: true)
+            report["findDarkPalette"] = matchesPalette(dark: true, selected: 3, other: 0)
+            report["findAppearanceInvalidatesNativeCache"] = fill(3) != light && fill(3) == ZirmetoTokens.inkEntry.resolvedNSColor(dark: true)
         }
         let button = view.accessibilityChildren()?.first as? NSButton
         button?.sendAction(button?.action,to:button?.target)

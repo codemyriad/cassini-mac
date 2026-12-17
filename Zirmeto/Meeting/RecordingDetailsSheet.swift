@@ -61,7 +61,7 @@ struct RecordingDetailsSheet: View {
                                         .accessibilityIdentifier("recording-details-refusal-\(index)")
                                 }
                             }
-                            .background(ZirmetoTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                            .background(ZirmetoTheme.field, in: RoundedRectangle(cornerRadius: 10))
                             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ZirmetoTheme.cardStroke, lineWidth: 1))
                         }
                     } else {
@@ -70,7 +70,7 @@ struct RecordingDetailsSheet: View {
                             Text(UXText.text("details.sources.empty")).foregroundStyle(ZirmetoTheme.ink2)
                                 .padding(.horizontal, 14).padding(.vertical, 10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(ZirmetoTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                                .background(ZirmetoTheme.field, in: RoundedRectangle(cornerRadius: 10))
                                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ZirmetoTheme.cardStroke, lineWidth: 1))
                                 .accessibilityIdentifier("recording-details-sources-empty")
                         }
@@ -94,7 +94,7 @@ struct RecordingDetailsSheet: View {
                             }
                             .padding(.horizontal, 14).padding(.vertical, 10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(ZirmetoTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                            .background(ZirmetoTheme.field, in: RoundedRectangle(cornerRadius: 10))
                             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ZirmetoTheme.cardStroke, lineWidth: 1))
                             .accessibilityElement(children: .combine)
                             .accessibilityIdentifier("recording-details-model")
@@ -115,7 +115,7 @@ struct RecordingDetailsSheet: View {
                             }
                             .padding(.horizontal, 14).padding(.vertical, 10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(ZirmetoTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                            .background(ZirmetoTheme.field, in: RoundedRectangle(cornerRadius: 10))
                             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ZirmetoTheme.cardStroke, lineWidth: 1))
                             .accessibilityElement(children: .combine)
                             .accessibilityIdentifier("recording-details-end")
@@ -132,7 +132,7 @@ struct RecordingDetailsSheet: View {
                 .buttonStyle(PageSecondaryButtonStyle())
                 .accessibilityIdentifier("recording-details-copy")
                 Spacer()
-                Button(UXText.text("common.done")) { coordinator.close() }.keyboardShortcut(.defaultAction).accessibilityIdentifier("recording-details-close")
+                Button(UXText.text("common.done")) { coordinator.close() }.inkProminentButton().keyboardShortcut(.defaultAction).accessibilityIdentifier("recording-details-close")
             }
         }.font(.system(size:13)).padding(26).frame(width:480,alignment:.leading)
             .onExitCommand { coordinator.close() }
@@ -202,7 +202,7 @@ struct RecordingDetailsSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .background(ZirmetoTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+            .background(ZirmetoTheme.field, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(ZirmetoTheme.cardStroke, lineWidth: 1))
         }
     }

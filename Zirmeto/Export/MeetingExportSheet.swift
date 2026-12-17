@@ -34,6 +34,11 @@ struct TransferStatusBanner: View {
                                 ProgressView().controlSize(.small)
                                 Text(UXText.text("import.progress", ["done": String(done), "total": String(total)]))
                                     .fixedSize(horizontal: false, vertical: true)
+                                    .overlay(alignment: .bottom) {
+                                        ProgressView(value: Double(done), total: Double(max(1, total)))
+                                            .transferProgressBar().frame(height: 3).offset(y: 6)
+                                            .accessibilityHidden(true)
+                                    }
                                     .accessibilityIdentifier("import-progress")
                                 Button(UXText.text("common.cancel")) { importer.cancelCurrentRun() }
                                     .accessibilityIdentifier("import-cancel")
@@ -207,7 +212,7 @@ struct MeetingExportSheet: View {
                         }
                     }
                 }
-            }.background(ZirmetoTheme.surface,in:RoundedRectangle(cornerRadius:10))
+            }.background(ZirmetoTheme.field,in:RoundedRectangle(cornerRadius:10))
                 .clipShape(RoundedRectangle(cornerRadius:10)).overlay { RoundedRectangle(cornerRadius:10).stroke(ZirmetoTheme.cardStroke) }
                 .accessibilityElement(children:.contain).accessibilityLabel(UXText.text("export.formatGroup.a11y"))
             if meeting.state.transcript != .done {
@@ -230,7 +235,7 @@ struct MeetingExportSheet: View {
                 .accessibilityIdentifier("export-choose-folder")
                 .disabled(coordinator.working)
             }.padding(.horizontal,12).padding(.vertical,10)
-                .background(ZirmetoTheme.surface,in:RoundedRectangle(cornerRadius:10))
+                .background(ZirmetoTheme.field,in:RoundedRectangle(cornerRadius:10))
                 .overlay { RoundedRectangle(cornerRadius:10).stroke(ZirmetoTheme.cardStroke) }
             if let failure = coordinator.failure {
                 HStack(alignment:.firstTextBaseline,spacing:10) {
@@ -272,6 +277,7 @@ struct MeetingExportSheet: View {
                 .accessibilityIdentifier("export-confirm")
             }
         }.font(.system(size:13)).padding(26).frame(width:540)
+            .centerSheetSurface()
             .accessibilityElement(children:.contain).accessibilityIdentifier("meeting-export-sheet")
     }
     private func option(_ kind: MeetingExportKind) -> some View {

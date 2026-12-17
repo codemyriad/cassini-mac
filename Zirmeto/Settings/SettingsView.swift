@@ -54,7 +54,7 @@ private struct SettingsUpdatesView: View {
                     Text(UXText.text("settings.updates.automatic.phase2"))
                     Spacer()
                     Toggle(UXText.text("settings.updates.automatic.phase2"),isOn:$updates.automaticChecks)
-                        .labelsHidden().toggleStyle(.switch).disabled(!updates.available)
+                        .labelsHidden().toggleStyle(.switch).inkSwitch(isOn: updates.automaticChecks).disabled(!updates.available)
                         .accessibilityIdentifier("settings-automatic-updates")
                 }.padding(10).frame(minHeight:40)
                 Divider().padding(.horizontal,10)
@@ -102,7 +102,7 @@ private struct SettingsRecordingView: View {
                     SettingsDescription("settings.recording.firstRecord.title", "settings.recording.firstRecord.subtitle").accessibilityHidden(true)
                     Spacer()
                     Toggle(UXText.text("settings.recording.firstRecord.title"),isOn:Binding(get:{ !skipFirst },set:{ skipFirst = !$0 }))
-                        .labelsHidden().toggleStyle(.switch).accessibilityIdentifier("settings-explain-recording")
+                        .labelsHidden().toggleStyle(.switch).inkSwitch(isOn: !skipFirst).accessibilityIdentifier("settings-explain-recording")
                 }.padding(10).frame(minHeight:40)
             }
             SettingsGroup("settings.recording.group.browser", headerTrailing: {
@@ -146,7 +146,7 @@ private struct SettingsRecordingView: View {
                     Spacer()
                     Toggle(UXText.text("settings.recording.autoRecord.title"),isOn:Binding(get:{ captures.autoRecord },set:{ enabled in
                         Task { do { try await captures.setAutoRecord(enabled) } catch { NSApp.presentError(error) } }
-                    })).labelsHidden().toggleStyle(.switch)
+                    })).labelsHidden().toggleStyle(.switch).inkSwitch(isOn: captures.autoRecord)
                         .disabled(!autoRecordAvailable)
                         .accessibilityIdentifier("settings-auto-record")
                 }.padding(10).frame(minHeight:40)
@@ -361,7 +361,7 @@ private struct SettingsBrowserView: View {
                 HStack {
                     Spacer()
                     Button(UXText.text("common.done")) { showingRemoveHowTo = false }
-                        .keyboardShortcut(.defaultAction)
+                        .inkProminentButton().keyboardShortcut(.defaultAction)
                         .accessibilityIdentifier("settings-remove-companion-done")
                 }
             }.padding(24).frame(width:420)
@@ -428,7 +428,7 @@ private struct SettingsTranscriptionView: View {
                                 .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2)
                                 .fixedSize(horizontal:false,vertical:true)
                             if let progress = models.progress {
-                                ProgressView(value:progress).accessibilityLabel(UXText.text("models.downloading.a11y",["model":UXText.text("models.parakeetUltra.name")]))
+                                ProgressView(value:progress).transferProgressBar().accessibilityLabel(UXText.text("models.downloading.a11y",["model":UXText.text("models.parakeetUltra.name")]))
                                 Text(UXText.text("models.status.downloading",["percent":String(Int(progress * 100))])).font(.system(size:11)).foregroundStyle(ZirmetoTheme.ink2)
                             } else if models.downloaded {
                                 Text(UXText.text(models.usesParakeet ? "models.status.inUse" : "models.status.downloaded"))
@@ -475,7 +475,7 @@ private struct SettingsTranscriptionView: View {
                                 .padding(.top,2)
                                 .accessibilityIdentifier("settings-cohere-tradeoff")
                             if let progress = models.cohereProgress {
-                                ProgressView(value:progress).accessibilityLabel(UXText.text("models.downloading.a11y",["model":UXText.text("models.cohereNano.name")]))
+                                ProgressView(value:progress).transferProgressBar().accessibilityLabel(UXText.text("models.downloading.a11y",["model":UXText.text("models.cohereNano.name")]))
                                 Text(UXText.text("models.status.downloading",["percent":String(Int(progress * 100))])).font(.system(size:11)).foregroundStyle(ZirmetoTheme.ink2)
                             } else if models.cohereDownloaded {
                                 Text(UXText.text(models.usesCohereNano ? "models.status.inUse" : "models.status.downloaded"))
@@ -522,7 +522,7 @@ private struct SettingsTranscriptionView: View {
                     SettingsDescription("voices.rememberDefault.title", "voices.rememberDefault.subtitle").accessibilityHidden(true)
                     Spacer()
                     Toggle(UXText.text("voices.rememberDefault.title"),isOn:$voicePreferences.remember)
-                        .labelsHidden().toggleStyle(.switch).accessibilityIdentifier("settings-remember-voices")
+                        .labelsHidden().toggleStyle(.switch).inkSwitch(isOn: voicePreferences.remember).accessibilityIdentifier("settings-remember-voices")
                 }.padding(10).frame(minHeight:40)
                 Divider().padding(.horizontal,10)
                 SavedVoicesSettingsRow().padding(10).frame(minHeight:40)

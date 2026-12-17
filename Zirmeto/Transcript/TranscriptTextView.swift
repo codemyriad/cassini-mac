@@ -12,7 +12,7 @@ final class TranscriptTextView: NSTextView {
 
     var layoutInfo = TranscriptLayout(text: NSAttributedString())
 
-    /// The accent block behind one speaker's current word, tweened from the previous word. Ranges,
+    /// The highlight behind one speaker's current word, tweened from the previous word. Ranges,
     /// not rects: geometry is resolved at draw time so it follows the text through relayouts.
     struct WordHighlight {
         var fromRange: NSRange?
@@ -34,7 +34,17 @@ final class TranscriptTextView: NSTextView {
     private(set) var turnHighlights: [Int: TurnHighlight] = [:]
     var activeChipIndices: Set<Int> = []
     var matchRanges: [NSRange] = []
-    var currentMatchRange: NSRange?
+    var currentMatchRange: NSRange? {
+        didSet {
+            // Rendering attributes survive playback restyling without editing the transcript.
+            if let oldValue, let range = textRange(oldValue) {
+                textLayoutManager?.removeRenderingAttribute(.foregroundColor, for: range)
+            }
+            if let currentMatchRange, let range = textRange(currentMatchRange) {
+                textLayoutManager?.addRenderingAttribute(.foregroundColor, value: ZirmetoTheme.nsPaneGround, for: range)
+            }
+        }
+    }
     /// Supplies the VoiceOver label of a word: speaker and time.
     var wordLabel: ((Int) -> String)?
     var turnLabel: ((Int) -> String)?
@@ -307,25 +317,15 @@ final class TranscriptTextView: NSTextView {
             }
         }
 
-        // Search matches.
-        for r in matchRanges where mayBeVisible(r) {
-            let isCurrent = currentMatchRange.map { NSEqualRanges($0, r) } ?? false
-            for box in rects(for: r) where box.intersects(rect) {
-                ZirmetoTheme.nsLegacyMatchFill(dark: dark, isCurrent: isCurrent).setFill()
-                NSBezierPath(roundedRect: box.insetBy(dx: -1, dy: 4), xRadius: 3, yRadius: 3).fill()
-            }
-        }
-
-        // Current words: accent behind the word, text color unchanged.
-        let wordAlpha: CGFloat = dark ? 0.5 : 0.22
+        // Crossfade the neutral playback wash.
         func drawWord(_ box: NSRect, alpha: CGFloat) {
             let path = NSBezierPath(roundedRect: box.insetBy(dx: -2.5, dy: 3), xRadius: 4, yRadius: 4)
             if highContrast {
-                accent.withAlphaComponent(alpha / wordAlpha).setStroke()
+                accent.withAlphaComponent(alpha).setStroke()
                 path.lineWidth = 1.5
                 path.stroke()
             } else {
-                accent.withAlphaComponent(alpha).setFill()
+                ZirmetoTheme.nsHighlight.withAlphaComponent(alpha).setFill()
                 path.fill()
             }
         }
@@ -336,14 +336,23 @@ final class TranscriptTextView: NSTextView {
             if p < 1, let fr = h.fromRange, let from = h.fromRect ?? union(rects(for: fr)) {
                 if abs(from.minY - to.minY) > 1 {
                     // A move to another line crossfades instead of sweeping across the column.
-                    if from.intersects(rect) { drawWord(from, alpha: wordAlpha * (1 - p)) }
-                    if to.intersects(rect) { drawWord(to, alpha: wordAlpha * p) }
+                    if from.intersects(rect) { drawWord(from, alpha: 1 - p) }
+                    if to.intersects(rect) { drawWord(to, alpha: p) }
                 } else {
                     let box = lerp(from, to, p)
-                    if box.intersects(rect) { drawWord(box, alpha: wordAlpha) }
+                    if box.intersects(rect) { drawWord(box, alpha: 1) }
                 }
             } else if to.intersects(rect) {
-                drawWord(to, alpha: wordAlpha)
+                drawWord(to, alpha: 1)
+            }
+        }
+
+        // Draw matches last so a playing word cannot obscure the current match.
+        for r in matchRanges where mayBeVisible(r) {
+            let isCurrent = currentMatchRange.map { NSEqualRanges($0, r) } ?? false
+            for box in rects(for: r) where box.intersects(rect) {
+                ZirmetoTheme.nsLegacyMatchFill(dark: dark, isCurrent: isCurrent).setFill()
+                NSBezierPath(roundedRect: box.insetBy(dx: -1, dy: 4), xRadius: 3, yRadius: 3).fill()
             }
         }
     }

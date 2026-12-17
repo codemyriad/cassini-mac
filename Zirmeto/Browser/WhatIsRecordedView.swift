@@ -28,8 +28,8 @@ struct WhatIsRecordedView: View {
                     Button { apply(item) } label: {
                         HStack(spacing:14) {
                             ZStack {
-                                Circle().stroke(item == choice ? ZirmetoTheme.accent : ZirmetoTheme.secondaryColor,lineWidth:1).frame(width:17,height:17)
-                                if item == choice { Circle().fill(ZirmetoTheme.accent).frame(width:10,height:10) }
+                                Circle().stroke(item == choice ? Color(nsColor: .controlAccentColor) : ZirmetoTheme.secondaryColor,lineWidth:1).frame(width:17,height:17)
+                                if item == choice { Circle().fill(Color(nsColor: .controlAccentColor)).frame(width:10,height:10) }
                             }.accessibilityHidden(true)
                             VStack(alignment:.leading,spacing:2) {
                                 Text(item.title).fontWeight(.semibold)
@@ -41,7 +41,7 @@ struct WhatIsRecordedView: View {
                         .accessibilityLabel(item.title).accessibilityAddTraits(item == choice ? .isSelected : [])
                         .accessibilityIdentifier("capture-choice-" + item.rawValue)
                 }
-            }.background(ZirmetoTheme.surface,in:RoundedRectangle(cornerRadius:8))
+            }.background(ZirmetoTheme.field,in:RoundedRectangle(cornerRadius:8))
                 .overlay { RoundedRectangle(cornerRadius:8).stroke(ZirmetoTheme.cardStroke) }
                 .accessibilityElement(children:.contain).accessibilityLabel(UXText.text("whatIsRecorded.choices.a11y"))
             VStack(alignment:.leading,spacing:8) {
@@ -63,7 +63,7 @@ struct WhatIsRecordedView: View {
                 }.foregroundStyle(ZirmetoTheme.ink2).accessibilityIdentifier("capture-choice-failed")
             }
             if let permissionSide { CapturePermissionNotice(side:permissionSide,refusal:permissionRefusal) }
-            HStack { Spacer(); Button(UXText.text("common.done")) { dismiss() }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction).disabled(working) }
+            HStack { Spacer(); Button(UXText.text("common.done")) { dismiss() }.inkProminentButton().controlSize(.large).keyboardShortcut(.defaultAction).disabled(working) }
         }.font(.system(size:13)).padding(26).frame(width:480)
             .accessibilityElement(children:.contain).accessibilityLabel(UXText.text("whatIsRecorded.title"))
             .accessibilityIdentifier("what-is-recorded-dialog")

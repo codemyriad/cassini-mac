@@ -57,7 +57,7 @@ struct VoicesQuestionView: View {
                 Spacer()
                 Button(UXText.text("common.notNow")) { answer(false) }.keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("voices-question-not-now")
-                Button(UXText.text("voices.setup.enable")) { answer(true) }.keyboardShortcut(.defaultAction)
+                Button(UXText.text("voices.setup.enable")) { answer(true) }.inkProminentButton().keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("voices-question-enable")
             }.padding(.top,6)
         }.padding(24).frame(width:440).fixedSize(horizontal:false,vertical:true)

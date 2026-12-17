@@ -130,6 +130,7 @@ struct TranscriptView: NSViewRepresentable {
             layout = TranscriptBuilder.build(timeline: timeline, hidden: session.hiddenSpeakers,
                                              label: { [session] in session.label(for: $0) },
                                              color: { [session] in session.color(for: $0) })
+            textView.currentMatchRange = nil
             textView.layoutInfo = layout
             textView.textStorage?.setAttributedString(layout.text)
             upcomingWords = []

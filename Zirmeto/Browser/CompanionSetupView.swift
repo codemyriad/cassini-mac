@@ -237,16 +237,16 @@ struct CompanionSetupView: View {
             }
             VStack(spacing:0) {
                 step(1,done:added,title:"companion.addStep.title",caption:addCaption) {
-                    if !added { Button(setup.addLabel) { setup.add() }.buttonStyle(.borderedProminent).disabled(!setup.canAdd).accessibilityIdentifier("companion-add") }
+                    if !added { Button(setup.addLabel) { setup.add() }.inkProminentButton().disabled(!setup.canAdd).accessibilityIdentifier("companion-add") }
                 }
                 Divider()
                 step(2,done:setupComplete,title:"companion.connectStep.title",caption:connectCaption) {
                     if added && !connected && setup.failed {
                         Button(UXText.text("common.tryAgain")) { setup.connect() }
-                            .buttonStyle(.borderedProminent).disabled(setup.working).accessibilityIdentifier("companion-connect")
+                            .inkProminentButton().disabled(setup.working).accessibilityIdentifier("companion-connect")
                     }
                 }
-            }.background(ZirmetoTheme.surface,in:RoundedRectangle(cornerRadius:8))
+            }.background(ZirmetoTheme.field,in:RoundedRectangle(cornerRadius:8))
                 .overlay { RoundedRectangle(cornerRadius:8).stroke(ZirmetoTheme.cardStroke) }
             BrowserCompanionHealthView(presenter:setup.presenter ?? .library)
             if CompanionSetup.storeListingPublic {
@@ -259,9 +259,17 @@ struct CompanionSetupView: View {
             HStack(spacing:10) {
                 Spacer()
                 Button(UXText.text("common.notNow")) { setup.close() }.keyboardShortcut(.cancelAction)
-                Button(UXText.text("common.done")) { setup.close() }.keyboardShortcut(.defaultAction).disabled(!setupComplete).accessibilityIdentifier("companion-done")
+                let done = Button(UXText.text("common.done")) { setup.close() }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("companion-done")
+                if setupComplete {
+                    done.inkProminentButton()
+                } else {
+                    done.buttonStyle(.bordered).disabled(true)
+                }
             }.controlSize(.large)
         }.font(.system(size:13)).padding(26).frame(width:540)
+            .centerSheetSurface()
             .accessibilityElement(children:.contain).accessibilityLabel(UXText.text("companion.title"))
             .accessibilityIdentifier("companion-setup-dialog")
     }

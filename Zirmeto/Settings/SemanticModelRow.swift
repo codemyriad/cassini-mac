@@ -13,7 +13,7 @@ struct SemanticModelRow: View {
                         .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2)
                         .fixedSize(horizontal:false,vertical:true)
                     if let progress = model.progress {
-                        ProgressView(value:progress)
+                        ProgressView(value:progress).transferProgressBar()
                             .accessibilityLabel(UXText.text("models.downloading.a11y",["model":UXText.text("models.semanticSearch.name")]))
                         Text(UXText.text("models.status.downloading",["percent":String(Int(progress * 100))]))
                             .font(.system(size:11)).foregroundStyle(ZirmetoTheme.ink2)
