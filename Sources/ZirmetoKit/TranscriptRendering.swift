@@ -125,10 +125,7 @@ public enum TranscriptRendering {
             let startingInside = hi - lo
             if startingInside <= 1 { return true }
             guard startingInside == 2 else { return false }
-            if ends[lo] <= end { return ends[lo + 1] > end }
-            if ends[lo + 1] <= end { return true }
-            // With neither fragment enclosed, both must start strictly before the reply ends.
-            return values[lo + 1] < end
+            return ends[lo] > end || ends[lo + 1] > end
         }
     }
     private static func wordLike(_ text: String) -> Bool {

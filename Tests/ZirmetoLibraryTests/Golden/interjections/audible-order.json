@@ -1,5 +1,5 @@
 {
-  "source": "gocassini 1111155cb0017b47c072a8662c54f28ad7c44223",
+  "source": "gocassini 44cf097943c787d7df2e3df6f395ee0018c92daf",
   "seed": 886002,
   "cases": [
     {
@@ -78,6 +78,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -91,23 +100,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 950,
-          "endMs": 1020,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -266,6 +258,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -279,23 +280,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1861,
-          "endMs": 1931,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -454,6 +438,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -467,23 +460,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1891,
-          "endMs": 1961,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -642,6 +618,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -655,23 +640,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 2465,
-          "endMs": 2535,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -856,6 +824,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -869,23 +846,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3012,
-          "endMs": 3082,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -1044,6 +1004,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -1057,23 +1026,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 696,
-          "endMs": 766,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -1232,6 +1184,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -1245,23 +1206,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3863,
-          "endMs": 3933,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -1420,6 +1364,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -1433,23 +1386,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1050,
-          "endMs": 1120,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -1608,6 +1544,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -1621,23 +1566,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3103,
-          "endMs": 3173,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -1796,6 +1724,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -1809,23 +1746,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 2210,
-          "endMs": 2280,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -1984,6 +1904,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -1997,23 +1926,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1602,
-          "endMs": 1672,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -2172,6 +2084,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -2185,23 +2106,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1717,
-          "endMs": 1787,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -2360,6 +2264,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -2373,23 +2286,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1958,
-          "endMs": 2028,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -2548,6 +2444,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -2561,23 +2466,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3106,
-          "endMs": 3176,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -2762,6 +2650,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -2775,23 +2672,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3461,
-          "endMs": 3531,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -2950,6 +2830,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -2963,23 +2852,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1560,
-          "endMs": 1630,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -3137,6 +3009,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -3167,23 +3048,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 4412,
-          "endMs": 4482,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -3342,6 +3206,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -3355,23 +3228,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3895,
-          "endMs": 3965,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -3556,6 +3412,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -3569,23 +3434,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1735,
-          "endMs": 1805,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -3744,6 +3592,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -3757,23 +3614,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 4064,
-          "endMs": 4134,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -3931,6 +3771,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -3961,23 +3810,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 4767,
-          "endMs": 4837,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -4162,6 +3994,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -4175,23 +4016,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3873,
-          "endMs": 3943,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -4350,6 +4174,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -4363,23 +4196,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1884,
-          "endMs": 1954,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -4538,6 +4354,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -4551,23 +4376,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 2121,
-          "endMs": 2191,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -4726,6 +4534,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -4739,23 +4556,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 2866,
-          "endMs": 2936,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -4914,6 +4714,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -4927,23 +4736,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1018,
-          "endMs": 1088,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -5102,6 +4894,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -5115,23 +4916,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 4045,
-          "endMs": 4115,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -5290,6 +5074,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -5303,23 +5096,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 2728,
-          "endMs": 2798,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -5478,6 +5254,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -5491,23 +5276,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3475,
-          "endMs": 3545,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -5666,6 +5434,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -5679,23 +5456,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3773,
-          "endMs": 3843,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -5854,6 +5614,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -5867,23 +5636,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 810,
-          "endMs": 880,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -6042,6 +5794,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -6055,23 +5816,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1937,
-          "endMs": 2007,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -6229,6 +5973,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -6259,23 +6012,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 4468,
-          "endMs": 4538,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -6433,6 +6169,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -6463,23 +6208,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 4763,
-          "endMs": 4833,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -6638,6 +6366,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -6651,23 +6388,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1394,
-          "endMs": 1464,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -6826,6 +6546,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -6839,23 +6568,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 2407,
-          "endMs": 2477,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -7014,6 +6726,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -7027,23 +6748,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 532,
-          "endMs": 602,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -7202,6 +6906,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -7215,23 +6928,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3165,
-          "endMs": 3235,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -7415,6 +7111,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -7445,23 +7150,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 4887,
-          "endMs": 4957,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -7646,6 +7334,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -7659,23 +7356,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3339,
-          "endMs": 3409,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -7860,6 +7540,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -7873,23 +7562,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1140,
-          "endMs": 1210,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -8048,6 +7720,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -8061,23 +7742,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 2126,
-          "endMs": 2196,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -8236,6 +7900,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -8249,23 +7922,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 875,
-          "endMs": 945,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -8424,6 +8080,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -8437,23 +8102,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3559,
-          "endMs": 3629,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -8612,6 +8260,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -8625,23 +8282,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 2378,
-          "endMs": 2448,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -8826,6 +8466,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -8839,23 +8488,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 536,
-          "endMs": 606,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -9014,6 +8646,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -9027,23 +8668,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3318,
-          "endMs": 3388,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -9202,6 +8826,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -9215,23 +8848,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3052,
-          "endMs": 3122,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -9390,6 +9006,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -9403,23 +9028,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1695,
-          "endMs": 1765,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -9578,6 +9186,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -9591,23 +9208,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1409,
-          "endMs": 1479,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -9766,6 +9366,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -9779,23 +9388,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1314,
-          "endMs": 1384,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -9954,6 +9546,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -9967,23 +9568,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1415,
-          "endMs": 1485,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -10168,6 +9752,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -10181,23 +9774,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3879,
-          "endMs": 3949,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -10356,6 +9932,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -10369,23 +9954,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1689,
-          "endMs": 1759,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -10544,6 +10112,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -10557,23 +10134,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 4137,
-          "endMs": 4207,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -10732,6 +10292,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -10745,23 +10314,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1110,
-          "endMs": 1180,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -10920,6 +10472,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -10933,23 +10494,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 853,
-          "endMs": 923,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -11108,6 +10652,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -11121,23 +10674,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 2421,
-          "endMs": 2491,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -11296,6 +10832,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -11309,23 +10854,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1724,
-          "endMs": 1794,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -11510,6 +11038,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -11523,23 +11060,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1899,
-          "endMs": 1969,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -11698,6 +11218,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -11711,23 +11240,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 1804,
-          "endMs": 1874,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -11885,6 +11397,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -11915,23 +11436,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 4218,
-          "endMs": 4288,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -12089,6 +11593,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -12119,23 +11632,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 4403,
-          "endMs": 4473,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
@@ -12294,6 +11790,15 @@
             },
             {
               "kind": "interjection",
+              "speaker": "c",
+              "crosstalk": false,
+              "wordIndices": [
+                2
+              ],
+              "text": "touch"
+            },
+            {
+              "kind": "interjection",
               "speaker": "b",
               "crosstalk": false,
               "wordIndices": [
@@ -12307,23 +11812,6 @@
                 5
               ],
               "text": "third"
-            }
-          ]
-        },
-        {
-          "speaker": "c",
-          "continuation": false,
-          "startMs": 3724,
-          "endMs": 3794,
-          "over": [],
-          "crosstalk": false,
-          "members": [
-            {
-              "kind": "words",
-              "wordIndices": [
-                2
-              ],
-              "text": "touch"
             }
           ]
         }
