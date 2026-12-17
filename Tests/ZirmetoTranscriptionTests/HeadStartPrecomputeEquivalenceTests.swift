@@ -186,7 +186,9 @@ final class HeadStartPrecomputeEquivalenceTests: XCTestCase {
             try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
             let session = try RecordingSession(parent: parent, title: "Live gap", source: "macos")
             try session.addTrack(id: "mic", label: "Mic", kind: "microphone", sampleRate: 16000, channels: 1)
-            try session.appendNative(id: "mic", pcm: audio, offsetMs: 0)
+            _ = try Self.appendChunked(
+                to: session, id: "mic", pcm: audio, sampleRate: 16000, channels: 1, startOffsetMs: 0
+            )
             return session
         }
         func finish(_ session: RecordingSession, prefixes: [String: PrecomputedTrackPrefix]) throws -> [String] {

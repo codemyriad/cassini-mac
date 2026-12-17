@@ -223,7 +223,15 @@ struct LiveTranscriptionTests {
                 audio += pcm16Chunk(sampleRate: 16000, seconds: 1, frequencyHz: tone)
                 audio += pcm16Chunk(sampleRate: 16000, seconds: 1, frequencyHz: nil)
             }
-            try session.appendNative(id: id, pcm: audio, offsetMs: 0)
+            // Write successive one-second PCM16 chunks within the capture sink's per-append limit.
+            let bytesPerSecond = 16_000 * MemoryLayout<Int16>.stride
+            for start in stride(from: 0, to: audio.count, by: bytesPerSecond) {
+                let end = min(start + bytesPerSecond, audio.count)
+                try session.appendNative(
+                    id: id, pcm: audio.subdata(in: start..<end),
+                    offsetMs: Double(start) * 1000 / Double(bytesPerSecond)
+                )
+            }
         }
         return session
     }
