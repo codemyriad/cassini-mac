@@ -28,7 +28,9 @@ struct AboutView: View {
     @State private var licences = false
     var body: some View {
         VStack(spacing:14) {
-            if let mark = ZirmetoBrandMark.image(forHeight:64) { Image(nsImage:mark).resizable().scaledToFit().frame(height:64).accessibilityHidden(true) }
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable().scaledToFit().frame(width: 64, height: 64)
+                .accessibilityHidden(true)
             Text(UXText.text("app.name")).font(.title2).fontWeight(.bold)
             Text(UXText.text("about.version",["version":AboutPanel.version])).font(.caption).foregroundStyle(ZirmetoTheme.ink2)
             Text(UXText.text("about.tagline.mac")).multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
