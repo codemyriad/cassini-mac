@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Real signed app queue proof, using private streamed model files and bundled JFK."""
-import argparse,json,os,plistlib,subprocess,threading,uuid
+import argparse,json,os,platform,plistlib,subprocess,threading,uuid
 from pathlib import Path
 
 p=argparse.ArgumentParser(description=__doc__)
@@ -28,11 +28,14 @@ with a.report.with_suffix('.stderr.txt').open('w') as errors:
         except (OSError,ValueError) as error:failures.append(str(error))
         finally:child.stdin.close()
     sender=threading.Thread(target=send,daemon=True);sender.start()
-    try:status=child.wait(timeout=180)
+    # Intel run 49961964338 reached the final Whistle retry after 175s.
+    # Allow for slower inference there while keeping one bounded attempt.
+    timeout=300 if platform.machine()=='x86_64' else 180
+    try:status=child.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         # Preserve the actual hung signed-app PID before cleanup destroys the
         # only evidence (D66 run42580139946, Intel). No deadline extension or
-        # retry: sampling is diagnostic work after the original180s failure.
+        # retry: sampling is diagnostic work after the original timeout.
         # Run42676060732 sampled successfully but the old5s diagnostic limit
         # killed symbol processing before it wrote a stack. Wait for sample's
         # completion (30s upper bound), leaving the original failure unchanged.

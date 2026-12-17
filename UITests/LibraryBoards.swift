@@ -703,7 +703,7 @@ final class LibraryBoards: XCTestCase {
         }
         let trashBody = "Deleted meetings go to the Trash. Choose Edit › Undo right away, or later open the Trash in Finder and choose Put Back."
         XCTAssertTrue(helpWindow.staticTexts.matching(NSPredicate(format:"value CONTAINS %@ OR label CONTAINS %@",trashBody,trashBody)).firstMatch.waitForExistence(timeout:5))
-        XCTAssertEqual(helpWindow.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS[c] %@ OR value CONTAINS[c] %@","30 days","30 days")).count,0)
+        XCTAssertEqual(helpWindow.staticTexts.matching(NSPredicate(format:"label CONTAINS[c] %@ OR value CONTAINS[c] %@","30 days","30 days")).count,0)
         // Opening Help again reuses the single scene.
         helpMenu.click()
         helpMenu.menus.menuItems["Zirmeto Help"].click()
@@ -2110,8 +2110,9 @@ final class LibraryBoards: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
         window.buttons["_XCUI:CloseWindow"].click()
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:window)],timeout:5),.completed)
-        app.menuBars.menuBarItems["Window"].click()
-        app.menuItems["Zirmeto"].click()
+        let windowMenu = app.menuBars.menuBarItems["Window"]
+        windowMenu.click()
+        windowMenu.menus.menuItems["Zirmeto"].click()
         XCTAssertTrue(window.waitForExistence(timeout:10))
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:selected,object:nil)],timeout:10),.completed)
         XCTAssertTrue(window.buttons["meeting-find-button"].firstMatch.exists)

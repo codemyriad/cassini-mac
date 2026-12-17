@@ -17,10 +17,18 @@ enum RecordingSelfTest {
         log("RECORDING_SELF_TEST_PID: \(ProcessInfo.processInfo.processIdentifier)")
         // A permission dialog or blocked device start must not hold a nightly job forever.
         // This diagnostic process captures generated audio only and owns no user recording.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 45) {
-            log("RECORDING_SELF_TEST_FAILED: Timed out waiting for audio consent or a usable output device.")
-            exit(124)
+        // Cancellation cannot stop a watchdog already running at the deadline.
+        // Serialize the terminal message and exit so only one outcome is reported.
+        let finishLock = NSLock()
+        let watchdog = DispatchWorkItem { @Sendable in
+            finishLock.withLock {
+                let reason = sinkOnly ? "the recording sink" : "audio consent or a usable output device"
+                log("RECORDING_SELF_TEST_FAILED: Timed out waiting for \(reason).")
+                exit(124)
+            }
         }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 45, execute: watchdog)
+        let failure: String?
         let parent = FileManager.default.temporaryDirectory.appendingPathComponent("ZirmetoCaptureCheck-\(UUID().uuidString)")
         do {
             try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -32,11 +40,20 @@ enum RecordingSelfTest {
                 try await checkTap(parent: parent)
                 log("PASS: Core Audio process tap → production recording sink → stereo WAV with 440/880 Hz tones")
             }
-            log("RECORDING_SELF_TEST_PASSED")
+            failure = nil
         } catch {
-            log("RECORDING_SELF_TEST_FAILED: \(error.localizedDescription)")
+            failure = error.localizedDescription
         }
-        NSApp.terminate(nil)
+        finishLock.withLock {
+            if let failure {
+                log("RECORDING_SELF_TEST_FAILED: \(failure)")
+            } else {
+                log("RECORDING_SELF_TEST_PASSED")
+            }
+            watchdog.cancel()
+            fflush(nil)
+            exit(failure == nil ? 0 : 1)
+        }
     }
 
     private static func tone(format: AVAudioFormat, seconds: Double, gain: Float = 0.05) -> AVAudioPCMBuffer {

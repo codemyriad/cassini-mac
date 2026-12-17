@@ -123,9 +123,9 @@ try {
   execFileSync('codesign', ['--verify', '--deep', '--strict', app]);
   const manifests = path.join(profile, 'NativeMessagingHosts');
   const audio = await writeNativeHost({ manifestDirectory: manifests, launcherDirectory: path.join(base, 'launchers'), pidDirectory: path.join(base, 'pids'),
-    name: 'io.codemyriad.cassini', command: [path.join(app, 'Contents/MacOS/zirmeto-browser-host')], allowedOrigins: [ORIGIN] });
+    name: 'io.codemyriad.zirmeto', command: [path.join(app, 'Contents/MacOS/zirmeto-browser-host')], allowedOrigins: [ORIGIN] });
   const control = await writeNativeHost({ manifestDirectory: manifests, launcherDirectory: path.join(base, 'launchers'), pidDirectory: path.join(base, 'pids'),
-    name: 'io.codemyriad.cassini.control', command: [path.join(app, 'Contents/MacOS/zirmeto-control-host')], allowedOrigins: [ORIGIN],
+    name: 'io.codemyriad.zirmeto.control', command: [path.join(app, 'Contents/MacOS/zirmeto-control-host')], allowedOrigins: [ORIGIN],
     observe: path.join(base, 'control-pipe') });
   const env = { ...process.env, ZIRMETO_CONTROL_PIPE_ROOT: controlRoot, ZIRMETO_HOSTED_SCREENSHOTS: '1' };
   const chromiumApp = chromium.executablePath().split('/Contents/')[0];

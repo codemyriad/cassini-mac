@@ -5,7 +5,7 @@ import Testing
 import ZirmetoBrowserSetup
 
 struct CompanionUpgradeTests {
-    @Test func actual022RuntimeUpgradesToReviewed0240AndThenStaysUnchanged() throws {
+    @Test func actual022RuntimeUpgradesToReviewed0251AndThenStaysUnchanged() throws {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("ZirmetoCompanionUpgrade-"+UUID().uuidString)
         let source = root.appendingPathComponent("source"), home = root.appendingPathComponent("home")
         try FileManager.default.createDirectory(at:source,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
@@ -31,11 +31,11 @@ struct CompanionUpgradeTests {
         // or installer mock. The home is private and no browser is launched.
         let program = "import os,runpy,sys; os.umask(0); sys.argv=sys.argv[1:]; runpy.run_path(sys.argv[0],run_name='__main__')"
         try run("/usr/bin/env",["python3","-c",program,repository.appendingPathComponent("scripts/bundle-browser-companion.py").path,source.path])
-        let upgraded = try install(installer,stage:"real 0.2.49 upgrade")
-        #expect(upgraded.updated && upgraded.version == "0.2.49")
+        let upgraded = try install(installer,stage:"real 0.2.51 upgrade")
+        #expect(upgraded.updated && upgraded.version == "0.2.51")
         #expect(try Data(contentsOf:installer.destination.appendingPathComponent("background.js")) != background)
         #expect(try Data(contentsOf:installer.destination.appendingPathComponent("app-control.js")) != control)
-        #expect(try String(contentsOf:installer.destination.appendingPathComponent("PROTOCOL_COMMIT.txt"),encoding:.utf8).trimmingCharacters(in:.whitespacesAndNewlines) == "4ac1eece240959c998715943eaba662265f74b15")
+        #expect(try String(contentsOf:installer.destination.appendingPathComponent("PROTOCOL_COMMIT.txt"),encoding:.utf8).trimmingCharacters(in:.whitespacesAndNewlines) == "b65b2a12e53fcd535ef04e2b6c56a6c1e000292f")
         var identities: [String:NSNumber] = [:], dates: [String:Date] = [:]
         let files = try #require(FileManager.default.enumerator(atPath:source.path))
         var count = 0
