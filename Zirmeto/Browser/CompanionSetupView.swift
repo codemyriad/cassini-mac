@@ -259,7 +259,14 @@ struct CompanionSetupView: View {
             HStack(spacing:10) {
                 Spacer()
                 Button(UXText.text("common.notNow")) { setup.close() }.keyboardShortcut(.cancelAction)
-                Button(UXText.text("common.done")) { setup.close() }.inkProminentButton().keyboardShortcut(.defaultAction).disabled(!setupComplete).accessibilityIdentifier("companion-done")
+                let done = Button(UXText.text("common.done")) { setup.close() }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("companion-done")
+                if setupComplete {
+                    done.inkProminentButton()
+                } else {
+                    done.buttonStyle(.bordered).disabled(true)
+                }
             }.controlSize(.large)
         }.font(.system(size:13)).padding(26).frame(width:540)
             .centerSheetSurface()

@@ -474,11 +474,28 @@ struct PageSecondaryButtonStyle: ButtonStyle {
     }
 }
 
+private struct InkProminentButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var controlSize
+
+    func makeBody(configuration: Configuration) -> some View {
+        let small = controlSize == .small || controlSize == .mini
+        let height: CGFloat = small ? 24 : (controlSize == .large ? 34 : 30)
+        let shape = RoundedRectangle(cornerRadius: 6)
+        configuration.label
+            .font(.system(size: small ? 11.5 : 13, weight: .semibold))
+            .foregroundStyle(isEnabled ? ZirmetoTheme.onAccent : ZirmetoTheme.ink2)
+            .padding(.horizontal, small ? 10 : 14)
+            .frame(minHeight: height)
+            .background(shape.fill(isEnabled ? ZirmetoTheme.ink : ZirmetoTheme.neutralPillFill))
+            .contentShape(shape)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+    }
+}
+
 extension View {
     func inkProminentButton() -> some View {
-        buttonStyle(.borderedProminent)
-            .tint(ZirmetoTheme.ink)
-            .foregroundStyle(ZirmetoTheme.onAccent)
+        buttonStyle(InkProminentButtonStyle())
     }
 
     func centerSheetSurface() -> some View {
@@ -497,12 +514,22 @@ extension View {
     /// Keep native switch sizing, focus, dragging, and accessibility. The system
     /// thumb stays white even on birch, so paint the on state over the control.
     func inkSwitch(isOn: Bool) -> some View {
-        overlay {
+        modifier(InkSwitchModifier(isOn: isOn))
+    }
+}
+
+private struct InkSwitchModifier: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        content.overlay {
             if isOn {
                 Capsule().fill(ZirmetoTheme.ink)
                     .overlay(alignment: .trailing) {
                         Circle().fill(ZirmetoTheme.onAccent).aspectRatio(1, contentMode: .fit).padding(2)
                     }
+                    .opacity(isEnabled ? 1 : 0.45)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -511,6 +538,8 @@ extension View {
 }
 
 private struct TransferProgressStyle: ProgressViewStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         if let fraction = configuration.fractionCompleted {
             ProgressView(configuration).progressViewStyle(.linear)
@@ -528,9 +557,21 @@ private struct TransferProgressStyle: ProgressViewStyle {
                     }
                 }
         } else {
-            ProgressView(configuration).progressViewStyle(.linear)
-                .tint(ZirmetoTheme.progress)
-                .background(ZirmetoTokens.line, in: Capsule())
+            Capsule().fill(ZirmetoTokens.line)
+                .frame(idealHeight: 4, maxHeight: 4)
+                .overlay {
+                    GeometryReader { proxy in
+                        TimelineView(.animation(paused: reduceMotion)) { context in
+                            let phase = context.date.timeIntervalSinceReferenceDate * .pi
+                            let position = reduceMotion ? 0.5 : CGFloat((1 - cos(phase)) / 2)
+                            let width = proxy.size.width / 3
+                            Capsule().fill(ZirmetoTheme.progress)
+                                .frame(width: width)
+                                .offset(x: (proxy.size.width - width) * position)
+                        }
+                    }
+                }
+                .accessibilityRepresentation { ProgressView(configuration).progressViewStyle(.circular) }
         }
     }
 }

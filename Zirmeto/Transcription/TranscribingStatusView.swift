@@ -171,8 +171,6 @@ struct TranscribingStatusView: View {
                     .frame(height: 3)
                     .accessibilityLabel(presentation.status)
                     .accessibilityIdentifier("transcribing-progress-bar")
-            } else if reduceMotion {
-                Capsule().fill(ZirmetoTokens.line).frame(height:3).accessibilityHidden(true)
             } else {
                 ProgressView().transferProgressBar()
                     .frame(height:3).accessibilityLabel(presentation.status)

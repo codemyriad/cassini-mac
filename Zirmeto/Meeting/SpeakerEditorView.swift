@@ -154,8 +154,10 @@ struct SpeakerEditorView:View {
                     .fixedSize(horizontal:false,vertical:true)
             }
             Spacer(minLength:0)
-            SpeakerBackgroundSwitch(isOn:$edit.isBackgroundVoice,enabled:!edit.working)
+            SpeakerBackgroundSwitch(isOn:$edit.isBackgroundVoice)
+                .fixedSize()
                 .inkSwitch(isOn: edit.isBackgroundVoice)
+                .disabled(edit.working)
                 .frame(width:38,height:22)
                 .accessibilityIdentifier("speaker-background-voice")
         }.padding(14).background(ZirmetoTheme.field,in:RoundedRectangle(cornerRadius:10))
@@ -209,12 +211,12 @@ struct SpeakerEditorView:View {
                 }
                 Spacer(minLength:0)
                 SpeakerRememberSwitch(
-                    isOn: Binding(get: { canUseRemember ? edit.rememberVoice : false }, set: { if canUseRemember { edit.rememberVoice = $0 } }),
-                    enabled: canUseRemember
+                    isOn: Binding(get: { canUseRemember ? edit.rememberVoice : false }, set: { if canUseRemember { edit.rememberVoice = $0 } })
                 )
+                    .fixedSize()
                     .inkSwitch(isOn: canUseRemember && edit.rememberVoice)
                     .frame(width:38,height:22)
-                    .opacity(canUseRemember ? 1 : 0.45)
+                    .disabled(!canUseRemember)
                     .accessibilityIdentifier("speaker-remember-voice")
             }
         }.padding(14).background(ZirmetoTheme.field,in:RoundedRectangle(cornerRadius:10))
@@ -568,8 +570,11 @@ private struct SpeakerActionButton:NSViewRepresentable {
         button.title=title;button.setAccessibilityLabel(title)
         button.invoke=action;button.isEnabled=enabled && context.environment.isEnabled
         if control == .save {
-            button.bezelColor = ZirmetoTheme.nsInk
-            button.contentTintColor = ZirmetoTokens.ns.onAccent
+            button.bezelColor = button.isEnabled ? ZirmetoTheme.nsInk : nil
+            let tint = button.isEnabled ? ZirmetoTokens.ns.onAccent : ZirmetoTheme.nsInk3
+            button.attributedTitle = NSAttributedString(string: title, attributes: [
+                .font: NSFont.systemFont(ofSize: 13), .foregroundColor: tint
+            ])
         }
         button.keyEquivalent=key;button.keyEquivalentModifierMask=[]
         button.isBordered=symbol == nil
@@ -652,7 +657,6 @@ private struct SpeakerNameField:NSViewRepresentable {
 
 private struct SpeakerRememberSwitch:NSViewRepresentable {
     @Binding var isOn:Bool
-    let enabled:Bool
     func makeNSView(context:Context)->Switch {
         let view=Switch(frame:.zero)
         view.target=view;view.action=#selector(Switch.change(_:));view.controlSize = .small
@@ -662,7 +666,7 @@ private struct SpeakerRememberSwitch:NSViewRepresentable {
         return view
     }
     func updateNSView(_ view:Switch,context:Context) {
-        view.state=isOn ? .on:.off;view.isEnabled=enabled && context.environment.isEnabled
+        view.state=isOn ? .on:.off;view.isEnabled=context.environment.isEnabled
         view.changed={isOn=$0};SpeakerEditorChrome.register(view,as:.remember)
     }
     final class Switch:NSSwitch {
@@ -675,7 +679,6 @@ private struct SpeakerRememberSwitch:NSViewRepresentable {
 
 private struct SpeakerBackgroundSwitch:NSViewRepresentable {
     @Binding var isOn:Bool
-    let enabled:Bool
     func makeNSView(context:Context)->SpeakerRememberSwitch.Switch {
         let view=SpeakerRememberSwitch.Switch(frame:.zero)
         view.target=view;view.action=#selector(SpeakerRememberSwitch.Switch.change(_:));view.controlSize = .small
@@ -685,7 +688,7 @@ private struct SpeakerBackgroundSwitch:NSViewRepresentable {
         return view
     }
     func updateNSView(_ view:SpeakerRememberSwitch.Switch,context:Context) {
-        view.state=isOn ? .on:.off;view.isEnabled=enabled && context.environment.isEnabled
+        view.state=isOn ? .on:.off;view.isEnabled=context.environment.isEnabled
         view.changed={isOn=$0};SpeakerEditorChrome.register(view,as:.background)
     }
 }
