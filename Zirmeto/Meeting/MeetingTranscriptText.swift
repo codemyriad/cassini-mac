@@ -382,7 +382,7 @@ extension MeetingTranscriptText {
                 .init(speaker:"s1",startMs:1020,endMs:1500,text:"same")]
             let timeline = Timeline(words,endsBoundedByAudio:true)
             let layout = TranscriptBuilder.build(timeline:timeline,hidden:[],label:{ $0 },color:{ _ in .labelColor })
-            report["legacySearchUsesUniqueVisualRanges"] = layout.matchingWords("same",in:timeline) == [0,1,3,4,6,2]
+            report["legacySearchUsesUniqueVisualRanges"] = layout.matchingWords("same",in:timeline) == [0,1,3,2,4,6]
         }
         report["inlineCopyHasSingleSpaces"] = storage.string == "We agree. (Unidentified voice: Yes.) Thanks."
         let prefix = string.range(of:"(Unidentified voice: "), suffix = string.range(of:")")

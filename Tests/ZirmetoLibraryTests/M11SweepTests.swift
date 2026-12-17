@@ -86,7 +86,7 @@ private enum Reference {
                 guard let before = pools.indices.last(where:{ !pools[$0].isEmpty && pools[$0][0].start < turn.startMs }),
                       before + 1 < pools.count, let left = pools[before].last, let right = pools[before + 1].first else { continue }
                 let inside = pools.filter { !$0.isEmpty && turn.startMs < $0[0].start && $0[0].start <= turn.endMs }
-                if inside.count > 2 || (inside.count == 2 && inside.filter({ $0.last!.end <= turn.endMs }).count != 1) { continue }
+                if inside.count > 2 || inside.filter({ $0.last!.end <= turn.endMs }).count > 1 { continue }
                 if turn.startMs - left.end > P.sideGapMs || right.start - turn.endMs > P.sideGapMs { continue }
                 let score = (left.end,host.endMs - host.startMs)
                 if best == nil || score > best!.score { best = (score,host.id,host.fragments[before].upperBound - 1) }

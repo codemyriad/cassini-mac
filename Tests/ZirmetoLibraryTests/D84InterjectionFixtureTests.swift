@@ -18,7 +18,9 @@ struct D84InterjectionFixtureTests {
             let wordIndices: [Int]; let text: String
         }
     }
-    @Test(arguments:["acknowledgment","competing","monologue","overlapping-turns","brief-reply","seam-gap"])
+    @Test(arguments:["acknowledgment","competing","monologue","overlapping-turns","brief-reply","seam-gap",
+                     "two-fragment-acknowledgment","longer-acknowledgment","enclosed-restarts","overlapping-restarts",
+                     "three-host-starts","host-start-at-reply-end","host-end-at-reply-end","host-end-after-reply-end"])
     func viewerRows(name: String) throws {
         let root = try #require(Bundle.module.url(forResource:name,withExtension:"words.json",subdirectory:"Golden/interjections"))
         let fixture = try JSONDecoder().decode(Fixture.self,from:Data(contentsOf:root))
@@ -30,7 +32,7 @@ struct D84InterjectionFixtureTests {
             Expected.Row(speaker:row.speaker,continuation:row.continuation,startMs:row.startMs,endMs:row.endMs,over:row.over,crosstalk:row.crosstalk,
                          members:row.members.map { .init(kind:$0.kind,speaker:$0.speaker,crosstalk:$0.crosstalk,wordIndices:$0.wordIndices,text:$0.text) })
         }
-        #expect(actual == expected.rows,"Viewer 1111155: \(name)")
+        #expect(actual == expected.rows,"Viewer: \(name)")
         let rendered = result.rows.flatMap(\.members).flatMap(\.wordIndices)
         #expect(rendered.sorted() == Array(fixture.items.indices),"Every atom exactly once")
         #expect(result.words.map(\.text) == fixture.items.map(\.text))
@@ -376,13 +378,14 @@ struct D84InterjectionFixtureTests {
         #expect(result.rows.flatMap(\.members).flatMap(\.wordIndices).sorted() == Array(input.indices))
     }
 
-    @Test func briefTwoWordAcknowledgementSpanningTwoHostFragmentsFoldsInline() throws {
+    @Test(arguments: [Int64(1637), Int64(2010)])
+    func briefTwoWordAcknowledgementSpanningTwoHostFragmentsFoldsInline(_ middleEnd: Int64) throws {
         let input = [
             w("A", 287, 367, "it"),
             w("A", 617, 927, "and,"),
             w("B", 1019, 1289, "Ja,"),
             w("A", 1087, 1337, "uh,"),
-            w("A", 1417, 1637, "because"),
+            w("A", 1417, middleEnd, "because"),
             w("B", 1519, 1979, "oké."),
             w("A", 1637, 1747, "of"),
             w("A", 1997, 2457, "conflicts."),
