@@ -9,9 +9,9 @@ import ZirmetoRecording
     private static func report(_ value: [String:Any]) throws {
         try FileHandle.standardOutput.write(contentsOf:JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]) + Data([10]))
     }
-    private static func wait(_ message: String, _ condition: @escaping @MainActor () -> Bool) async throws {
+    private static func wait(_ message: String, timeout: Double = 35, _ condition: @escaping @MainActor () -> Bool) async throws {
         do {
-            try await CaptureSelfTest.wait(timeout:35,condition)
+            try await CaptureSelfTest.wait(timeout:timeout,condition)
         } catch {
             throw NSError(domain:"BrowserReturnSelfTest",code:1,userInfo:[NSLocalizedDescriptionKey:message])
         }
@@ -41,7 +41,13 @@ import ZirmetoRecording
               ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted" else { exit(77) }
         let collection = CaptureCollection.shared
         do {
-            try await wait("Real browser did not discover the call") { collection.connected && collection.hasCalls && CompanionSetup.shared.prepared }
+            // The extension starts before host registration. Give its reconnect
+            // loop the same setup budget as BrowserBackgroundSelfTest.
+            try await wait("Browser companion did not connect", timeout:85) {
+                collection.connected && CompanionSetup.shared.prepared
+            }
+            try report(["phase":"connected"])
+            try await wait("Real browser did not discover the call") { collection.connected && collection.hasCalls }
             try await collection.record()
             try await wait("Real browser capture did not deliver PCM") {
                 guard collection.captures.count == 1, let value = collection.captures.values.first, value.peerKnown else { return false }

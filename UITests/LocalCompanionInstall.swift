@@ -11,6 +11,7 @@ final class LocalCompanionInstall: XCTestCase {
         guard env["ZIRMETO_LOCAL_GUIDE_GATE"] == "1", let configPath = env["ZIRMETO_LOCAL_GUIDE_CONFIG"] else {
             throw XCTSkip("Hosted local-companion job only")
         }
+        continueAfterFailure = false // Never send the next HID event after a failed wait.
         let config = try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:configPath))) as! [String:String]
         func value(_ key: String) throws -> String { try XCTUnwrap(config[key],key) }
         let installed = URL(fileURLWithPath:try value("installed")), output = URL(fileURLWithPath:try value("output"))
@@ -59,6 +60,9 @@ final class LocalCompanionInstall: XCTestCase {
         wait("The guide opens its bundled empty page") { (address.value as? String)?.hasSuffix("/Zirmeto.html") == true }
         // Its native address-field value proves the actual page and paste target.
         key(0x25,flags:.maskCommand) // L
+        wait("Chromium address bar has keyboard focus",timeout:10) {
+            (address.value(forKey:"hasKeyboardFocus") as? Bool) == true
+        }
         key(0x09,flags:.maskCommand) // V
         wait("Chromium receives the copied Extensions address") { (address.value as? String)?.hasPrefix("chrome://extensions") == true }
         key(0x24) // Return
@@ -81,8 +85,19 @@ final class LocalCompanionInstall: XCTestCase {
         let choose = chrome.buttons["OKButton"]
         XCTAssertTrue(choose.waitForExistence(timeout:10),chrome.debugDescription)
         key(0x05,flags:[.maskCommand,.maskShift]) // G
+        let goTo = chrome.sheets["GoToWindow"]
+        let pathField = goTo.descendants(matching:.any).matching(identifier:"PathTextField").firstMatch
+        wait("Go to Folder is ready for paste",timeout:10) {
+            goTo.exists && pathField.exists && (pathField.value(forKey:"hasKeyboardFocus") as? Bool) == true
+        }
         key(0x09,flags:.maskCommand)
+        wait("Go to Folder received the copied installation path",timeout:10) {
+            (pathField.value as? String)?.contains(installed.path) == true
+        }
         key(0x24)
+        wait("Go to Folder closed and Select is ready",timeout:10) {
+            !goTo.exists && choose.exists && choose.isEnabled && choose.isHittable
+        }
         choose.click()
         let extensionID = "pcafdaahfhjiolfpfnlhmljfgoabbaij"
         let identity = chrome.staticTexts.matching(NSPredicate(format:"value CONTAINS %@ OR label CONTAINS %@",extensionID,extensionID)).firstMatch
