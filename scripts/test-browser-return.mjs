@@ -176,7 +176,10 @@ try {
  // A phase may still be buffered when exit fires. Fail missing phases only
  // after close, when both output streams have drained.
  child.on('close',() => {closed=true; changes.emit('change');});
- await wait(() => phases.has('recording'),'No real app-owned browser recording');
+ try {
+  await wait(() => phases.has('connected'),'Browser companion did not connect',95000);
+  await wait(() => phases.has('recording'),'No real app-owned browser recording');
+ } catch (error) { await extensionDiagnostics(); throw error; }
  // Reload the same call address: the old document unloads and the new one
  // keeps its call silent until the app has fallen back to computer sound.
  returning = true;
