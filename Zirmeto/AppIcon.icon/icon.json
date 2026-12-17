@@ -1,13 +1,13 @@
 {
   "fill" : {
-    "solid" : "srgb:0.05098,0.06275,0.08235,1.00000"
+    "solid" : "srgb:0.06667,0.04706,0.03137,1.00000"
   },
   "groups" : [
     {
       "layers" : [
         {
           "image-name" : "zirmeto-icon-foreground-1024.svg",
-          "name" : "Saturn"
+          "name" : "Pinecone"
         }
       ],
       "shadow" : {
