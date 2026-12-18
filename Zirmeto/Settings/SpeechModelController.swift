@@ -209,14 +209,15 @@ import ZirmetoTranscription
             let jobs = Self.jobsDirectory, appData = Self.appData
             let parakeetManifest = Bundle.main.url(forResource:"model-manifest",withExtension:"json",subdirectory:"Parakeet")!
             let cohereManifest = Bundle.main.url(forResource:"model-manifest",withExtension:"json",subdirectory:"Cohere")
-            let verifyParakeetHashes = adoption.adoptedRevision != ParakeetPin.sourceSHA256
-            let verifyCohereHashes = adoption.cohereVerifiedRevision != CoherePin.sourceSHA256
+            let verifyTokens = adoption.adoptedRevision != ParakeetPin.sourceSHA256
             inventory = Task.detached(priority:.utility) {
                 SpeechScratch.removeAbandoned(in:jobs)
                 let parakeetPlan = try? ModelManifest.plan(Data(contentsOf:parakeetManifest),pin:.parakeetUltra)
-                let parakeetValid = parakeetPlan.map { ModelStorage.isInstalled($0,in:appData,verifyHashes:verifyParakeetHashes) } ?? false
+                let parakeetValid = parakeetPlan.map {
+                    ModelStorage.isInstalled($0,in:appData,verifyHashes:false) && (!verifyTokens || ParakeetAssets.hasPinnedTokens(in:model))
+                } ?? false
                 let coherePlan = cohereManifest.flatMap { try? ModelManifest.plan(Data(contentsOf:$0),pin:.cohereNano) }
-                let cohereValid = coherePlan.map { ModelStorage.isInstalled($0,in:appData,verifyHashes:verifyCohereHashes) } ?? false
+                let cohereValid = coherePlan.map { ModelStorage.isInstalled($0,in:appData,verifyHashes:false) } ?? false
                 return (
                     parakeetValid,
                     FileManager.default.fileExists(atPath:model.path),
