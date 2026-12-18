@@ -53,6 +53,7 @@ if headless:
     assert report['disabledSpectrogramHasNoLayers'] is True, report
     assert report['headlessOwnershipNoVisibleWindows'] is True, report
 for name in [
+    'fixtureFrameClock',
     'autoRecordUsesBrowserMicrophone','browserMeNeverAuthorizesHardware','firstRecordingDoesNotWaitForNotifications',
     'firstStartDeliveredWhileAcceptanceGated',
     'twoProfilesSameTabIndependent',
