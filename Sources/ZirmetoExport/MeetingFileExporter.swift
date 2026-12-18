@@ -163,8 +163,12 @@ public enum MeetingFileExporter {
                 let wordCount: Int
                 let items: [LibraryTranscriptItem]
             }
-            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]
-            let body = try encoder.encode(Body(language:language,wordCount:words.count,items:words))
+            // A carried transcript already has a payload. Encode words only for a new default.
+            func ownPayload() throws -> (Data, String, Int) {
+                let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]
+                let body = try encoder.encode(Body(language:language,wordCount:words.count,items:words))
+                return (body,language,words.count)
+            }
             do {
                 try afterRead?(attempt)
                 // #122 review: a received file's transcripts go out byte for byte while Mac hasn't
@@ -177,7 +181,7 @@ public enum MeetingFileExporter {
                 let effectiveDateTag = excludeLegacy ? nil : dateTag
                 let writtenOnMac = original != nil && CodemyriadNamespace.transcribedOnMac(stored,importedTranscript:importedTranscript)
                 let mine = original == nil || (writtenOnMac && complete)
-                let set = try PortableMeetingTags.transcripts(own:mine ? (body,language,words.count) : nil,carried:original,shouldCancel:shouldCancel)
+                let set = try PortableMeetingTags.transcripts(own:mine ? ownPayload() : nil,carried:original,shouldCancel:shouldCancel)
                 let manifest = try self.manifest(current,digest:digest,original:original,choice:choice,dateTag:effectiveDateTag,originalTitle:originalTitle,
                                                  excludeLegacyImportTime:excludeLegacy,
                                                  timeZone:timeZone,importedTranscript:importedTranscript,transcripts:set,carriedOnly:!mine,
