@@ -672,25 +672,62 @@ class FoldedJobs(unittest.TestCase):
 
 
 class RentedRunnerRouting(unittest.TestCase):
-    def evaluate(self, expression, event, head, label, runner):
+    def evaluate(self, expression, event, head, label, runner, build_pool='', ref='refs/heads/main',
+                 repo='codemyriad/cassini-mac'):
         expression=expression.strip().removeprefix('${{').removesuffix('}}').strip()
         expression=expression.replace('&&',' and ').replace('||',' or ')
         payload=SimpleNamespace(pull_request=SimpleNamespace(head=SimpleNamespace(repo=SimpleNamespace(full_name=head)))) if event=='pull_request' else SimpleNamespace()
-        github=SimpleNamespace(event_name=event,repository='codemyriad/cassini-mac',event=payload)
-        return eval(expression,{'__builtins__':{}},{'github':github,'vars':SimpleNamespace(CM_MAC_RUNNER=label,CM_MAC_GUI_RUNNER=label),
-                    'matrix':SimpleNamespace(runner=runner)})
+        github=SimpleNamespace(event_name=event,repository=repo,event=payload,ref=ref)
+        variables=SimpleNamespace(CM_MAC_RUNNER=label,CM_MAC_GUI_RUNNER=label,CM_MAC_BUILD_RUNNER=build_pool)
+        return eval(expression,{'__builtins__':{}},{'github':github,'vars':variables,
+                    'matrix':SimpleNamespace(runner=runner),'fromJSON':json.loads})
 
     def worker(self):
         return (ROOT/'.github/workflows/ux-whistle.yml').read_text().split('  worker:',1)[1].split('  bundle:',1)[0]
 
+    def runner_expressions(self):
+        for path in sorted((ROOT/'.github/workflows').glob('*.yml')):
+            for name,job in re.findall(r'(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)',path.read_text()):
+                match=re.search(r'^    runs-on: (.+(?:\n      .+)*)',job,re.M)
+                if not match:
+                    continue
+                route=match.group(1).removeprefix('>-')
+                if 'vars.CM_MAC' in route:
+                    yield path.name,name,' '.join(route.split())
+
+    def test_build_pool_is_opt_in_for_trusted_build_kit_and_worker_jobs_only(self):
+        canonical='codemyriad/cassini-mac'
+        pool=['self-hosted','macOS','ARM64','cm-mac-m4','macos-26']
+        expected_jobs={('ci-build.yml','build'),('ci.yml','kit'),('ci.yml','ux_workers')}
+        routes=list(self.runner_expressions())
+        self.assertEqual({(path,name) for path,name,expr in routes if 'vars.CM_MAC_BUILD_RUNNER' in expr},expected_jobs)
+        for path,name,expr in routes:
+            for event,repo,head,ref,eligible in [
+                ('pull_request',canonical,canonical,'refs/pull/42/merge',True),
+                ('pull_request',canonical,'fork/repo','refs/pull/42/merge',False),
+                ('pull_request',canonical,'','refs/pull/42/merge',False),
+                ('pull_request','another/mac','another/mac','refs/pull/42/merge',False),
+                ('push',canonical,'','refs/heads/main',True),
+                ('push',canonical,'','refs/heads/dev',False),
+                ('push',canonical,'','refs/tags/v1',False),
+                ('push','another/mac','','refs/heads/main',False),
+                *[(e,canonical,'','refs/heads/main',False) for e in
+                  ('schedule','workflow_dispatch','pull_request_target','workflow_run','issue_comment','workflow_call','unknown')],
+            ]:
+                for hosted in ('macos-15','macos-15-intel'):
+                    for label in ('cm-mac-m4','','another-pool'):
+                        normal=self.evaluate(expr,event,head,label,hosted,'',ref,repo)
+                        for requested in ('macos-26','xcode-27','unexpected',''):
+                            allowed=(eligible and (path,name) in expected_jobs and
+                                     label=='cm-mac-m4' and requested=='macos-26')
+                            with self.subTest(path=path,job=name,event=event,head=head,label=label,requested=requested):
+                                self.assertEqual(self.evaluate(expr,event,head,label,hosted,requested,ref,repo),
+                                                 pool if allowed else normal)
+
     def test_actual_expressions_route_only_trusted_jobs_with_a_configured_runner(self):
         producer=(ROOT/'.github/workflows/ci-build.yml').read_text()
         # Evaluate every actual rented-runner expression, including reusable workflows.
-        routes=[]
-        for path in sorted((ROOT/'.github/workflows').glob('*.yml')):
-            for route in re.findall(r'^    runs-on: (.+)$',path.read_text(),re.M):
-                if 'vars.CM_MAC' in route:
-                    routes.append((path.name,route))
+        routes=[(path,route) for path,_,route in self.runner_expressions()]
         self.assertEqual(len(routes),11)
         events=['push','schedule','workflow_dispatch','pull_request',
                 'pull_request_target','workflow_run','issue_comment','workflow_call',

@@ -86,7 +86,15 @@ jobs:
     uses: ./.github/workflows/ci-build-release.yml
   kit:
     name: ZirmetoKit tests and conformance
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || 'macos-15' }}
+    runs-on: >-
+      ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+           || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+          && (github.repository == 'codemyriad/cassini-mac' && vars.CM_MAC_RUNNER == 'cm-mac-m4'
+              && vars.CM_MAC_BUILD_RUNNER == 'macos-26'
+              && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+              && fromJSON('["self-hosted","macOS","ARM64","cm-mac-m4","macos-26"]')
+              || vars.CM_MAC_RUNNER)
+          || 'macos-15' }}
     # About 2.5x its historical p95 (9.2 min) plus 45m host lock + 1m cleanup; a
     # hang can't hold a shared macOS slot for 6 hours (D66 mac-P0-5, #130 review).
     timeout-minutes: 76
@@ -246,7 +254,15 @@ jobs:
     name: UX workers and conformance
     needs: [changes, build]
     if: ${{ always() && !cancelled() && needs.build.result == 'success' && needs.changes.outputs.full_ci != 'true' && (needs.changes.outputs.whistle != 'false' || needs.changes.outputs.parakeet != 'false' || needs.changes.outputs.browser_setup != 'false' || needs.changes.outputs.boards != 'false') }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || 'macos-15' }}
+    runs-on: >-
+      ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+           || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+          && (github.repository == 'codemyriad/cassini-mac' && vars.CM_MAC_RUNNER == 'cm-mac-m4'
+              && vars.CM_MAC_BUILD_RUNNER == 'macos-26'
+              && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+              && fromJSON('["self-hosted","macOS","ARM64","cm-mac-m4","macos-26"]')
+              || vars.CM_MAC_RUNNER)
+          || 'macos-15' }}
     # One wait before restoring products, one before running the selected checks.
     timeout-minutes: 151
     defaults:
