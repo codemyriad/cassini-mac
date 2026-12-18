@@ -235,6 +235,27 @@ final class CaptureProbeProcess: @unchecked Sendable {
     static func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         guard condition() else { throw NSError(domain:"CaptureSelfTest",code:1,userInfo:[NSLocalizedDescriptionKey:message]) }
     }
+    /// Simulated uptime keeps timer coalescing and stop races deterministic.
+    private static func checkFixtureFrameClock() throws {
+        var clock = CaptureFixtureFrameClock()
+        try require(clock.take(at:10)?.frames == 0..<160,"Admit the first fixture block immediately")
+        try require(clock.take(at:10.01) == nil,"An early tick never duplicates the first block")
+        let delayed = clock.take(at:10.681)
+        try require(delayed?.origin == 10 && delayed?.frames == 160..<5440,"A delayed tick delivers every elapsed block once")
+        try require(clock.take(at:10.681) == nil,"Duplicate ticks generate no additional audio")
+        // The live-folder failure placed only 680 ms across a 2.098 s fallback.
+        let tail = clock.take(at:12.098,stopping:true)
+        try require(tail?.origin == 10 && tail?.frames == 5440..<16640,"Stop delivers complete blocks since the last tick")
+        try require(clock.take(at:13) == nil && clock.take(at:14,stopping:true) == nil,"Stop closes the fixture clock")
+        clock = CaptureFixtureFrameClock()
+        try require(clock.take(at:20,stopping:true) == nil,"Stopping before admission cannot create a first buffer")
+        clock = CaptureFixtureFrameClock()
+        let restart = clock.take(at:30)
+        try require(restart?.origin == 30 && restart?.frames == 0..<160,"A restart gets a fresh origin and tone phase")
+        let stalled = clock.take(at:3600)
+        try require(stalled?.frames == 160..<16160,"A long stall produces at most two seconds per delivery")
+        try require(clock.take(at:3600.02)?.frames == 16160..<32160,"A later delivery continues the bounded backlog")
+    }
     /// E1: observe product state changes, with a deadline that can only fail.
     /// Capture snapshots also cover thread-safe owner changes and the generated
     /// driver's callbacks which are deliberately outside Observation itself.
@@ -292,6 +313,8 @@ final class CaptureProbeProcess: @unchecked Sendable {
             didSet { try? FileHandle.standardError.write(contentsOf:Data("CaptureSelfTest progress: \(stage)\n".utf8)) }
         }
         do {
+            try checkFixtureFrameClock()
+            report["fixtureFrameClock"] = true
             try await Task.detached {
                 try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
             }.value

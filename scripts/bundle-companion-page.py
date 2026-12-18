@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render the offline browser-opening page from the shared copy catalog, brand tokens, and Saturn mark."""
+"""Render the offline browser-opening page from the shared copy catalog, brand tokens, and Pinecone mark."""
 import argparse
 import html
 import json
@@ -21,9 +21,22 @@ def token_values(tokens_doc=None):
     return out
 
 
+PINECONE_MARK_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="17 25 66 66" fill="none" '
+    'stroke="currentColor" stroke-width="5.4" stroke-linecap="round">'
+    '<path d="M42.48 85.26A8 8 0 0 1 57.52 85.26 '
+    'M35.87 80.49A16 16 0 0 1 64.13 80.49 '
+    'M30.58 73.89A24 24 0 0 1 69.42 73.89 '
+    'M27.77 64.98A32 32 0 0 1 72.23 64.98 '
+    'M28.80 54.08A40 40 0 0 1 71.20 54.08 '
+    'M36.77 41.86A48 48 0 0 1 63.23 41.86 '
+    'M50 38L50 31"/></svg>'
+)
+
+
 def mark_values():
     return {
-        'mark.saturnNav': (ROOT/'Zirmeto/Resources/Brand/saturn-nav.svg').read_text().strip(),
+        'mark.pinecone': PINECONE_MARK_SVG,
     }
 
 
