@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
+import CoreImage
 import Observation
 import ZirmetoLibrary
 
@@ -30,15 +31,14 @@ struct ZirmetoSettingsView: View {
             SettingsBrowserView().tabItem { Label(SettingsTab.browser.title,systemImage:SettingsTab.browser.icon) }.tag(SettingsTab.browser)
             SettingsUpdatesView().tabItem { Label(SettingsTab.updates.title,systemImage:SettingsTab.updates.icon) }.tag(SettingsTab.updates)
         }.frame(width:700,height:520)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .overlay(alignment: .top) {
+                Rectangle().fill(ZirmetoTheme.lineSoft).frame(height: 1)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
             .preferredColorScheme(LibraryLaunchContext.screenshotDark ? .dark : (LibraryLaunchContext.current.screenshot ? .light : nil))
             .font(.system(size:13)).accessibilityLabel(UXText.text("settings.pages.a11y"))
-            .background(WindowAccessor { window in
-                guard let window else { return }
-                window.title = UXText.text("settings.title"); window.setAccessibilityIdentifier("zirmeto-settings-window")
-                #if DEBUG
-                SettingsFixture.prepare(window)
-                #endif
-            })
+            .background(SettingsWindowChrome(tab: navigation.tab))
             .sheet(isPresented:Binding(get:{ companion.presenter == .settings },set:{ if !$0 { companion.close() } })) {
                 CompanionSetupView()
             }
@@ -409,7 +409,6 @@ private struct SettingsTranscriptionView: View {
                         Text(UXText.text("models.builtIn"))
                             .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2).padding(.top,2)
                     }.padding(.horizontal,12).padding(.vertical,10).frame(maxWidth:.infinity,alignment:.leading)
-                        .background(models.usesWhistle ? ZirmetoTheme.accentTint.opacity(0.6) : Color.clear)
                         .accessibilityElement(children:.contain).accessibilityIdentifier("settings-whistle-row")
                     Divider().padding(.horizontal,10)
                     HStack(alignment:.top,spacing:12) {
@@ -451,7 +450,6 @@ private struct SettingsTranscriptionView: View {
                                 .disabled(models.busy).accessibilityIdentifier("settings-download-parakeet")
                         }
                     }.padding(.horizontal,12).padding(.vertical,10).frame(maxWidth:.infinity,alignment:.leading)
-                        .background(models.usesParakeet ? ZirmetoTheme.accentTint.opacity(0.6) : Color.clear)
                         .accessibilityElement(children:.contain).accessibilityIdentifier("settings-parakeet-row")
                     Divider().padding(.horizontal,10)
                     HStack(alignment:.top,spacing:12) {
@@ -498,7 +496,6 @@ private struct SettingsTranscriptionView: View {
                                 .disabled(models.cohereBusy).accessibilityIdentifier("settings-download-cohere")
                         }
                     }.padding(.horizontal,12).padding(.vertical,10).frame(maxWidth:.infinity,alignment:.leading)
-                        .background(models.usesCohereNano ? ZirmetoTheme.accentTint.opacity(0.6) : Color.clear)
                         .accessibilityElement(children:.contain).accessibilityIdentifier("settings-cohere-row")
                 }.background(ZirmetoTheme.surface,in:RoundedRectangle(cornerRadius:10))
                     .clipShape(RoundedRectangle(cornerRadius:10))
@@ -635,7 +632,29 @@ private struct ShortcutCaptureView: NSViewRepresentable {
     }
 }
 
-private struct SpeechRadio: NSViewRepresentable {
+private struct SpeechRadio: View {
+    @Environment(\.isEnabled) private var isEnabled
+    let selected: Bool
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        SpeechRadioControl(selected: selected, label: label, action: action)
+            .overlay {
+                if selected {
+                    Circle().fill(ZirmetoTheme.ink)
+                        .overlay {
+                            Circle().fill(ZirmetoTheme.onAccent).frame(width: 6, height: 6)
+                        }
+                        .opacity(isEnabled ? 1 : 0.45)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+private struct SpeechRadioControl: NSViewRepresentable {
     let selected: Bool
     let label: String
     let action: () -> Void
@@ -651,6 +670,170 @@ private struct SpeechRadio: NSViewRepresentable {
         var action: () -> Void
         init(_ action: @escaping () -> Void) { self.action = action }
         @objc func select() { action() }
+    }
+}
+
+private struct SettingsWindowChrome: NSViewRepresentable {
+    let tab: SettingsTab
+
+    func makeNSView(context: Context) -> ChromeView {
+        let view = ChromeView()
+        view.selectedTab = tab
+        return view
+    }
+
+    func updateNSView(_ view: ChromeView, context: Context) {
+        view.selectedTab = tab
+        view.applyNowAndNextTurn()
+    }
+
+    final class ChromeView: NSView {
+        var selectedTab: SettingsTab = .recording
+        private var toolbarObservation: NSKeyValueObservation?
+        private var windowObservers: [NSObjectProtocol] = []
+        private weak var observedWindow: NSWindow?
+
+        deinit { tearDownObservers() }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil { tearDownObservers() }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            attachIfNeeded()
+            applyNowAndNextTurn()
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            applyToolbarInk()
+        }
+
+        private func tearDownObservers() {
+            toolbarObservation?.invalidate()
+            toolbarObservation = nil
+            for token in windowObservers {
+                NotificationCenter.default.removeObserver(token)
+            }
+            windowObservers.removeAll()
+            observedWindow = nil
+        }
+
+        private func attachIfNeeded() {
+            guard let window else { tearDownObservers(); return }
+            if observedWindow !== window {
+                tearDownObservers()
+                observedWindow = window
+                window.title = UXText.text("settings.title")
+                window.setAccessibilityIdentifier("zirmeto-settings-window")
+                window.backgroundColor = ZirmetoTokens.ns.ground
+                window.titlebarAppearsTransparent = true
+                window.titlebarSeparatorStyle = .none
+                if let toolbar = window.toolbar {
+                    toolbarObservation = toolbar.observe(\.selectedItemIdentifier, options: [.new]) { [weak self] _, _ in
+                        Task { @MainActor [weak self] in self?.applyNowAndNextTurn() }
+                    }
+                }
+                for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+                    let token = NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                        Task { @MainActor [weak self] in self?.applyToolbarInk() }
+                    }
+                    windowObservers.append(token)
+                }
+                #if DEBUG
+                SettingsFixture.prepare(window)
+                #endif
+            }
+        }
+
+        func applyNowAndNextTurn() {
+            attachIfNeeded()
+            applyToolbarInk()
+            DispatchQueue.main.async { [weak self] in
+                self?.applyToolbarInk()
+            }
+        }
+
+        private func applyToolbarInk() {
+            guard let window else { return }
+            let settingsTitle = UXText.text("settings.title")
+            if window.title != settingsTitle {
+                window.title = settingsTitle
+            }
+            if window.backgroundColor != ZirmetoTokens.ns.ground {
+                window.backgroundColor = ZirmetoTokens.ns.ground
+            }
+            if !window.titlebarAppearsTransparent {
+                window.titlebarAppearsTransparent = true
+            }
+            if window.titlebarSeparatorStyle != .none {
+                window.titlebarSeparatorStyle = .none
+            }
+            let dark = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            guard let filter = Self.inkTintFilter(dark: dark),
+                  let themeFrame = window.contentView?.superview else { return }
+            Self.applyToolbarItemFilters(in: themeFrame, selectedTitle: selectedTab.title, filter: filter)
+        }
+
+        private static let linearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB).flatMap(NSColorSpace.init(cgColorSpace:))
+
+        private static func inkTintFilter(dark: Bool) -> CIFilter? {
+            let ink = ZirmetoTokens.inkEntry.resolvedNSColor(dark: dark)
+            guard let linearSRGBSpace,
+                  let linear = ink.usingColorSpace(linearSRGBSpace),
+                  let filter = CIFilter(name: "CIColorMatrix") else { return nil }
+            filter.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputRVector")
+            filter.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputGVector")
+            filter.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputBVector")
+            filter.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+            filter.setValue(CIVector(x: linear.redComponent, y: linear.greenComponent, z: linear.blueComponent, w: 0), forKey: "inputBiasVector")
+            return filter
+        }
+
+        private static func applyToolbarItemFilters(in root: NSView, selectedTitle: String, filter: CIFilter) {
+            var viewers: [NSView] = []
+            collectItemViewers(in: root, into: &viewers)
+            let anyButtonSelected = viewers.contains { hasSelectedButton(in: $0) }
+            for viewer in viewers {
+                let isSelected = anyButtonSelected ? hasSelectedButton(in: viewer) : hasLabelTitle(selectedTitle, in: viewer)
+                applyFilterToForegroundControls(in: viewer, filter: isSelected ? filter : nil)
+            }
+        }
+
+        private static func collectItemViewers(in view: NSView, into result: inout [NSView]) {
+            let name = String(describing: type(of: view))
+            if name.contains("ToolbarItemViewer") && !name.contains("Label") {
+                result.append(view)
+                return
+            }
+            for sub in view.subviews { collectItemViewers(in: sub, into: &result) }
+        }
+
+        private static func hasSelectedButton(in view: NSView) -> Bool {
+            if let button = view as? NSButton, button.state == .on { return true }
+            return view.subviews.contains { hasSelectedButton(in: $0) }
+        }
+
+        private static func hasLabelTitle(_ title: String, in view: NSView) -> Bool {
+            if let control = view as? NSControl, let cell = control.cell as? NSButtonCell, cell.title == title {
+                return true
+            }
+            if let field = view as? NSTextField, field.stringValue == title { return true }
+            return view.subviews.contains { hasLabelTitle(title, in: $0) }
+        }
+
+        private static func applyFilterToForegroundControls(in view: NSView, filter: CIFilter?) {
+            let name = String(describing: type(of: view))
+            if view is NSButton || name.contains("LabelView") || view is NSTextField {
+                view.wantsLayer = true
+                view.layerUsesCoreImageFilters = true
+                view.contentFilters = filter.map { [$0] } ?? []
+                return
+            }
+            for sub in view.subviews { applyFilterToForegroundControls(in: sub, filter: filter) }
+        }
     }
 }
 

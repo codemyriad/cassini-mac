@@ -126,7 +126,6 @@ targets:
           - $(SRCROOT)/Zirmeto/Resources/Zirmeto.html
           - $(SRCROOT)/Zirmeto/Resources/UX/strings.json
           - $(SRCROOT)/Zirmeto/Resources/Brand/tokens.json
-          - $(SRCROOT)/Zirmeto/Resources/Brand/saturn-nav.svg
           - $(SRCROOT)/scripts/bundle-companion-page.py
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Zirmeto.html
