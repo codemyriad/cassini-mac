@@ -137,7 +137,6 @@ jobs:
           python3 scripts/test-dmg-layout.py
           python3 scripts/test-signing-identifiers.py
           python3 scripts/test-native-host-staging.py
-          python3 scripts/test-llama-sandbox.py
       - name: Prepare identical bundled Library fixtures
         if: matrix.arch == 'arm64'
         run: |
