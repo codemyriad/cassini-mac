@@ -450,9 +450,11 @@ jobs:
     needs: [build]
     if: ${{ always() && !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'boards') && (inputs.products_ready || needs.build.result == 'success') }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_GUI_RUNNER || 'macos-26' }}
-    # Allow a 45-minute iOS simulator wait before each of restore and build,
+    # Allow an hour for an iOS simulator phase before each of restore and build,
     # in addition to the 36 minutes for the work itself.
-    timeout-minutes: 126
+    timeout-minutes: 156
+    env:
+      ZIRMETO_CI_LOCK_SECONDS: '3600'
     permissions:
       contents: read
       pull-requests: write
@@ -507,8 +509,8 @@ jobs:
       run: python3 scripts/hosted-display.py
     - name: Build ZirmetoScreenshots with nightly Xcode
       # Keep fixture preparation, project generation and compilation in one slot.
-      # Includes 45 minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 61
+      # Includes 60 minutes for the host lock and one minute for cancellation.
+      timeout-minutes: 76
       env:
         ZIRMETO_CI_ASSETS: ${{ runner.environment != 'github-hosted' && format('{0}/build', github.workspace) || '' }}
       run: |

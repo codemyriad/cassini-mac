@@ -137,25 +137,63 @@ class RunnerHygiene(unittest.TestCase):
         self.assertLess(build.index('uses: ./.github/actions/ci-workspace'), build.index('uses: actions/cache'))
         self.assertIn('timeout-minutes: 10', ci_job('changes'))
 
-    def test_worker_architecture_probes_use_arm64_without_queuing_for_a_compiler(self):
-        steps = ci_job('ux_workers').split('    steps:\n', 1)[1]
+    def assert_two_host_waits_budgeted(self, job, work_minutes):
+        self.assertIn("ZIRMETO_CI_LOCK_SECONDS: '3600'", job)
+        limit = int(re.search(r'(?m)^    timeout-minutes: (\d+)$', job)[1])
+        self.assertGreaterEqual(limit, work_minutes + 2 * 60)
+
+    def test_producer_groups_build_verification_and_packaging(self):
+        build = (ROOT/'.github/workflows/ci-build.yml').read_text()
+        self.assert_two_host_waits_budgeted(build, 31)
+        steps = build.split('    steps:\n', 1)[1]
+        locked = [step for step in steps.split('\n      - ') if '\n        run:' in step
+                  and 'shell:' not in step]
+        self.assertEqual(len(locked), 2)
+        swiftpm, app = locked
+        self.assertIn('if [[ "$ZIRMETO_CI_ARCH" == arm64 ]]; then\n            python3 scripts/test-ci-product-paths.py', swiftpm)
+        self.assertIn('fi\n          python3 scripts/ci-products.py pack swiftpm', swiftpm)
+        self.assertIn("if: matrix.arch == 'arm64'\n", app)
+        self.assertIn('INCLUDE_PARAKEET_MODEL: ${{ inputs.parakeet_models }}', app)
+        self.assertIn('if [[ "$INCLUDE_PARAKEET_MODEL" == true ]]; then', app)
+        self.assertIn('pack parakeet build/ci-upload/parakeet\n          fi', app)
+        self.assertIn('xcodebuild build-for-testing', app)
+        self.assertIn('pack debug', app)
+
+    def test_worker_probes_and_diagnostics_do_not_wait_for_compilation(self):
+        job = ci_job('ux_workers')
+        self.assert_two_host_waits_budgeted(job, 31)
+        steps = job.split('    steps:\n', 1)[1]
         probes = [step for step in steps.split('\n    - ') if 'shell: arch -arm64 ' in step]
         self.assertEqual(len(probes), 2)
         self.assertTrue(probes[0].startswith('run: test "$GITHUB_ACTIONS"'))
         self.assertIn('print(platform.machine())', probes[1])
-        self.assertEqual(steps.count('shell:'), len(probes))
+        locked = [step for step in steps.split('\n    - ') if '\n      run:' in step
+                  and '\n      shell:' not in step]
+        self.assertEqual(len(locked), 1)
+        for flag, command in [('BOARDS', 'check-ux-copy'), ('WHISTLE', 'test-whistle-worker'),
+                              ('PARAKEET', 'test-parakeet-worker'), ('BROWSER_SETUP', 'check-call-lifecycle')]:
+            guarded = locked[0].split(f'if [[ "${flag}" == true ]]; then\n', 1)[1].split('\n        fi', 1)[0]
+            self.assertIn(command, guarded)
+        self.assertIn('Preserve worker crash diagnostics\n      shell: bash', steps)
+        self.assertLess(locked[0].index('whistle_started=true'), locked[0].index('--filter Whistle'))
+        self.assertLess(locked[0].index('test-whistle-worker.py'), locked[0].index('whistle_passed=true'))
+        self.assertLess(locked[0].index('whistle_passed=true'), locked[0].index('if [[ "$PARAKEET"'))
+        self.assertEqual(step_condition(job, '- name: Preserve worker crash diagnostics'),
+                         "failure() && steps.worker_checks.outputs.whistle_started == 'true' && "
+                         "steps.worker_checks.outputs.whistle_passed != 'true'")
 
     def test_acceptance_waits_for_restore_and_build_only_on_a_provisioned_mac(self):
         body = (ROOT/'.github/workflows/ux-boards.yml').read_text()
         job = body.split('\n  acceptance_macos27:\n')[1]
         job = re.split(r'(?m)^  [\w-]+:', job)[0]
         self.assertIn('uses: ./.github/actions/ci-products', job)
-        self.assertGreaterEqual(int(re.search(r'(?m)^    timeout-minutes: (\d+)$', job)[1]), 36 + 2 * 45)
+        self.assert_two_host_waits_budgeted(job, 36)
         defaults, steps = job.split('    steps:\n', 1)
         self.assertIn('/scripts/ci-heavy.py" ', defaults)
         locked = [step for step in steps.split('    - name: ')[1:]
                   if '\n      run:' in step and '\n      shell:' not in step]
         self.assertEqual(len(locked), 1)
+        self.assertIn('timeout-minutes: 76', locked[0])
         for command in ('scripts/fetch-sparkle.py', 'xcodegen generate', 'xcodebuild build-for-testing'):
             self.assertIn(command, locked[0])
         self.assertEqual(steps.count('"$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building'), 2)
@@ -695,7 +733,7 @@ class RentedRunnerRouting(unittest.TestCase):
         action=(ROOT/'.github/actions/ci-products/action.yml').read_text()
         # The producer names its row's architecture for the compiler and for the packed identity.
         self.assertIn('      ZIRMETO_CI_ARCH: ${{ matrix.arch }}\n',producer)
-        self.assertIn('run: swift build --build-tests --arch ${{ matrix.arch }}\n',producer)
+        self.assertIn('          swift build --build-tests --arch ${{ matrix.arch }}\n',producer)
         self.assertEqual(producer.count('swift build'),1)
         # Restoring picks the same name and proves the machine executes it before any download.
         self.assertIn('run: bash scripts/ci-product-arch.sh\n',action)
