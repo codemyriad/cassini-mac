@@ -15,13 +15,17 @@ restore compiled Swift objects from a different source fingerprint.
   The producer groups SwiftPM compilation, path verification and packaging
   into one step. The ARM app build reacquires the lock after cache restores.
   The worker and macOS 27 acceptance jobs each restore products and then run
-  their selected checks or build in a second step. On provisioned runners all
-  three jobs allow two one-hour waits for serial iPhone and iPad test phases.
+  their selected checks or build in a second step. The universal Release job
+  also restores products first, then holds one lock for tool setup, Sparkle
+  verification, generation, compilation, bundle checks, packing and ZIP creation.
+  If ZIP creation fails, CI still uploads the verified product and fails the job.
+  On provisioned runners these four jobs allow two one-hour waits for serial
+  iPhone and iPad test phases.
   The dedicated GUI runner serializes display setup, tests of the prebuilt app
   and screenshot export.
 - The wrapper uses the **same blocking flock** as iOS `scripts/test-events.py`.
   It prints the current holder and time spent waiting. The default acquisition
-  deadline is 45 minutes. The three jobs above set `ZIRMETO_CI_LOCK_SECONDS`
+  deadline is 45 minutes. The four jobs above set `ZIRMETO_CI_LOCK_SECONDS`
   to 3600. The fleet shares `/Users/m1` across accounts, including the GUI
   account. Other hosts use the current home directory.
   `ZIRMETO_HEAVY_LOCK` or `ZIRMETO_HEAVY_LOCK_ROOT` can override this. The GUI

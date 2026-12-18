@@ -100,7 +100,6 @@ class RunnerHygiene(unittest.TestCase):
         for name, job_name, budgets in [
             ('ci.yml', 'kit', [49, 54, 51]),
             ('ci.yml', 'package_tests', [54, 58]),
-            ('ci-build-release.yml', 'release', [49]),
             ('ux-boards.yml', 'spectrogram', [58]),
         ]:
             body = (ROOT/'.github/workflows'/name).read_text()
@@ -158,6 +157,32 @@ class RunnerHygiene(unittest.TestCase):
         self.assertIn('pack parakeet build/ci-upload/parakeet\n          fi', app)
         self.assertIn('xcodebuild build-for-testing', app)
         self.assertIn('pack debug', app)
+
+    def test_release_waits_once_after_restore_and_keeps_a_verified_product_on_zip_failure(self):
+        job = (ROOT/'.github/workflows/ci-build-release.yml').read_text()
+        self.assert_two_host_waits_budgeted(job, 21)
+        steps = job.split('    steps:\n', 1)[1]
+        self.assertEqual(steps.count('uses: ./.github/actions/ci-products'), 1)
+        self.assertLess(steps.index('uses: ./.github/actions/ci-products'), steps.index('id: build_release'))
+        runs = [step for step in steps.split('\n      - ') if '\n        run:' in step]
+        self.assertEqual(len(runs), 1)
+        build, = runs
+        self.assertIn('id: build_release', build)
+        self.assertNotIn('shell:', build)  # Inherit the locked bash with -eo pipefail.
+        commands = ['command -v xcodegen', 'scripts/fetch-sparkle.py', 'xcodegen generate',
+                    'test ! -e UITests/Fixtures/Library', 'xcodebuild build', "ARCHS='arm64 x86_64'",
+                    'codesign --verify --deep --strict', 'scripts/check-signing-identifiers.py',
+                    'scripts/check-parakeet-bundle.py', 'scripts/ci-products.py pack release',
+                    'echo "release_ready=true" >> "$GITHUB_OUTPUT"', 'scripts/package-release.py']
+        positions = [build.index(command) for command in commands]
+        self.assertEqual(positions, sorted(positions))
+        product, archive, diagnostics = steps.split('uses: actions/upload-artifact@v7')[1:]
+        self.assertIn("!cancelled() && steps.build_release.outputs.release_ready == 'true'", product)
+        self.assertIn('name: ci-release\n', product)
+        self.assertNotIn('if:', archive)  # Default success condition.
+        self.assertIn('build/Zirmeto.zip.sha256', archive)
+        self.assertIn('if: failure()', diagnostics)
+        self.assertIn('path: build/release-build.log', diagnostics)
 
     def test_worker_probes_and_diagnostics_do_not_wait_for_compilation(self):
         job = ci_job('ux_workers')
