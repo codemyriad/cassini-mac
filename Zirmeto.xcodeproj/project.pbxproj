@@ -1438,7 +1438,6 @@
 				"$(SRCROOT)/Zirmeto/Resources/Zirmeto.html",
 				"$(SRCROOT)/Zirmeto/Resources/UX/strings.json",
 				"$(SRCROOT)/Zirmeto/Resources/Brand/tokens.json",
-				"$(SRCROOT)/Zirmeto/Resources/Brand/saturn-nav.svg",
 				"$(SRCROOT)/scripts/bundle-companion-page.py",
 			);
 			name = "Render offline companion paste hint";
