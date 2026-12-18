@@ -21,8 +21,11 @@ jobs:
     # Trusted runs build both architectures on the rented Apple Silicon Macs: the x86_64 row is
     # cross-compiled there (same Xcode, same target triple). Hosted runners stay the fallback.
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || matrix.runner }}
-    timeout-minutes: 76
+    # Two host-lock acquisitions on ARM, one for SwiftPM and one for the app.
+    # A serial iPhone + iPad simulator phase can occupy the host for over 45 minutes.
+    timeout-minutes: 151
     env:
+      ZIRMETO_CI_LOCK_SECONDS: '3600'
       # The architecture of this row's products, whatever machine builds them.
       ZIRMETO_CI_ARCH: ${{ matrix.arch }}
     defaults:
@@ -49,12 +52,13 @@ jobs:
           # Reuse compiled objects only for identical inputs. The new namespace
           # also excludes already-saved products built from cross-source restores.
           key: swiftpm-coherent-v1-${{ matrix.arch }}-${{ steps.xcode.outputs.fingerprint }}-${{ steps.xcode.outputs.workspace }}-${{ steps.swiftpm_key.outputs.hash }}
-      - name: Compile all native Swift executables and test bundles once
-        run: swift build --build-tests --arch ${{ matrix.arch }}
-      - name: Verify SwiftPM products at identical and different checkout paths
-        if: matrix.arch == 'arm64'
-        run: python3 scripts/test-ci-product-paths.py --evidence build/product-paths
-      - run: python3 scripts/ci-products.py pack swiftpm build/ci-upload/swiftpm
+      - name: Compile and verify SwiftPM products for this architecture
+        run: |
+          swift build --build-tests --arch ${{ matrix.arch }}
+          if [[ "$ZIRMETO_CI_ARCH" == arm64 ]]; then
+            python3 scripts/test-ci-product-paths.py --evidence build/product-paths
+          fi
+          python3 scripts/ci-products.py pack swiftpm build/ci-upload/swiftpm
       - uses: actions/upload-artifact@v7
         with:
           name: ci-swiftpm-${{ matrix.arch }}
@@ -77,12 +81,19 @@ jobs:
           # Every fetch checks its pinned digest before reuse. Keep valid artifacts
           # when a fetch script changes instead of forcing all GitHub downloads.
           restore-keys: pinned-fetches-${{ steps.xcode.outputs.fingerprint }}-
-      - name: Install build tools
+      - uses: actions/cache@v6
+        if: matrix.arch == 'arm64' && inputs.parakeet_models
+        with:
+          path: build/ParakeetModel
+          key: parakeet-model-v2-4179-${{ hashFiles('Parakeet/model-manifest.json', 'Sources/ZirmetoModels/**', 'Sources/zirmeto-model-fetch/**') }}
+      # Keep cache transfers and artifact uploads outside the shared compiler lock.
+      - name: Verify assets and signing, build universal app and UI tests
         if: matrix.arch == 'arm64'
-        run: brew install cmake xcodegen
-      - name: Verify pins and build universal offline assets once
-        if: matrix.arch == 'arm64'
+        env:
+          INCLUDE_PARAKEET_MODEL: ${{ inputs.parakeet_models }}
         run: |
+          echo '::group::Verify pinned assets'
+          brew install cmake xcodegen
           python3 scripts/fetch-whistle.py --output build/Whistle
           python3 scripts/fetch-vad.py --output build/Whistle
           python3 scripts/fetch-opus.py --output build/Opus
@@ -90,6 +101,46 @@ jobs:
           python3 scripts/fetch-cohere-runtime.py --output build/Cohere
           python3 scripts/ci-products.py pack assets build/ci-upload/assets
           python3 scripts/ci-products.py pack runtime build/ci-upload/runtime
+          if [[ "$INCLUDE_PARAKEET_MODEL" == true ]]; then
+            .build/debug/zirmeto-model-fetch --output build/ParakeetModel
+            python3 scripts/ci-products.py pack parakeet build/ci-upload/parakeet
+          fi
+          echo '::endgroup::'
+
+          echo '::group::Check signing and prepare Library fixtures'
+          python3 scripts/fetch-sparkle.py
+          python3 scripts/fetch-sparkle.py --spm-cache "$HOME/Library/Caches/org.swift.swiftpm/artifacts"
+          python3 scripts/test-sparkle-cache.py
+          python3 scripts/test-release.py
+          python3 scripts/test-publish-release.py
+          python3 scripts/test-signing-keychain.py
+          python3 scripts/test-dmg-layout.py
+          python3 scripts/test-signing-identifiers.py
+          python3 scripts/test-native-host-staging.py
+          python3 Tests/ZirmetoLibraryTests/LibraryVectors/make.py UITests/Fixtures/Library
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          for case in Path('UITests/Fixtures/Library').iterdir():
+              if case.name not in ('main', 'empty', 'first-record', 'received-only'): shutil.rmtree(case)
+          PY
+          xcodegen generate
+          echo '::endgroup::'
+
+          export ZIRMETO_CI_ASSETS="$GITHUB_WORKSPACE/build"
+          set -o pipefail
+          xcodebuild build-for-testing -project Zirmeto.xcodeproj -scheme ZirmetoScreenshots -configuration Debug \
+            -destination 'platform=macOS' -derivedDataPath build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES ZIRMETO_APP_HARDENED_RUNTIME=NO 2>&1 | tee build/debug-build.log
+          # Test actions add sandbox exceptions independently of base entitlements.
+          # A normal incremental action reuses compiled objects and generates the
+          # final product signatures/manifests without post-build re-signing.
+          xcodebuild build -project Zirmeto.xcodeproj -scheme Zirmeto -configuration Debug \
+            -destination 'platform=macOS' -derivedDataPath build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES ZIRMETO_APP_HARDENED_RUNTIME=NO 2>&1 | tee build/debug-product-build.log
+          codesign --verify --deep --strict build/Build/Products/Debug/Zirmeto.app
+          python3 scripts/check-signing-identifiers.py build/Build/Products/Debug/Zirmeto.app
+          python3 scripts/ci-products.py pack debug build/ci-upload/debug
       - uses: actions/upload-artifact@v7
         if: matrix.arch == 'arm64'
         with:
@@ -106,16 +157,6 @@ jobs:
           path: build/ci-upload/runtime
           retention-days: 3
           compression-level: 0
-      - uses: actions/cache@v6
-        if: matrix.arch == 'arm64' && inputs.parakeet_models
-        with:
-          path: build/ParakeetModel
-          key: parakeet-model-v2-4179-${{ hashFiles('Parakeet/model-manifest.json', 'Sources/ZirmetoModels/**', 'Sources/zirmeto-model-fetch/**') }}
-      - name: Fetch and verify optional model once for ARM and Intel goldens
-        if: matrix.arch == 'arm64' && inputs.parakeet_models
-        run: |
-          .build/debug/zirmeto-model-fetch --output build/ParakeetModel
-          python3 scripts/ci-products.py pack parakeet build/ci-upload/parakeet
       - uses: actions/upload-artifact@v7
         if: matrix.arch == 'arm64' && inputs.parakeet_models
         with:
@@ -123,47 +164,6 @@ jobs:
           path: build/ci-upload/parakeet
           retention-days: 3
           compression-level: 0
-      - name: Test signing identifier and shipped-byte checks on generated code
-        if: matrix.arch == 'arm64'
-        run: |
-          python3 scripts/fetch-sparkle.py
-          python3 scripts/fetch-sparkle.py --spm-cache "$HOME/Library/Caches/org.swift.swiftpm/artifacts"
-          python3 scripts/test-sparkle-cache.py
-          python3 scripts/test-release.py
-          python3 scripts/test-publish-release.py
-          python3 scripts/test-signing-keychain.py
-          python3 scripts/test-dmg-layout.py
-          python3 scripts/test-signing-identifiers.py
-          python3 scripts/test-native-host-staging.py
-      - name: Prepare identical bundled Library fixtures
-        if: matrix.arch == 'arm64'
-        run: |
-          python3 Tests/ZirmetoLibraryTests/LibraryVectors/make.py UITests/Fixtures/Library
-          python3 - <<'PY'
-          from pathlib import Path
-          import shutil
-          for case in Path('UITests/Fixtures/Library').iterdir():
-              if case.name not in ('main', 'empty', 'first-record', 'received-only'): shutil.rmtree(case)
-          PY
-          xcodegen generate
-      - name: Build universal app and UI test bundles once
-        if: matrix.arch == 'arm64'
-        env:
-          ZIRMETO_CI_ASSETS: ${{ github.workspace }}/build
-        run: |
-          set -o pipefail
-          xcodebuild build-for-testing -project Zirmeto.xcodeproj -scheme ZirmetoScreenshots -configuration Debug \
-            -destination 'platform=macOS' -derivedDataPath build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES ZIRMETO_APP_HARDENED_RUNTIME=NO 2>&1 | tee build/debug-build.log
-          # Test actions add sandbox exceptions independently of base entitlements.
-          # A normal incremental action reuses compiled objects and generates the
-          # final product signatures/manifests without post-build re-signing.
-          xcodebuild build -project Zirmeto.xcodeproj -scheme Zirmeto -configuration Debug \
-            -destination 'platform=macOS' -derivedDataPath build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES ZIRMETO_APP_HARDENED_RUNTIME=NO 2>&1 | tee build/debug-product-build.log
-          codesign --verify --deep --strict build/Build/Products/Debug/Zirmeto.app
-          python3 scripts/check-signing-identifiers.py build/Build/Products/Debug/Zirmeto.app
-          python3 scripts/ci-products.py pack debug build/ci-upload/debug
       - uses: actions/upload-artifact@v7
         if: matrix.arch == 'arm64'
         with:

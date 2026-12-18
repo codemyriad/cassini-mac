@@ -11,6 +11,11 @@ case "$name" in
 esac
 executes() { [[ "$(arch "-$name" /usr/bin/uname -m 2>/dev/null)" == "$name" ]]; }
 if ! executes && [[ "$machine" == arm64 && "$name" == x86_64 ]]; then
+  # Only an actual installation needs the host compiler slot. Recheck after
+  # acquiring it in case another runner installed Rosetta while we waited.
+  if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted && "${ZIRMETO_HEAVY_LOCK_HELD:-}" != 1 ]]; then
+    exec python3 "$(dirname "$0")/ci-heavy.py" /bin/bash "$0"
+  fi
   # Several runners share one rented Mac and their Intel jobs start together. Only one of
   # them may run the installer; the others wait for it and then look again.
   lock="${CI_ROSETTA_LOCK:-/tmp/zirmeto-ci-rosetta-install.lock}"

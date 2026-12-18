@@ -247,12 +247,14 @@ jobs:
     needs: [changes, build]
     if: ${{ always() && !cancelled() && needs.build.result == 'success' && needs.changes.outputs.full_ci != 'true' && (needs.changes.outputs.whistle != 'false' || needs.changes.outputs.parakeet != 'false' || needs.changes.outputs.browser_setup != 'false' || needs.changes.outputs.boards != 'false') }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || 'macos-15' }}
-    timeout-minutes: 76
+    # One wait before restoring products, one before running the selected checks.
+    timeout-minutes: 151
     defaults:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" arch -arm64 /bin/bash --noprofile --norc -eo pipefail {0}
     env:
       ZIRMETO_CI_ARCH: arm64
+      ZIRMETO_CI_LOCK_SECONDS: '3600'
       BOARDS: ${{ needs.changes.outputs.boards != 'false' }}
       WHISTLE: ${{ needs.changes.outputs.whistle != 'false' }}
       PARAKEET: ${{ needs.changes.outputs.parakeet != 'false' }}
@@ -271,48 +273,66 @@ jobs:
         assets: ${{ (needs.changes.outputs.whistle != 'false' || needs.changes.outputs.parakeet != 'false') && 'true' || 'false' }}
         parakeet: ${{ needs.changes.outputs.parakeet != 'false' && 'true' || 'false' }}
     - run: test "$GITHUB_ACTIONS" = true && { test "$RUNNER_ENVIRONMENT" = github-hosted || test "$RUNNER_ENVIRONMENT" = self-hosted; }
+      shell: arch -arm64 /bin/bash --noprofile --norc -eo pipefail {0}
     - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
         python-version: '3.12'
     - run: test "$(python3 -c 'import platform; print(platform.machine())')" = "$ZIRMETO_CI_ARCH"
-    - name: Copy policy and headless spectrogram oracle checks
-      if: env.BOARDS == 'true'
+      shell: arch -arm64 /bin/bash --noprofile --norc -eo pipefail {0}
+    - name: Run selected worker and conformance checks
+      id: worker_checks
       run: |
-        mkdir -p build
-        python3 scripts/check-ux-copy.py
-        python3 scripts/test-ux-copy.py
-        swiftc Spikes/Spectrogram/Budget.swift Spikes/Spectrogram/CheckBudget.swift -o "$RUNNER_TEMP/spectrogram-budget"
-        "$RUNNER_TEMP/spectrogram-budget"
-        python3 scripts/test-spectrogram-harness.py
-        swiftc Spikes/Spectrogram/Host.swift Spikes/Spectrogram/CheckHost.swift -o build/check-spectrogram-host
-        build/check-spectrogram-host
-        xcrun swiftc -O -parse-as-library Spikes/Spectrogram/PixelOracle.swift Spikes/Spectrogram/CheckPixelOracle.swift -o build/check-spectrogram-pixels
-        build/check-spectrogram-pixels
-        xcrun swiftc -O -parse-as-library Tests/ZirmetoRecordingTests/SpectrogramFixtureClock.swift Spikes/Spectrogram/CheckSampleClock.swift -o build/check-spectrogram-clock
-        build/check-spectrogram-clock
-    - name: Build worker and Whistle regressions
-      if: env.WHISTLE == 'true'
-      run: |
-        swift test --skip-build --filter Whistle
-        python3 scripts/test-worker-events.py
-        python3 scripts/test-whistle-worker-events.py
-        python3 scripts/test-whistle-fetch.py
-    - name: Verified model memory and process ownership
-      if: env.WHISTLE == 'true'
-      env:
-        ZIRMETO_WHISTLE_TEST_ASSETS: ${{ github.workspace }}/build/Whistle
-      run: swift test --skip-build --filter WhistleAssetIntegrationTests
-    - name: Shared FIR, segmentation and strict Whistle goldens
-      if: env.WHISTLE == 'true'
-      env:
-        ZIRMETO_PIPELINE_REPORT_DIR: ${{ github.workspace }}/build/pipeline
-      run: swift test --skip-build --filter 'PipelineTests|TranscriptionMeetingTests|ZirmetoTranscriptionTests\.SampleRateAcceptanceTests'
-    - name: Constructor privacy guard and persistent worker JFK golden
-      if: env.WHISTLE == 'true'
-      run: python3 scripts/test-whistle-worker.py --worker .build/debug/zirmeto-whistle-worker --bundle build/Whistle --report build/whistle-macos-15.json
+        if [[ "$BOARDS" == true ]]; then
+          echo '::group::Spectrogram and copy policy'
+          mkdir -p build
+          python3 scripts/check-ux-copy.py
+          python3 scripts/test-ux-copy.py
+          swiftc Spikes/Spectrogram/Budget.swift Spikes/Spectrogram/CheckBudget.swift -o "$RUNNER_TEMP/spectrogram-budget"
+          "$RUNNER_TEMP/spectrogram-budget"
+          python3 scripts/test-spectrogram-harness.py
+          swiftc Spikes/Spectrogram/Host.swift Spikes/Spectrogram/CheckHost.swift -o build/check-spectrogram-host
+          build/check-spectrogram-host
+          xcrun swiftc -O -parse-as-library Spikes/Spectrogram/PixelOracle.swift Spikes/Spectrogram/CheckPixelOracle.swift -o build/check-spectrogram-pixels
+          build/check-spectrogram-pixels
+          xcrun swiftc -O -parse-as-library Tests/ZirmetoRecordingTests/SpectrogramFixtureClock.swift Spikes/Spectrogram/CheckSampleClock.swift -o build/check-spectrogram-clock
+          build/check-spectrogram-clock
+          echo '::endgroup::'
+        fi
+        if [[ "$WHISTLE" == true ]]; then
+          echo '::group::Whistle regressions, integration and goldens'
+          echo 'whistle_started=true' >> "$GITHUB_OUTPUT"
+          swift test --skip-build --filter Whistle
+          python3 scripts/test-worker-events.py
+          python3 scripts/test-whistle-worker-events.py
+          python3 scripts/test-whistle-fetch.py
+          ZIRMETO_WHISTLE_TEST_ASSETS="$GITHUB_WORKSPACE/build/Whistle" swift test --skip-build --filter WhistleAssetIntegrationTests
+          ZIRMETO_PIPELINE_REPORT_DIR="$GITHUB_WORKSPACE/build/pipeline" swift test --skip-build --filter 'PipelineTests|TranscriptionMeetingTests|ZirmetoTranscriptionTests\.SampleRateAcceptanceTests'
+          python3 scripts/test-whistle-worker.py --worker .build/debug/zirmeto-whistle-worker --bundle build/Whistle --report build/whistle-macos-15.json
+          echo 'whistle_passed=true' >> "$GITHUB_OUTPUT"
+          echo '::endgroup::'
+        fi
+        if [[ "$PARAKEET" == true ]]; then
+          echo '::group::Parakeet goldens and runtime'
+          mkdir -p build/parakeet-reports
+          swift test --skip-build --filter 'Parakeet|ProgressTests' 2>&1 | tee build/parakeet-reports/goldens.log
+          python3 scripts/test-parakeet-worker.py --worker .build/debug/zirmeto-parakeet-worker \
+            --runtime "$ZIRMETO_PARAKEET_RUNTIME" --model "$ZIRMETO_PARAKEET_MODEL" --vad "$ZIRMETO_PIPELINE_ASSETS" \
+            --report build/parakeet-reports/worker.json
+          echo '::endgroup::'
+        fi
+        if [[ "$BROWSER_SETUP" == true ]]; then
+          echo '::group::Browser control conformance'
+          python3 -m venv "$RUNNER_TEMP/control-python"
+          "$RUNNER_TEMP/control-python/bin/python3" -m pip install -r browser-protocol/requirements-test.txt
+          swift test --skip-build --filter 'ZirmetoBrowserControlTests|ZirmetoBrowserSetupTests|ZirmetoSpectrogramTests'
+          "$RUNNER_TEMP/control-python/bin/python3" browser-protocol/conformance/check-call-lifecycle.py
+          "$RUNNER_TEMP/control-python/bin/python3" browser-protocol/conformance/control/run.py .build/debug/zirmeto-control-host
+          echo '::endgroup::'
+        fi
     - name: Preserve worker crash diagnostics
-      if: failure() && env.WHISTLE == 'true'
+      shell: bash
+      if: failure() && steps.worker_checks.outputs.whistle_started == 'true' && steps.worker_checks.outputs.whistle_passed != 'true'
       run: |
         python3 - <<'PY'
         from pathlib import Path
@@ -331,18 +351,6 @@ jobs:
           build/pipeline
           build/whistle-*
           build/Whistle/unsigned-sha256.json
-    - name: Both strict D16 input goldens, token conversion and accepted model leases
-      if: env.PARAKEET == 'true'
-      run: |
-        set -o pipefail
-        mkdir -p build/parakeet-reports
-        swift test --skip-build --filter 'Parakeet|ProgressTests' 2>&1 | tee build/parakeet-reports/goldens.log
-    - name: Native Parakeet runtime privacy, integrity and parent lifetime
-      if: env.PARAKEET == 'true'
-      run: |
-        python3 scripts/test-parakeet-worker.py --worker .build/debug/zirmeto-parakeet-worker \
-          --runtime "$ZIRMETO_PARAKEET_RUNTIME" --model "$ZIRMETO_PARAKEET_MODEL" --vad "$ZIRMETO_PIPELINE_ASSETS" \
-          --report build/parakeet-reports/worker.json
     - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always() && env.PARAKEET == 'true'
@@ -350,14 +358,6 @@ jobs:
         retention-days: 14
         name: parakeet-runtime-macos-15
         path: build/parakeet-reports
-    - name: Browser control lifecycle, spectrogram goldens and shared control-host vectors
-      if: env.BROWSER_SETUP == 'true'
-      run: |
-        python3 -m venv "$RUNNER_TEMP/control-python"
-        "$RUNNER_TEMP/control-python/bin/python3" -m pip install -r browser-protocol/requirements-test.txt
-        swift test --skip-build --filter 'ZirmetoBrowserControlTests|ZirmetoBrowserSetupTests|ZirmetoSpectrogramTests'
-        "$RUNNER_TEMP/control-python/bin/python3" browser-protocol/conformance/check-call-lifecycle.py
-        "$RUNNER_TEMP/control-python/bin/python3" browser-protocol/conformance/control/run.py .build/debug/zirmeto-control-host
   ux_app:
     name: Mac app login-session smoke
     # NSApplication, ScopedBookmarksAgent, App Sandbox inheritance and XPC browser setup require a
