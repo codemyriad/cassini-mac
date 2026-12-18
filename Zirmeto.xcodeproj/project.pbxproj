@@ -1114,6 +1114,7 @@
 				56690E96498C70465BE4A1AC /* Bundle pinned Whistle worker and engine */,
 				BFA9D97FD9964FF99FA72057 /* Bundle pinned Parakeet runtime and worker */,
 				075BE304C40515D100D9C11F /* Bundle pinned Cohere runtime and worker */,
+				DA00EF458FDC11CD5845BB66 /* Bundle pinned Llama runtime */,
 				264CC1BE77BFDABEEBF4AC35 /* Sign Sparkle nested helpers */,
 			);
 			buildRules = (
@@ -1541,6 +1542,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"${ZIRMETO_PYTHON:-python3}\" \"$SRCROOT/scripts/bundle-browser-companion.py\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/BrowserCompanion\"";
+		};
+		DA00EF458FDC11CD5845BB66 /* Bundle pinned Llama runtime */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle pinned Llama runtime";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "bash \"$SRCROOT/scripts/bundle-llama.sh\"";
 		};
 /* End PBXShellScriptBuildPhase section */
 
