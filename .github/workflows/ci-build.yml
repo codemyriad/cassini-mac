@@ -20,7 +20,15 @@ jobs:
       matrix: ${{ inputs.include_intel && fromJSON('{"include":[{"runner":"macos-15","arch":"arm64"},{"runner":"macos-15-intel","arch":"x86_64"}]}') || fromJSON('{"include":[{"runner":"macos-15","arch":"arm64"}]}') }}
     # Trusted runs build both architectures on the rented Apple Silicon Macs: the x86_64 row is
     # cross-compiled there (same Xcode, same target triple). Hosted runners stay the fallback.
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || matrix.runner }}
+    runs-on: >-
+      ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+           || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+          && (github.repository == 'codemyriad/cassini-mac' && vars.CM_MAC_RUNNER == 'cm-mac-m4'
+              && vars.CM_MAC_BUILD_RUNNER == 'macos-26'
+              && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+              && fromJSON('["self-hosted","macOS","ARM64","cm-mac-m4","macos-26"]')
+              || vars.CM_MAC_RUNNER)
+          || matrix.runner }}
     # Two host-lock acquisitions on ARM, one for SwiftPM and one for the app.
     # A serial iPhone + iPad simulator phase can occupy the host for over 45 minutes.
     timeout-minutes: 151

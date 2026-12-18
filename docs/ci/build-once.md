@@ -72,3 +72,23 @@ this change.
 Local validation: `actionlint`, `python3 scripts/test-ci-contract.py` and
 `bash -n scripts/bundle-{opus,whistle}.sh`. Hosted validation and measurements are
 reported on the PR against the exact commit.
+
+## Send regular builds to the smaller Mac
+
+The 32 GB Mac hosts the iOS simulators and the dedicated Mac GUI runner.
+To keep everyday build work out of their queue, the Mac repository can use
+the 16 GB machine for the shared build, ZirmetoKit tests and UX worker checks.
+
+This applies only to pull requests with their head in `codemyriad/cassini-mac`
+and pushes to its `main` branch. It requires both `CM_MAC_RUNNER=cm-mac-m4`
+and `CM_MAC_BUILD_RUNNER=macos-26`. The latter is an opt-in switch. The job
+requires all five labels `self-hosted`, `macOS`, `ARM64`, `cm-mac-m4`
+and `macos-26`. Check the repository runner list before enabling it.
+The existing host lock still serializes heavy work with iOS builds.
+
+Remove `CM_MAC_BUILD_RUNNER` to restore the usual pool for new runs.
+GitHub can leave a job queued when no runner matches. After a rollback,
+start a fresh run for any affected commit that is still needed. Review the
+assigned runner and job log to distinguish queue time from host lock waits.
+Forks retain hosted runners. Release, GUI, scheduled and manual job routing
+stays unchanged.
