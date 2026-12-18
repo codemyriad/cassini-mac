@@ -35,6 +35,7 @@ Architecture, protocol, UI, CI, and release documentation for `codemyriad/cassin
 ## Transcription & Models
 
 - [`writing-down.md`](writing-down.md) — Bundled offline transcription (UX13).
+- [Cohere draft benchmark](cohere-draft-benchmark.md) — Replay single and overlapping tracks to measure how much earlier stable words appear and how long completed speech waits.
 - [`whistle-spike.md`](whistle-spike.md) — Bundled Whistle model and Needle 3.3.0 worker architecture.
 - [`parakeet-runtime.md`](parakeet-runtime.md) — Optional Parakeet Ultra runtime and worker subprocess.
 - [`model-downloader.md`](model-downloader.md) — Offline-verified model downloader.

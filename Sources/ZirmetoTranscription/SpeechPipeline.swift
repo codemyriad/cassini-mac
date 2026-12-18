@@ -173,6 +173,10 @@ public struct SpeechSegment: Codable, Equatable, Sendable {
 public struct SpeechGate {
     private var tail: [Float] = [], pre: [[Float]] = [], votes: [Bool] = []
     private var active = false, quiet = 0, duration = 0, position = 0, start = 0
+    // Read-only observation for the offline replay. Reading the open range never flushes the gate.
+    var openSpan: (start: Int, samples: Int, quietFrames: Int)? {
+        active ? (start, duration, quiet) : nil
+    }
     public init() {}
     public mutating func feed(_ samples: [Float], probability: ([Float]) throws -> Float) rethrows -> [SpeechSegment] {
         tail.append(contentsOf: samples)
