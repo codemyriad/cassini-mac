@@ -386,8 +386,8 @@ private struct SettingsTranscriptionView: View {
                         .font(.system(size:12)).foregroundStyle(ZirmetoTheme.ink2)
                         .fixedSize(horizontal:false,vertical:true)
                 }.padding(.horizontal,4).padding(.bottom,10)
-                ParakeetRecommendationView(afterFirst:false)
-                ParakeetDefaultNotice()
+                ParakeetRecommendationView(afterFirst:false, bottomPadding:12)
+                ParakeetDefaultNotice(bottomPadding:12)
                 VStack(spacing:0) {
                     HStack(alignment:.top,spacing:12) {
                         SpeechRadio(selected:models.usesWhistle,label:UXText.text("models.whistle.name")) { models.choose(.whistle) }

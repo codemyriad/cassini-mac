@@ -7,6 +7,7 @@ struct ParakeetRecommendationView: View {
     @State private var models = SpeechModelController.shared
     let afterFirst: Bool
     var horizontalPadding: CGFloat = 0
+    var bottomPadding: CGFloat = 0
     var background: Color? = nil
     @State private var afterFirstVisible = false
     var body: some View {
@@ -23,13 +24,16 @@ struct ParakeetRecommendationView: View {
                         Button(UXText.text("models.parakeetSuggestion.download")) { models.download() }
                             .accessibilityIdentifier(afterFirst ? "library-parakeet-download" : "settings-parakeet-suggestion-download")
                         Button(UXText.text("common.notNow")) { models.dismissSuggestion() }
-                            .buttonStyle(.link).accessibilityIdentifier(afterFirst ? "library-parakeet-not-now" : "settings-parakeet-not-now")
+                            .buttonStyle(.plain)
+                            .foregroundStyle(ZirmetoTheme.ink2)
+                            .accessibilityIdentifier(afterFirst ? "library-parakeet-not-now" : "settings-parakeet-not-now")
                     }
                 }.padding(14).background(ZirmetoTheme.chipFill,in:RoundedRectangle(cornerRadius:8))
                     .padding(.horizontal, horizontalPadding)
                     .background(background ?? .clear, ignoresSafeAreaEdges: [])
                     .accessibilityElement(children:.contain)
                     .accessibilityIdentifier(afterFirst ? "library-parakeet-suggestion" : "settings-parakeet-suggestion")
+                    .padding(.bottom, bottomPadding)
             }
         }
         .onAppear { claim() }
@@ -47,6 +51,7 @@ struct ParakeetRecommendationView: View {
 struct ParakeetDefaultNotice: View {
     @State private var models = SpeechModelController.shared
     var horizontalPadding: CGFloat = 0
+    var bottomPadding: CGFloat = 0
     var background: Color? = nil
     @State private var visible = false
     var body: some View {
@@ -59,6 +64,7 @@ struct ParakeetDefaultNotice: View {
                     .padding(.horizontal, horizontalPadding)
                     .background(background ?? .clear, ignoresSafeAreaEdges: [])
                     .accessibilityIdentifier("parakeet-now-default")
+                    .padding(.bottom, bottomPadding)
             }
         }
         .onAppear { claim() }
