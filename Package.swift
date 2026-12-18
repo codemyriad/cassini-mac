@@ -57,7 +57,9 @@ let package = Package(
         .executableTarget(name:"zirmeto-cohere-worker",dependencies:["ZirmetoCohere","ZirmetoParakeet","ZirmetoTranscription","ZirmetoWhistle","ZirmetoLibrary"]),
         .target(name:"ZirmetoParakeet",dependencies:["ZirmetoSherpaBridge","ZirmetoWhistle","ZirmetoTranscription","ZirmetoModels"]),
         .target(name:"ZirmetoCohere",dependencies:["ZirmetoCohereBridge","ZirmetoWhistle","ZirmetoTranscription","ZirmetoModels"]),
-        .testTarget(name:"ZirmetoCohereTests",dependencies:["ZirmetoCohere","ZirmetoModels","ZirmetoTranscription","ZirmetoLibrary","ZirmetoWhistle","ZirmetoRecording"]),
+        // Only the developer replay can ask for text without alignment. No product depends on this target.
+        .target(name: "CohereDraftTestBridge", dependencies: ["ZirmetoCohereBridge"], path: "Tests/CohereDraftTestBridge"),
+        .testTarget(name:"ZirmetoCohereTests",dependencies:["ZirmetoCohere","ZirmetoModels","ZirmetoTranscription","ZirmetoLibrary","ZirmetoWhistle","ZirmetoRecording","ZirmetoCohereBridge","CohereDraftTestBridge"]),
         .testTarget(name:"ZirmetoParakeetTests",dependencies:["ZirmetoParakeet","ZirmetoTranscription","ZirmetoLibrary"],exclude:["UPSTREAM.md"],resources:[.copy("Goldens")]),
         .target(name:"ZirmetoZstd",exclude:["LICENSE","UPSTREAM.md","SHA256SUMS"],publicHeadersPath:"include",cSettings:[.define("ZSTD_LEGACY_SUPPORT",to:"0"),.define("ZSTD_DISABLE_ASM")]),
         .target(name:"ZirmetoModels",dependencies:["ZirmetoKit","ZirmetoZstd"]),
