@@ -6,7 +6,7 @@ import AppKit
     static let helpURL = URL(string:"https://zirmeto.talk/help")!
     static let reportProblemURL = URL(string:"https://zirmeto.talk/report")!
     static let privacyURL = URL(string:"https://zirmeto.talk/privacy")!
-    static let sourceCodeURL = URL(string:"https://github.com/codemyriad/cassini-mac")!
+    static let sourceCodeURL = URL(string:"https://github.com/codemyriad/zirmeto-mac")!
     static var version: String { Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "" }
     static var copyrightYear: String { String((Bundle.main.object(forInfoDictionaryKey:"NSHumanReadableCopyright") as? String ?? "").filter(\.isNumber).prefix(4)) }
     private static var panel: NSPanel?

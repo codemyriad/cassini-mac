@@ -40,7 +40,7 @@ digest. It is 421 kB, not a 60-ms asset with a fabricated duration.
 
 Assets have SHA-256/size/provenance in assets/SHA256.json. Original conformance
 references (including two transcripts and bad digest) are byte-identical CC0
-files from cassini-format 867f68c56292ada9464b8516dc2797003d5af9eb. New CC0
+files from zirmeto-format 867f68c56292ada9464b8516dc2797003d5af9eb. New CC0
 references can be rebuilt with assets/build.py; make.py only copies the committed
 bytes. No Zirmeto app encoder is involved. All S-3a files are CC0-1.0.
 

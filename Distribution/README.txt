@@ -29,6 +29,6 @@ Settings > Browser companion shows its state and Try again if a check fails.
 Installing the app does not start a recording.
 
 Zirmeto for Mac is GPL-3.0-or-later; COPYING contains the licence. Source code and
-build instructions: https://github.com/codemyriad/cassini-mac . Bundled third-party
+build instructions: https://github.com/codemyriad/zirmeto-mac . Bundled third-party
 components keep their own licences in the app. PROTOCOL_COMMIT.txt identifies the
 shared browser protocol revision used by this build.

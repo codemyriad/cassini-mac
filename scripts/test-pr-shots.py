@@ -221,7 +221,7 @@ class MacScreenshotDiffIntegration(unittest.TestCase):
                     "--layout",
                     "mac",
                     "--repo",
-                    "codemyriad/cassini-mac",
+                    "codemyriad/zirmeto-mac",
                     "--pr",
                     "266",
                     "--base-sha",
@@ -279,7 +279,7 @@ class MacScreenshotDiffIntegration(unittest.TestCase):
                     "--layout",
                     "mac",
                     "--repo",
-                    "codemyriad/cassini-mac",
+                    "codemyriad/zirmeto-mac",
                     "--pr",
                     "266",
                     "--base-sha",
@@ -327,7 +327,7 @@ class MacScreenshotDiffIntegration(unittest.TestCase):
             actual_pngs = {p.relative_to(out).as_posix() for p in out.rglob("*.png")}
             self.assertEqual(actual_pngs, expected_pngs)
             validated = self.shots.validated(
-                data, self.shots.directory(out), "codemyriad/cassini-mac", 266, "b" * 40
+                data, self.shots.directory(out), "codemyriad/zirmeto-mac", 266, "b" * 40
             )
             self.assertEqual(set(validated), expected_pngs)
 
@@ -335,7 +335,7 @@ class MacScreenshotDiffIntegration(unittest.TestCase):
             self.assertIn("1 screens changed, 40 unchanged.", summary_md)
             self.assertIn("Library · light", summary_md)
             self.assertIn("Library · dark", summary_md)
-            self.assertIn("https://github.com/codemyriad/cassini-mac/actions/runs/43199999999#artifacts", summary_md)
+            self.assertIn("https://github.com/codemyriad/zirmeto-mac/actions/runs/43199999999#artifacts", summary_md)
             self.assertNotIn("/raw/pr-shots/", summary_md)
             self.assertIn("/raw/pr-shots/pr-266/bbbbbbb/", (out / "block.md").read_text(encoding="utf-8"))
 
@@ -353,7 +353,7 @@ class MacScreenshotDiffIntegration(unittest.TestCase):
                         "--layout",
                         "mac",
                         "--repo",
-                        "codemyriad/cassini-mac",
+                        "codemyriad/zirmeto-mac",
                         "--pr",
                         "1",
                         "--base-sha",
@@ -387,7 +387,7 @@ class BaselineFallbackReportingContract(unittest.TestCase):
         base_run: str = "43143672241",
         base_runner: str = "macos-15",
         head_runner: str = "macos-15",
-        repo: str = "codemyriad/cassini-mac",
+        repo: str = "codemyriad/zirmeto-mac",
     ) -> Path:
         payload = {
             "version": 1,
@@ -447,7 +447,7 @@ class BaselineFallbackReportingContract(unittest.TestCase):
                 changes_path,
                 summary_path=summary_path,
                 compare_fn=lambda repo, b, r: (
-                    28 if (repo, b, r) == ("codemyriad/cassini-mac", older, requested) else None
+                    28 if (repo, b, r) == ("codemyriad/zirmeto-mac", older, requested) else None
                 ),
                 out=out,
             )
@@ -560,7 +560,7 @@ class BaselineJobLogResilienceTests(unittest.TestCase):
                 "--layout",
                 "mac",
                 "--repo",
-                "codemyriad/cassini-mac",
+                "codemyriad/zirmeto-mac",
                 "--pr",
                 "348",
                 "--base-sha",
@@ -584,9 +584,9 @@ class BaselineJobLogResilienceTests(unittest.TestCase):
         head_sha = "b" * 40
 
         def fake_github(route):
-            if route == "codemyriad/cassini-mac/pulls/348":
+            if route == "codemyriad/zirmeto-mac/pulls/348":
                 return {"base": {"sha": base_sha}, "head": {"sha": head_sha}}
-            if route.startswith("codemyriad/cassini-mac/actions/workflows/ci.yml/runs"):
+            if route.startswith("codemyriad/zirmeto-mac/actions/workflows/ci.yml/runs"):
                 return {
                     "workflow_runs": [
                         {
@@ -594,13 +594,13 @@ class BaselineJobLogResilienceTests(unittest.TestCase):
                             "event": "push",
                             "head_branch": "main",
                             "head_sha": base_sha,
-                            "head_repository": {"full_name": "codemyriad/cassini-mac"},
+                            "head_repository": {"full_name": "codemyriad/zirmeto-mac"},
                         }
                     ]
                 }
-            if route.startswith("codemyriad/cassini-mac/actions/runs/9001/artifacts"):
+            if route.startswith("codemyriad/zirmeto-mac/actions/runs/9001/artifacts"):
                 return {"artifacts": [{"id": 77, "name": "ux-boards", "expired": False, "size_in_bytes": 123}]}
-            if route.startswith("codemyriad/cassini-mac/actions/runs/9001/jobs"):
+            if route.startswith("codemyriad/zirmeto-mac/actions/runs/9001/jobs"):
                 return {"jobs": jobs_payload}
             raise AssertionError(f"Unexpected github route: {route}")
 
@@ -620,7 +620,7 @@ class BaselineJobLogResilienceTests(unittest.TestCase):
         ]
 
         def fake_command(*cmd, **_kw):
-            if cmd == ("gh", "api", "repos/codemyriad/cassini-mac/actions/jobs/102/logs"):
+            if cmd == ("gh", "api", "repos/codemyriad/zirmeto-mac/actions/jobs/102/logs"):
                 return b"Image Version: 20261110.2.1\n"
             raise AssertionError(f"Should not fetch logs for skipped job: {cmd}")
 

@@ -81,7 +81,7 @@ class ScreenshotRefreshPinsAndWiring(unittest.TestCase):
     def test_apps_json_and_workflow_wiring_for_mac(self):
         gate = _load_refresh_gate()
         config = gate.load_config(str(REFRESH_DIR / "apps.json"))
-        app_id, app = gate.app_for(config, "codemyriad/cassini-mac")
+        app_id, app = gate.app_for(config, "codemyriad/zirmeto-mac")
         self.assertEqual(app_id, "mac")
         self.assertEqual(app["shots"], ["docs/screenshots"])
         self.assertEqual(app["command"], "scripts/screenshot-refresh.sh")
@@ -199,7 +199,7 @@ class ScreenshotRefreshPinsAndWiring(unittest.TestCase):
                 [
                     sys.executable, "-I", str(REFRESH_DIR / "refresh_gate.py"),
                     "--repo", str(repo),
-                    "--repository", "codemyriad/cassini-mac",
+                    "--repository", "codemyriad/zirmeto-mac",
                     "check",
                 ],
                 capture_output=True,
@@ -216,7 +216,7 @@ class ScreenshotRefreshPinsAndWiring(unittest.TestCase):
                 [
                     sys.executable, "-I", str(REFRESH_DIR / "refresh_gate.py"),
                     "--repo", str(repo),
-                    "--repository", "codemyriad/cassini-mac",
+                    "--repository", "codemyriad/zirmeto-mac",
                     "check",
                 ],
                 capture_output=True,

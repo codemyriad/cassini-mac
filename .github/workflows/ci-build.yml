@@ -23,7 +23,7 @@ jobs:
     runs-on: >-
       ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
            || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
-          && (github.repository == 'codemyriad/cassini-mac' && vars.CM_MAC_RUNNER == 'cm-mac-m4'
+          && (github.repository == 'codemyriad/zirmeto-mac' && vars.CM_MAC_RUNNER == 'cm-mac-m4'
               && vars.CM_MAC_BUILD_RUNNER == 'macos-26'
               && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
               && fromJSON('["self-hosted","macOS","ARM64","cm-mac-m4","macos-26"]')

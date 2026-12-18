@@ -673,7 +673,7 @@ class FoldedJobs(unittest.TestCase):
 
 class RentedRunnerRouting(unittest.TestCase):
     def evaluate(self, expression, event, head, label, runner, build_pool='', ref='refs/heads/main',
-                 repo='codemyriad/cassini-mac'):
+                 repo='codemyriad/zirmeto-mac'):
         expression=expression.strip().removeprefix('${{').removesuffix('}}').strip()
         expression=expression.replace('&&',' and ').replace('||',' or ')
         payload=SimpleNamespace(pull_request=SimpleNamespace(head=SimpleNamespace(repo=SimpleNamespace(full_name=head)))) if event=='pull_request' else SimpleNamespace()
@@ -696,7 +696,7 @@ class RentedRunnerRouting(unittest.TestCase):
                     yield path.name,name,' '.join(route.split())
 
     def test_build_pool_is_opt_in_for_trusted_build_kit_and_worker_jobs_only(self):
-        canonical='codemyriad/cassini-mac'
+        canonical='codemyriad/zirmeto-mac'
         pool=['self-hosted','macOS','ARM64','cm-mac-m4','macos-26']
         expected_jobs={('ci-build.yml','build'),('ci.yml','kit'),('ci.yml','ux_workers')}
         routes=list(self.runner_expressions())
@@ -739,9 +739,9 @@ class RentedRunnerRouting(unittest.TestCase):
                 fallback=runner if fallback_match.group(1)=='matrix.runner' else fallback_match.group(2)
                 self.assertIn(fallback,['macos-15','macos-15-intel','macos-26'])
                 for event in events:
-                    for head in ['codemyriad/cassini-mac','fork/repo','']:
+                    for head in ['codemyriad/zirmeto-mac','fork/repo','']:
                         for label in ['cm-mac-m4','']:
-                            trusted=event in ['push','schedule','workflow_dispatch'] or (event=='pull_request' and head=='codemyriad/cassini-mac')
+                            trusted=event in ['push','schedule','workflow_dispatch'] or (event=='pull_request' and head=='codemyriad/zirmeto-mac')
                             expected=label if trusted and label else fallback
                             with self.subTest(workflow=name,route=route,runner=runner,event=event,head=head,label=label):
                                 self.assertEqual(self.evaluate(route,event,head,label,runner),expected)

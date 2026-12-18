@@ -1,6 +1,6 @@
 # Contributing to Zirmeto for Mac
 
-This document covers building, testing, repository layout, shared UX contracts, protocol pinning, and release packaging for developers and maintainers working on `codemyriad/cassini-mac`. See [`docs/README.md`](docs/README.md) for architecture and operations notes, [`AGENTS.md`](AGENTS.md) for agent workflow entrypoints, and [`release-notes.d/README.md`](release-notes.d/README.md) for user-facing release note fragments.
+This document covers building, testing, repository layout, shared UX contracts, protocol pinning, and release packaging for developers and maintainers working on `codemyriad/zirmeto-mac`. See [`docs/README.md`](docs/README.md) for architecture and operations notes, [`AGENTS.md`](AGENTS.md) for agent workflow entrypoints, and [`release-notes.d/README.md`](release-notes.d/README.md) for user-facing release note fragments.
 
 ## Building
 

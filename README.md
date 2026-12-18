@@ -26,7 +26,7 @@ Developed by Codemyriad and contributors.
 
 Zirmeto requires macOS 15 or later and runs on both Apple Silicon and Intel Macs.
 
-1. Download `Zirmeto-<version>.dmg` from [zirmeto.talk/download/mac](https://zirmeto.talk/download/mac/) or the [latest release](https://github.com/codemyriad/cassini-mac/releases/latest). It is signed with Developer ID and notarized by Apple.
+1. Download `Zirmeto-<version>.dmg` from [zirmeto.talk/download/mac](https://zirmeto.talk/download/mac/) or the [latest release](https://github.com/codemyriad/zirmeto-mac/releases/latest). It is signed with Developer ID and notarized by Apple.
 2. Open the DMG and drag **Zirmeto** to Applications.
 
 Zirmeto updates itself: choose **Check for Updates…**. Updating leaves your meetings in `Music/Zirmeto` untouched. To build Zirmeto from source, follow [`CONTRIBUTING.md`](CONTRIBUTING.md).
@@ -106,7 +106,7 @@ Nothing is uploaded anywhere. Zirmeto has no account, no sign-in, and no cloud s
 
 ## Help and feedback
 
-If something does not work or you have a question, open an issue on [GitHub Issues](https://github.com/codemyriad/cassini-mac/issues). Please mention your macOS version and what you were doing when the problem happened.
+If something does not work or you have a question, open an issue on [GitHub Issues](https://github.com/codemyriad/zirmeto-mac/issues). Please mention your macOS version and what you were doing when the problem happened.
 
 ## For developers
 
