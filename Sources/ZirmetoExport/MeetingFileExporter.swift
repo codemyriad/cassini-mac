@@ -156,9 +156,15 @@ public enum MeetingFileExporter {
             let words = complete ? current.writtenTranscriptItems : [] // D24: bodies keep their own ids
             // D53.2: body and descriptor carry the run's language, or "und" when unknown.
             let language = TranscriptLanguage.written(complete ? (current.transcriptLanguage ?? original?.defaultTranscript?.load.transcript?.language) : nil)
-            struct Body: Encodable { let language: String; let items: [LibraryTranscriptItem] }
+            // A portable reader can validate the payload without its index.
+            struct Body: Encodable {
+                let format = ZirmetoReader.wordsFormat
+                let language: String
+                let wordCount: Int
+                let items: [LibraryTranscriptItem]
+            }
             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]
-            let body = try encoder.encode(Body(language:language,items:words))
+            let body = try encoder.encode(Body(language:language,wordCount:words.count,items:words))
             do {
                 try afterRead?(attempt)
                 // #122 review: a received file's transcripts go out byte for byte while Mac hasn't
