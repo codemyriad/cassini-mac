@@ -120,10 +120,47 @@ class RunnerHygiene(unittest.TestCase):
                         self.assertRegex(job, r'(?m)^    timeout-minutes: \d+$')
         action = (ROOT/'.github/actions/ci-products/action.yml').read_text()
         self.assertIn('uses: ./.github/actions/ci-workspace', action)
-        self.assertNotIn('shell: bash', action)
+        probes, restores = [], []
+        for step in action.split('\n    - ')[1:]:
+            if 'run: ' not in step:
+                continue
+            shell = re.search(r'(?m)^\s*shell: (.*)$', step)[1]
+            if shell == 'bash':
+                probes.append(step.split('run: ', 1)[1].splitlines()[0])
+            else:
+                self.assertIn('/scripts/ci-heavy.py" ', shell)
+                self.assertIn('scripts/ci-products.py restore', step)
+                restores.append(step.splitlines()[0])
+        self.assertEqual(probes, ['bash scripts/ci-select-xcode.sh', 'bash scripts/ci-product-arch.sh'])
+        self.assertEqual(restores, ['id: verify', "if: steps.verify.outputs.retry != ' '"])
         build = (ROOT/'.github/workflows/ci-build.yml').read_text()
         self.assertLess(build.index('uses: ./.github/actions/ci-workspace'), build.index('uses: actions/cache'))
         self.assertIn('timeout-minutes: 10', ci_job('changes'))
+
+    def test_worker_architecture_probes_use_arm64_without_queuing_for_a_compiler(self):
+        steps = ci_job('ux_workers').split('    steps:\n', 1)[1]
+        probes = [step for step in steps.split('\n    - ') if 'shell: arch -arm64 ' in step]
+        self.assertEqual(len(probes), 2)
+        self.assertTrue(probes[0].startswith('run: test "$GITHUB_ACTIONS"'))
+        self.assertIn('print(platform.machine())', probes[1])
+        self.assertEqual(steps.count('shell:'), len(probes))
+
+    def test_acceptance_waits_for_restore_and_build_only_on_a_provisioned_mac(self):
+        body = (ROOT/'.github/workflows/ux-boards.yml').read_text()
+        job = body.split('\n  acceptance_macos27:\n')[1]
+        job = re.split(r'(?m)^  [\w-]+:', job)[0]
+        self.assertIn('uses: ./.github/actions/ci-products', job)
+        self.assertGreaterEqual(int(re.search(r'(?m)^    timeout-minutes: (\d+)$', job)[1]), 36 + 2 * 45)
+        defaults, steps = job.split('    steps:\n', 1)
+        self.assertIn('/scripts/ci-heavy.py" ', defaults)
+        locked = [step for step in steps.split('    - name: ')[1:]
+                  if '\n      run:' in step and '\n      shell:' not in step]
+        self.assertEqual(len(locked), 1)
+        for command in ('scripts/fetch-sparkle.py', 'xcodegen generate', 'xcodebuild build-for-testing'):
+            self.assertIn(command, locked[0])
+        self.assertEqual(steps.count('"$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building'), 2)
+        for tool in ('displayplacer', 'xcodegen'):
+            self.assertIn(f'command -v {tool} >/dev/null || python3 scripts/ci-heavy.py brew install {tool}', steps)
 
     def test_workflows_and_actions_avoid_node20_deprecated_github_actions(self):
         # Minimum major versions that target Node 24 (or SHA-pinned references).
@@ -853,6 +890,24 @@ class ProductArchitecture(unittest.TestCase):
                  FAKE_SUDO=sudo,FAKE_SUDO_LOG=str(log),CI_ROSETTA_LOCK=str(self.root/'install.lock'),FAKE_RELEASE=str(self.root/'release'))
         if requested is not None:env['ZIRMETO_CI_ARCH']=requested
         return env
+
+    def test_self_hosted_arch_probes_only_take_the_host_lock_for_installation(self):
+        output = self.root/'out'
+        log = self.root/'sudo.log'
+        lock = self.root/'heavy.lock'
+        env = self.environment('arm64','arm64','works',output,log)
+        env.update(RUNNER_ENVIRONMENT='self-hosted', ZIRMETO_HEAVY_LOCK=str(lock))
+        script = ['/bin/bash', str(ROOT/'scripts/ci-product-arch.sh')]
+        subprocess.run(script, env=env, check=True, capture_output=True)
+        self.assertFalse(lock.exists())
+        env['ZIRMETO_CI_ARCH'] = 'x86_64'
+        subprocess.run(script, env=env, check=True, capture_output=True)
+        self.assertTrue(lock.is_file())
+        self.assertEqual(log.read_text(), 'called\n')
+        lock.unlink()
+        subprocess.run(script, env=env, check=True, capture_output=True)
+        self.assertFalse(lock.exists())
+        self.assertEqual(output.read_text().splitlines(), ['name=arm64', 'name=x86_64', 'name=x86_64'])
 
     def test_two_runners_of_one_mac_install_once_and_both_continue(self):
         # softwareupdate refuses a second concurrent install. The fake installer does the same and

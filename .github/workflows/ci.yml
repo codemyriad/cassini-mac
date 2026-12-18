@@ -271,11 +271,13 @@ jobs:
         assets: ${{ (needs.changes.outputs.whistle != 'false' || needs.changes.outputs.parakeet != 'false') && 'true' || 'false' }}
         parakeet: ${{ needs.changes.outputs.parakeet != 'false' && 'true' || 'false' }}
     - run: test "$GITHUB_ACTIONS" = true && { test "$RUNNER_ENVIRONMENT" = github-hosted || test "$RUNNER_ENVIRONMENT" = self-hosted; }
+      shell: arch -arm64 /bin/bash --noprofile --norc -eo pipefail {0}
     - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
         python-version: '3.12'
     - run: test "$(python3 -c 'import platform; print(platform.machine())')" = "$ZIRMETO_CI_ARCH"
+      shell: arch -arm64 /bin/bash --noprofile --norc -eo pipefail {0}
     - name: Copy policy and headless spectrogram oracle checks
       if: env.BOARDS == 'true'
       run: |

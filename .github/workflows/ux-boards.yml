@@ -450,7 +450,9 @@ jobs:
     needs: [build]
     if: ${{ always() && !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'boards') && (inputs.products_ready || needs.build.result == 'success') }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_GUI_RUNNER || 'macos-26' }}
-    timeout-minutes: 81
+    # Allow a 45-minute iOS simulator wait before each of restore and build,
+    # in addition to the 36 minutes for the work itself.
+    timeout-minutes: 126
     permissions:
       contents: read
       pull-requests: write
@@ -468,36 +470,49 @@ jobs:
         assets: 'true'
         runtime: 'true'
     - name: Select nightly Xcode (Xcode 27)
+      shell: bash
       id: xcode27
       env:
         CI_XCODE_PREFER: '27'
       run: bash scripts/ci-select-xcode.sh
     - name: Verify nightly Xcode and macOS version
+      shell: bash
       id: host_env
       run: |
         os_version="$(sw_vers -productVersion)"
         os_build="$(sw_vers -buildVersion)"
         xcode_version="$(xcodebuild -version | tr '\n' ' ' | sed 's/  */ /g; s/ $//')"
-        echo "os_version=${os_version}" >> "$GITHUB_OUTPUT"
-        echo "os_build=${os_build}" >> "$GITHUB_OUTPUT"
-        echo "xcode_version=${xcode_version}" >> "$GITHUB_OUTPUT"
+        {
+          echo "os_version=${os_version}"
+          echo "os_build=${os_build}"
+          echo "xcode_version=${xcode_version}"
+        } >> "$GITHUB_OUTPUT"
         sw_vers
         xcodebuild -version
         swift --version
     - name: Require qualified GUI session
+      shell: bash
       run: python3 scripts/gui_session.py
     - name: Install build and display tools
+      shell: bash
       run: |
-        command -v displayplacer >/dev/null || brew install displayplacer
-        command -v xcodegen >/dev/null || brew install xcodegen
+        command -v displayplacer >/dev/null || python3 scripts/ci-heavy.py brew install displayplacer
+        command -v xcodegen >/dev/null || python3 scripts/ci-heavy.py brew install xcodegen
     - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
         python-version: '3.12'
     - name: Prepare qualified display
+      shell: bash
       run: python3 scripts/hosted-display.py
-    - name: Prepare bundled fixtures and Xcode project
+    - name: Build ZirmetoScreenshots with nightly Xcode
+      # Keep fixture preparation, project generation and compilation in one slot.
+      # Includes 45 minutes for the host lock and one minute for cancellation.
+      timeout-minutes: 61
+      env:
+        ZIRMETO_CI_ASSETS: ${{ runner.environment != 'github-hosted' && format('{0}/build', github.workspace) || '' }}
       run: |
+        set -o pipefail
         python3 scripts/fetch-sparkle.py
         python3 scripts/fetch-sparkle.py --spm-cache "$HOME/Library/Caches/org.swift.swiftpm/artifacts"
         python3 Tests/ZirmetoLibraryTests/LibraryVectors/make.py UITests/Fixtures/Library
@@ -508,13 +523,6 @@ jobs:
             if case.name not in ('main', 'empty', 'first-record', 'received-only'): shutil.rmtree(case)
         PY
         xcodegen generate
-    - name: Build ZirmetoScreenshots with nightly Xcode
-      # Includes 45 minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 61
-      env:
-        ZIRMETO_CI_ASSETS: ${{ runner.environment != 'github-hosted' && format('{0}/build', github.workspace) || '' }}
-      run: |
-        set -o pipefail
         mkdir -p build
         xcodebuild build-for-testing -project Zirmeto.xcodeproj -scheme ZirmetoScreenshots -configuration Debug \
           -destination 'platform=macOS' \
@@ -580,6 +588,7 @@ jobs:
           --artifact-name "$ARTIFACT_NAME" \
           --pr-number "$PR_NUMBER"
     - name: Export and verify Beta 19 acceptance screenshots (macOS 27)
+      shell: bash
       if: ${{ !cancelled() }}
       run: |
         if [ -d build/B19AcceptanceMacOS27.xcresult ]; then
@@ -603,6 +612,8 @@ jobs:
     - name: Record D-1199 Step 1 Option E transitions via Xcode screen recording (macOS 27)
       if: ${{ !cancelled() }}
       continue-on-error: true
+      # Use the same prebuilt UI suite as acceptance, on the serialized GUI runner.
+      timeout-minutes: 10
       shell: bash
       env:
         TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
@@ -630,7 +641,7 @@ jobs:
             plistlib.dump(data, f)
         PYEOF
         rm -rf build/Step1RecordingsMacOS27.xcresult build/d1199-step1-recordings-macos27
-        xcodebuild test-without-building -xctestrun "$PATCHED_XCTESTRUN" \
+        "$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building -xctestrun "$PATCHED_XCTESTRUN" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
           -only-testing:ZirmetoWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
           -resultBundlePath build/Step1RecordingsMacOS27.xcresult \

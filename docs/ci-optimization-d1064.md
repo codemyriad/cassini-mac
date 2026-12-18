@@ -8,8 +8,14 @@ restore compiled Swift objects from a different source fingerprint.
 
 ## Changes and audit results
 
-- All self-hosted-capable jobs, including GUI and Intel rows, run their shell
-  steps under `scripts/ci-heavy.py`. Product extraction/rebuild uses it too.
+- Self-hosted jobs, including GUI and Intel rows, use `scripts/ci-heavy.py`
+  by default. Both product restore attempts take the lock because SwiftPM can
+  rebuild on a different checkout path. Selecting a job-local Xcode and probing
+  an architecture do not need a compiler slot. Installing Rosetta still does.
+  The macOS 27 acceptance job prepares fixtures and builds in one locked step.
+  Its 126 minutes allow two 45-minute waits for restore and build on a provisioned
+  runner. The dedicated GUI runner serializes display setup, tests of the prebuilt
+  app and screenshot export.
   It takes the **same blocking flock** as iOS `scripts/test-events.py`, with a
   45-minute (`2700`s) acquisition deadline (paired with phase-boundary lock
   yields in `cassini-ios/scripts/test.sh`) and holder/wait diagnostics. On the
