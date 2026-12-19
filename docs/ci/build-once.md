@@ -15,7 +15,7 @@ job (the Library model tests with their UTC/C environment, the native recording
 sink, and packaging Zirmeto.app, with the same artifact names) and keeps one
 board-size capture. D66 mac-P2-1 merged three more: kit also runs the arm64
 portable-export checks (with the Opus assets, the export report folder and the
-independent cassini-format readers); one Intel `Package tests` job runs the
+independent zirmeto-format readers); one Intel `Package tests` job runs the
 export and model-downloader filters, each only when its area changed; and the
 window screenshots job captures the default size first, then selects a larger
 display mode and captures 1120x720 (formerly `ux-board-shot.yml`, artifact
@@ -77,9 +77,10 @@ reported on the PR against the exact commit.
 
 The 32 GB Mac hosts the iOS simulators and the dedicated Mac GUI runner.
 To keep everyday build work out of their queue, the Mac repository can use
-the 16 GB machine for the shared build, ZirmetoKit tests and UX worker checks.
+the 16 GB machine for the shared build, Release build, ZirmetoKit tests and UX
+worker checks.
 
-This applies only to pull requests with their head in `codemyriad/cassini-mac`
+This applies only to pull requests with their head in `codemyriad/zirmeto-mac`
 and pushes to its `main` branch. It requires both `CM_MAC_RUNNER=cm-mac-m4`
 and `CM_MAC_BUILD_RUNNER=macos-26`. The latter is an opt-in switch. The job
 requires all five labels `self-hosted`, `macOS`, `ARM64`, `cm-mac-m4`
@@ -90,5 +91,5 @@ Remove `CM_MAC_BUILD_RUNNER` to restore the usual pool for new runs.
 GitHub can leave a job queued when no runner matches. After a rollback,
 start a fresh run for any affected commit that is still needed. Review the
 assigned runner and job log to distinguish queue time from host lock waits.
-Forks retain hosted runners. Release, GUI, scheduled and manual job routing
+Forks retain hosted runners. GUI, scheduled and manual job routing
 stays unchanged.

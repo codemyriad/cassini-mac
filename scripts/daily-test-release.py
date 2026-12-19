@@ -17,7 +17,7 @@ import unicodedata
 from zoneinfo import ZoneInfo
 from user_release_notes import ReleaseNotes, parse_fragment, render
 
-REPO='codemyriad/cassini-mac'
+REPO='codemyriad/zirmeto-mac'
 ORIGIN='https://github.com/'+REPO
 HOME=Path.home()
 BASE=HOME/'.local/share/zirmeto-mac-test-releases'

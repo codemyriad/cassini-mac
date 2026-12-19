@@ -61,9 +61,9 @@ def install(python=None,derived_root=None,aqua=None):
     marker=base/'owned-checkout'
     if source.exists() and not marker.is_file():raise SystemExit('Refusing an existing unowned checkout')
     if not source.exists():
-        subprocess.run(['git','clone','--branch','main','https://github.com/codemyriad/cassini-mac',str(source)],check=True)
+        subprocess.run(['git','clone','--branch','main','https://github.com/codemyriad/zirmeto-mac',str(source)],check=True)
         marker.write_text('zirmeto-mac-test-releases\n')
-    if subprocess.check_output(['git','-C',str(source),'remote','get-url','origin'],text=True).strip()!='https://github.com/codemyriad/cassini-mac':
+    if subprocess.check_output(['git','-C',str(source),'remote','get-url','origin'],text=True).strip()!='https://github.com/codemyriad/zirmeto-mac':
         raise SystemExit('Unexpected dedicated source origin')
     subprocess.run(['git','-C',str(source),'fetch','origin','main'],check=True)
     subprocess.run(['git','-C',str(source),'checkout','--detach','--force','origin/main'],check=True)

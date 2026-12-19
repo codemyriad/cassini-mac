@@ -49,7 +49,7 @@ and [test runner environment propagation](https://developer.apple.com/videos/pla
 
 ## Hosted attempt 1
 
-Run [40546900811](https://github.com/codemyriad/cassini-mac/actions/runs/40546900811)
+Run [40546900811](https://github.com/codemyriad/zirmeto-mac/actions/runs/40546900811)
 opened both actual document windows and found their toolbars, but failed the
 720-point height assertion: the hosted display constrained them to 684/681
 points. The failure video also exposed the 1024 × 768 hosted display: the requested
@@ -61,7 +61,7 @@ match.
 
 ## Hosted attempt 2
 
-Run [40547290346](https://github.com/codemyriad/cassini-mac/actions/runs/40547290346)
+Run [40547290346](https://github.com/codemyriad/zirmeto-mac/actions/runs/40547290346)
 passed both UI tests (including the sheet controls) and exported PNGs. The
 artifact verifier rejected Xcode's `_0_<UUID>.png` suffix on attachment names.
 The verifier now accepts both plain `.png` and Xcode's suffixed names while

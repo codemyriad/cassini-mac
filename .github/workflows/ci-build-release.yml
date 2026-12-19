@@ -11,8 +11,17 @@ jobs:
   release:
     name: Build Release app and package (universal, Xcode 16.4)
     # Ad-hoc CI packaging only; no production signing credentials are used here.
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || 'macos-15' }}
-    # Allow one hour each for restore and build to wait behind a serial iPhone + iPad run.
+    runs-on: >-
+      ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+           || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+          && (github.repository == 'codemyriad/zirmeto-mac' && vars.CM_MAC_RUNNER == 'cm-mac-m4'
+              && vars.CM_MAC_BUILD_RUNNER == 'macos-26'
+              && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+              && fromJSON('["self-hosted","macOS","ARM64","cm-mac-m4","macos-26"]')
+              || vars.CM_MAC_RUNNER)
+          || 'macos-15' }}
+    # Allow one hour each for a locked restore and the release build.
+    # Verified small assets and runtime archives can skip the restore lock.
     timeout-minutes: 141
     env:
       ZIRMETO_CI_LOCK_SECONDS: '3600'
@@ -25,17 +34,18 @@ jobs:
         with:
           assets: 'true'
           runtime: 'true'
-      - name: Build, verify and package the universal Release app
+      # Keep artifact uploads outside the host lock, and group all release build,
+      # verification and packaging work into a single locked step (D-1655).
+      - name: Build and package universal Release app once
         id: build_release
         env:
           ZIRMETO_CI_ASSETS: ${{ github.workspace }}/build
         run: |
           set -o pipefail
           command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
-          # Verify the pinned Sparkle ZIP before package resolution.
           python3 scripts/fetch-sparkle.py --spm-cache "$HOME/Library/Caches/org.swift.swiftpm/artifacts"
+          # No generated Library fixtures here: they belong to the Debug screenshot products only.
           xcodegen generate
-          # Only Debug screenshot products may include generated Library fixtures.
           test ! -e UITests/Fixtures/Library
           xcodebuild build -project Zirmeto.xcodeproj -scheme Zirmeto -configuration Release \
             -derivedDataPath build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
