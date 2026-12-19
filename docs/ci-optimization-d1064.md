@@ -14,11 +14,16 @@ restore compiled Swift objects from a different source fingerprint.
   an architecture do not need a compiler slot. Installing Rosetta still does.
   The producer groups SwiftPM compilation, path verification and packaging
   into one step. The ARM app build reacquires the lock after cache restores.
-  The worker and macOS 27 acceptance jobs each restore products and then run
-  their selected checks or build in a second step. On provisioned runners all
-  three jobs allow two one-hour waits for serial iPhone and iPad test phases.
+  The worker, macOS 27 acceptance, spectrogram and standalone Whistle jobs each
+  restore products and then run their selected checks or build in a single
+  grouped locked step. On provisioned runners those jobs allow two one-hour
+  waits for serial iPhone and iPad test phases (`ZIRMETO_CI_LOCK_SECONDS=3600`).
   The dedicated GUI runner serializes display setup, tests of the prebuilt app
-  and screenshot export.
+  (including `ux-shot.yml` window captures) and screenshot export without
+  reacquiring the compiler lock; `ux-shot.yml` budgets one one-hour wait for
+  `ci-products` restore. The Mac nightly `ci.yml` schedule runs at `13 0 * * *`
+  UTC so it finishes before `screenshot-refresh.yml` (02:17 UTC) and the iOS
+  nightly gates (02:53 / 03:23 UTC).
 - The wrapper uses the **same blocking flock** as iOS `scripts/test-events.py`.
   It prints the current holder and time spent waiting. The default acquisition
   deadline is 45 minutes. The three jobs above set `ZIRMETO_CI_LOCK_SECONDS`
