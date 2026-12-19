@@ -398,14 +398,15 @@ public final class SessionFollower {
             )
             : (state.isVoiceMatchEligible ? diarizationCoordinator?.singleSpeaker(for: state.id) : nil)
         let resolvedSpeaker = diarizedSpeaker ?? state.trackSpeaker
-        if let cached = cache.lookup(samples: samples) {
+        let cached = cache.probe(samples: samples)
+        if let cached, let entry = cached.entry {
             stats.cacheHits += 1
             let emitted = emitLiveSegment(
                 key: cached.key,
                 trackId: state.id,
                 startMs: startMs,
                 endMs: endMs,
-                text: cached.entry.text,
+                text: entry.text,
                 speaker: resolvedSpeaker
             )
             if emitted, state.isMixedTrack, diarizationCoordinator != nil {
@@ -424,7 +425,7 @@ public final class SessionFollower {
         }
         let transcript = try recognize(samples)
         stats.segmentsRecognized += 1
-        if let key = SegmentRecognitionCache.deriveKey(modelIdentity: modelIdentity, samples: samples),
+        if let key = cached?.key,
            let entry = SegmentRecognitionCache.entry(from: transcript, sampleCount: samples.count) {
             cache.insert(key: key, entry: entry)
             // Atomic write without `.transcription.lock`; failure is non-fatal for capture.
