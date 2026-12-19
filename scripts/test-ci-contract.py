@@ -100,7 +100,6 @@ class RunnerHygiene(unittest.TestCase):
         for name, job_name, budgets in [
             ('ci.yml', 'kit', [49, 54, 51]),
             ('ci.yml', 'package_tests', [54, 58]),
-            ('ci-build-release.yml', 'release', [49]),
             ('ux-boards.yml', 'spectrogram', [58]),
         ]:
             body = (ROOT/'.github/workflows'/name).read_text()
@@ -158,6 +157,26 @@ class RunnerHygiene(unittest.TestCase):
         self.assertIn('pack parakeet build/ci-upload/parakeet\n          fi', app)
         self.assertIn('xcodebuild build-for-testing', app)
         self.assertIn('pack debug', app)
+
+    def test_release_groups_build_verification_and_packaging(self):
+        release = (ROOT/'.github/workflows/ci-build-release.yml').read_text()
+        self.assertIn('uses: ./.github/actions/ci-products', release)
+        self.assert_two_host_waits_budgeted(release, 21)
+        steps = release.split('    steps:\n', 1)[1]
+        locked = [step for step in steps.split('\n      - ') if '\n        run:' in step
+                  and 'shell:' not in step]
+        self.assertEqual(len(locked), 1)
+        for command in (
+            'command -v xcodegen >/dev/null 2>&1 || brew install xcodegen',
+            'scripts/fetch-sparkle.py',
+            'xcodegen generate',
+            '-configuration Release',
+            'pack release',
+            'scripts/package-release.py',
+        ):
+            self.assertIn(command, locked[0])
+        self.assertLess(steps.index('scripts/package-release.py'), steps.index('name: ci-release'))
+        self.assertLess(steps.index('scripts/package-release.py'), steps.index('name: Zirmeto-${{ github.sha }}'))
 
     def test_worker_probes_and_diagnostics_do_not_wait_for_compilation(self):
         job = ci_job('ux_workers')
@@ -695,10 +714,10 @@ class RentedRunnerRouting(unittest.TestCase):
                 if 'vars.CM_MAC' in route:
                     yield path.name,name,' '.join(route.split())
 
-    def test_build_pool_is_opt_in_for_trusted_build_kit_and_worker_jobs_only(self):
+    def test_build_pool_is_opt_in_for_trusted_build_release_kit_and_worker_jobs_only(self):
         canonical='codemyriad/zirmeto-mac'
         pool=['self-hosted','macOS','ARM64','cm-mac-m4','macos-26']
-        expected_jobs={('ci-build.yml','build'),('ci.yml','kit'),('ci.yml','ux_workers')}
+        expected_jobs={('ci-build.yml','build'),('ci-build-release.yml','release'),('ci.yml','kit'),('ci.yml','ux_workers')}
         routes=list(self.runner_expressions())
         self.assertEqual({(path,name) for path,name,expr in routes if 'vars.CM_MAC_BUILD_RUNNER' in expr},expected_jobs)
         for path,name,expr in routes:
