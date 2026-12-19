@@ -9,7 +9,7 @@ import ZirmetoRecording
 import ZirmetoWhistle
 
 /// Paired `afterStop` (batch) vs. `transcribeWhileRecording` (incremental read-only `SessionFollower`
-/// + `.recognition-cache.json` + warm `PrecomputedTrackPrefix` handoff) equivalence tests for both
+/// + a v2 snapshot and journal + warm `PrecomputedTrackPrefix` handoff) equivalence tests for both
 /// **Whistle** and **Parakeet**, opening zero audio devices (D-1117 / D-1122).
 final class HeadStartPrecomputeEquivalenceTests: XCTestCase {
     private static let parakeetModel = "parakeet-ultra-0.6b-int8-v2@50c15b94ea9cb1c2f8dbcdcbc0f15b450169154deeb206923cb5388f60892366"
@@ -168,6 +168,72 @@ final class HeadStartPrecomputeEquivalenceTests: XCTestCase {
             FileManager.default.fileExists(atPath: precomputeDir.appendingPathComponent(SegmentRecognitionCache.filename).path),
             "\(label): .recognition-cache.json must be removed on completion"
         )
+        for dir in [batchDir, precomputeDir] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent(SegmentRecognitionCache.journalFilename).path))
+        }
+    }
+
+    func testStopRecomputesOnlyTheFailedLiveCohereSpanAndMatchesColdOutput() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = "cohere-transcribe-2-nano-q4km-v1@test"
+        let recognize = Self.pureRecognize(engineTag: "cohere", language: "und")
+        let silence = Self.pcm16Chunk(sampleRate: 16000, channels: 1, seconds: 1, frequencyHz: nil)
+        var audio = silence
+        for hz in [440.0, 660.0, 880.0] {
+            audio += Self.pcm16Chunk(sampleRate: 16000, channels: 1, seconds: 1, frequencyHz: hz)
+            audio += silence
+        }
+        func record(_ lane: String) throws -> RecordingSession {
+            let parent = root.appendingPathComponent(lane)
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            let session = try RecordingSession(parent: parent, title: "Live gap", source: "macos")
+            try session.addTrack(id: "mic", label: "Mic", kind: "microphone", sampleRate: 16000, channels: 1)
+            _ = try Self.appendChunked(
+                to: session, id: "mic", pcm: audio, sampleRate: 16000, channels: 1, startOffsetMs: 0
+            )
+            return session
+        }
+        func finish(_ session: RecordingSession, prefixes: [String: PrecomputedTrackPrefix]) throws -> [String] {
+            try session.finish()
+            try MeetingMetadataWriter(directory: session.directory, id: session.manifest.id).createIfNeeded()
+            var calls: [String] = []
+            try MeetingTranscriber.run(
+                directory: session.directory, detector: DeterministicSpeechDetector(),
+                model: model, modelIdentity: model, initialETA: 0.3, initialLanguage: "und",
+                precomputedPrefixes: prefixes, cohereProfile: .vadFinalV1
+            ) { samples in
+                calls.append(try XCTUnwrap(SegmentRecognitionCache.pcmF32Sha256(samples)))
+                return recognize(samples)
+            }
+            return calls
+        }
+
+        let cold = try record("cold")
+        let expected = try finish(cold, prefixes: [:])
+        XCTAssertEqual(expected.count, 3)
+        let gap = try XCTUnwrap(expected.dropFirst().first)
+        let warm = try record("warm")
+        var failures = 0
+        let follower = try SessionFollower(
+            directory: warm.directory, modelIdentity: model, makeDetector: { DeterministicSpeechDetector() },
+            recognize: { samples in
+                if SegmentRecognitionCache.pcmF32Sha256(samples) == gap {
+                    failures += 1
+                    throw TranscriptionFailure.runtime("bad middle span")
+                }
+                return recognize(samples)
+            }
+        )
+        for _ in 0..<32 { if try !follower.step() { break } }
+        XCTAssertFalse(try follower.step())
+        XCTAssertEqual(failures, 2)
+        XCTAssertEqual(follower.stats.segmentsRecognized, 2)
+        follower.cancel()
+        let prefixes = follower.takeVerifiedPrefixes()
+        XCTAssertEqual(prefixes.values.flatMap(\.segments).count, 3)
+        XCTAssertEqual(try finish(warm, prefixes: prefixes), [gap])
+        try assertEquivalentMeetingOutputs(batchDir: cold.directory, precomputeDir: warm.directory, label: "Cohere gap")
     }
 
     func testPairedSingleTrack48kStereoEquivalenceForBothWhistleAndParakeet() throws {
@@ -231,6 +297,9 @@ final class HeadStartPrecomputeEquivalenceTests: XCTestCase {
             }
             XCTAssertGreaterThanOrEqual(follower.stats.tracksFollowed, 1, "\(engine.name): stats=\(follower.stats)")
             XCTAssertGreaterThanOrEqual(follower.stats.segmentsRecognized, 2, "\(engine.name): follower must precompute closed segments (stats=\(follower.stats))")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: preSession.directory.appendingPathComponent(SegmentRecognitionCache.journalFilename).path))
+            let reopened = SegmentRecognitionCache.Store.load(directory: preSession.directory, modelIdentity: engine.modelIdentity)
+            XCTAssertEqual(reopened.count, follower.stats.segmentsRecognized)
 
             // Final tail arrives right before Stop.
             _ = try Self.appendChunked(to: preSession, id: "mic", pcm: tailSpeech, sampleRate: 48000, channels: 2, startOffsetMs: preCursorMs)
@@ -254,7 +323,7 @@ final class HeadStartPrecomputeEquivalenceTests: XCTestCase {
                 return recognizer(samples)
             }
 
-            XCTAssertLessThan(postStopCalls, batchCalls, "\(engine.name): precompute must reduce post-Stop recognizer calls")
+            XCTAssertEqual(postStopCalls + reopened.count, batchCalls, "\(engine.name): reuse every exact closed segment")
             try assertEquivalentMeetingOutputs(batchDir: batchSession.directory, precomputeDir: preSession.directory, label: "single-track-\(engine.name)")
         }
     }
@@ -450,23 +519,34 @@ final class HeadStartPrecomputeEquivalenceTests: XCTestCase {
         )
         try crashSession.appendNative(id: "mic", pcm: speech1, offsetMs: 0)
         try crashSession.appendNative(id: "mic", pcm: silence1, offsetMs: 1500)
+        try crashSession.appendNative(id: "mic", pcm: speech2, offsetMs: 2500)
+        try crashSession.appendNative(id: "mic", pcm: silence1, offsetMs: 3800)
         while try follower.step() {}
-        XCTAssertGreaterThanOrEqual(follower.stats.segmentsRecognized, 1)
+        XCTAssertEqual(follower.stats.segmentsRecognized, 2)
 
-        // Simulate abrupt kill: cancel and discard prefixes (only `.recognition-cache.json` survives on disk).
+        // Simulate an abrupt kill after a partial next frame. Drop all warm state.
         follower.cancel()
         _ = follower.takeVerifiedPrefixes()
         XCTAssertTrue(FileManager.default.fileExists(atPath: crashSession.directory.appendingPathComponent(SegmentRecognitionCache.filename).path))
 
+        let journal = crashSession.directory.appendingPathComponent(SegmentRecognitionCache.journalFilename)
+        let writer = try FileHandle(forWritingTo: journal)
+        try writer.seekToEnd()
+        try writer.write(contentsOf: Data([0x40, 0x00]))
+        try writer.close()
+
         // stopForUser must succeed immediately without lock contention while cache exists.
-        try crashSession.appendNative(id: "mic", pcm: speech2, offsetMs: 2500)
+        let tail = Self.pcm16Chunk(sampleRate: 48000, channels: 1, seconds: 1.3, frequencyHz: 820)
+        try crashSession.appendNative(id: "mic", pcm: tail, offsetMs: 4800)
         try crashSession.finish()
         let stoppedRev = try MeetingTranscriber.stopForUser(directory: crashSession.directory, id: crashSession.manifest.id)
         XCTAssertNotNil(stoppedRev)
         // `.recognition-cache.json` stays retained on user pause.
         XCTAssertTrue(FileManager.default.fileExists(atPath: crashSession.directory.appendingPathComponent(SegmentRecognitionCache.filename).path))
 
-        // Re-queue explicitly and resume: first segment must hit `.recognition-cache.json`.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: journal.path))
+        XCTAssertEqual(SegmentRecognitionCache.Store.load(directory: crashSession.directory, modelIdentity: WhistleAssets.modelIdentity).count, 2)
+        // Both complete segments survive the pause and the truncated write.
         XCTAssertTrue(try MeetingTranscriber.queueIfEligible(directory: crashSession.directory, id: crashSession.manifest.id, automatic: false, explicitRetry: true))
         var resumeCalls = 0
         try MeetingTranscriber.run(
@@ -481,6 +561,7 @@ final class HeadStartPrecomputeEquivalenceTests: XCTestCase {
             return whistleRecognizer(samples)
         }
         XCTAssertEqual(resumeCalls, 1, "only the uncached tail segment should invoke recognize()")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
 
         // 2. Model switch (Parakeet precompute -> Whistle finalization): cache rejected cleanly, Whistle decodes all segments.
         let switchRoot = root.appendingPathComponent("switch", isDirectory: true)
