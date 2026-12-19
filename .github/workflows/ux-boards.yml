@@ -349,7 +349,11 @@ jobs:
     needs: [build, release]
     if: ${{ always() && !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'spectrogram') && (inputs.products_ready || needs.build.result == 'success' && needs.release.result == 'success') }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_GUI_RUNNER || 'macos-15' }}
-    timeout-minutes: 61
+    # Allow one hour for an iOS simulator phase before each of restore and the
+    # grouped budget/profiling step, plus 21 minutes for the work itself (D-1656).
+    timeout-minutes: 141
+    env:
+      ZIRMETO_CI_LOCK_SECONDS: '3600'
     defaults:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" /bin/bash --noprofile --norc -eo pipefail {0}
@@ -368,22 +372,24 @@ jobs:
       with:
         release: 'true'
     - name: Require qualified GUI session
+      shell: bash
       run: python3 scripts/gui_session.py
-    - run: command -v displayplacer >/dev/null || brew install displayplacer
+    - name: Install display tools
+      shell: bash
+      run: command -v displayplacer >/dev/null || python3 scripts/ci-heavy.py brew install displayplacer
     - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
         python-version: '3.12'
     - name: Prepare qualified display
+      shell: bash
       run: python3 scripts/hosted-display.py
-    - name: Pure hosted budget policy boundaries (D36.2)
+    - name: Production spectrogram A–E budgets and native views without devices
+      # Includes 60 minutes for the host lock and one minute for cancellation.
+      timeout-minutes: 73
       run: |
         swiftc Spikes/Spectrogram/Budget.swift Spikes/Spectrogram/CheckBudget.swift -o "$RUNNER_TEMP/spectrogram-budget"
         "$RUNNER_TEMP/spectrogram-budget"
-    - name: Production spectrogram A–E budgets and native views without devices
-      # Includes 45 minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 58
-      run: |
         python3 scripts/test-spectrogram-harness.py
         swiftc Spikes/Spectrogram/Host.swift Spikes/Spectrogram/CheckHost.swift -o build/check-spectrogram-host
         build/check-spectrogram-host
